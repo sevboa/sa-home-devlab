@@ -11,8 +11,7 @@ from typing import Any
 
 from sa_home_devlab import protocol
 from sa_home_devlab.db.connection import Database
-from sa_home_devlab.hub import queue
-from sa_home_devlab.hub import epics
+from sa_home_devlab.hub import epics, queue
 from sa_home_devlab.hub.epics import HubEpics
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.utils.clock import utc_now
@@ -69,7 +68,6 @@ class HubStore:
         self.logs_root = data_dir / LOGS_DIR_NAME
         self.queue = queue.HubQueue(self._db, self.logs_root, self.git_root, bench_windows)
         self.epics = HubEpics(self._db, self.queue, self.git_root)
-        self.epics = HubEpics(self._db, self.queue, self.git_root)
 
     async def open(self) -> None:
         await self._db.open()
@@ -91,8 +89,15 @@ class HubStore:
             await self._db.conn.execute(
                 queue.OPEN_RUNNING_ACTIVE, (utc_now().isoformat(), protocol.STATUS_RUNNING)
             )
-        if not await self._has_column("epics", "carried_red"):
+        if not await self._has_column("epics", epics.NOTES_COLUMN):
+            await self._db.conn.execute(epics.ADD_NOTES_COLUMN)
+        if not await self._has_column("epics", epics.PRIORITY_COLUMN):
+            await self._db.conn.execute(epics.ADD_PRIORITY_COLUMN)
+        if not await self._has_column("epics", epics.CARRIED_RED_COLUMN):
             await self._db.conn.execute(epics.ADD_CARRIED_RED_COLUMN)
+        for name, statement in epics.ADD_EPIC_TASKS_COLUMNS:
+            if not await self._has_column("epic_tasks", name):
+                await self._db.conn.execute(statement)
         await self._db.conn.commit()
 
     async def _has_column(self, table: str, column: str) -> bool:

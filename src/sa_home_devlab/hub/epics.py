@@ -11,8 +11,8 @@ from typing import Any
 
 import aiosqlite
 
-from sa_home_devlab.db.connection import Database
 from sa_home_devlab import protocol
+from sa_home_devlab.db.connection import Database
 from sa_home_devlab.hub import joblogs, repos
 from sa_home_devlab.hub.epic_plan import (
     PlanTask,

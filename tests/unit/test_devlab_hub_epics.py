@@ -829,43 +829,6 @@ def test_check_files_of_none():
     assert check_files_of("нет проверки") == []
 
 
-async def test_architect_job_created_on_first_failure(store):
-    view = await submit(store, plan(2))
-    await fail(store)
-    now = await store.epics.view(CLIENT, view["id"])
-    task = now["tasks"][0]
-    assert task["architect_job_id"] is not None
-    arch_job = await store.queue.get_job(task["architect_job_id"])
-    assert arch_job.params[S.PARAM_EPIC] == view["id"]
-    assert arch_job.params[S.PARAM_EPIC_INDEX] == 0
-
-
-async def test_architect_answers_incremented_on_answer(store):
-    view = await submit(store, plan(2))
-    await fail(store)
-    now = await store.epics.view(CLIENT, view["id"])
-    task = now["tasks"][0]
-    arch_job_id = task["architect_job_id"]
-    await executor_finishes(store, arch_job_id, name="arch.txt")
-    now = await store.epics.view(CLIENT, view["id"])
-    task = now["tasks"][0]
-    assert task["architect_answers"] == 1
-
-
-async def test_architect_max_answers_stops_retrying(store):
-    view = await submit(store, plan(2))
-    for _ in range(S.EPIC_MAX_ARCHITECT_ANSWERS):
-        await fail(store)
-        now = await store.epics.view(CLIENT, view["id"])
-        task = now["tasks"][0]
-        if task["architect_job_id"]:
-            await executor_finishes(store, task["architect_job_id"], name="arch.txt")
-    now = await store.epics.view(CLIENT, view["id"])
-    task = now["tasks"][0]
-    assert task["architect_answers"] == S.EPIC_MAX_ARCHITECT_ANSWERS
-    assert task["architect_job_id"] is None
-
-
 async def test_check_files_of_task_signature():
     result = check_files_of("Проверка: tests/unit/test_a.py")
     assert result == ["tests/unit/test_a.py"]

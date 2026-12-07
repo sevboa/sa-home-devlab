@@ -169,10 +169,11 @@ class HubService:
         if limit < 1:
             raise HubError("limit не меньше 1")
         pairs = await queue.inbox_all(since, min(limit, OWNER_INBOX_MAX_LIMIT))
+        epic_task_titles = await self._store.epics.task_titles_by_job([job.id for _, job in pairs])
         messages = [
             {
                 **asdict(message),
-                protocol.FIELD_JOB: owner_job_view(job),
+                protocol.FIELD_JOB: owner_job_view(job, epic_title=epic_task_titles.get(job.id)),
             }
             for message, job in pairs
         ]
@@ -196,9 +197,14 @@ class HubService:
         for job in jobs:
             dep_ids_all.extend(job.params.get(protocol.PARAM_DEPENDS_ON, []))
         dep_statuses = await queue.job_statuses(dep_ids_all) if dep_ids_all else {}
+        epic_ids = {
+            job.params[protocol.PARAM_EPIC] for job in jobs if protocol.PARAM_EPIC in job.params
+        }
+        epic_totals = await self._store.epics.task_totals(epic_ids)
+        epic_task_titles = await self._store.epics.task_titles_by_job(job_ids)
         views: list[dict[str, Any]] = []
         for job in jobs:
-            view = owner_job_view(job)
+            view = owner_job_view(job, epic_title=epic_task_titles.get(job.id))
             cnt, last = step_stats.get(job.id, (0, ""))
             view[protocol.FIELD_STEPS] = cnt
             view[protocol.FIELD_LAST_STEP] = _clip(last, LAST_STEP_CHARS) if last else ""
@@ -209,6 +215,9 @@ class HubService:
             ]
             view[protocol.FIELD_SLOT_WAIT] = job.id in waiting
             view.update(_live_fields(job, lives.get(job.id, {})))
+            epic_id = job.params.get(protocol.PARAM_EPIC)
+            if epic_id in epic_totals:
+                view[protocol.FIELD_EPIC_TOTAL] = epic_totals[epic_id]
             views.append(view)
         return views
 
@@ -223,9 +232,10 @@ class HubService:
     async def _owner_task(self, args: dict[str, Any]) -> dict[str, Any]:
         queue = self._store.queue
         job = await queue.get_job(str(args.get(protocol.FIELD_ID, "")))
+        epic_task_titles = await self._store.epics.task_titles_by_job([job.id])
         return {
             protocol.FIELD_ID: job.id,
-            protocol.FIELD_TITLE: task_title(job.task),
+            protocol.FIELD_TITLE: epic_task_titles.get(job.id) or task_title(job.task),
             protocol.FIELD_TASK: job.task,
         }
 
@@ -246,9 +256,14 @@ class HubService:
         return {protocol.FIELD_SEQ: message.seq, protocol.FIELD_STATUS: after.status}
 
     async def _owner_epic_post(self, args: dict[str, Any]) -> dict[str, Any]:
+        epics = self._store.epics
         epic_id = str(args.get(protocol.FIELD_ID, ""))
         kind = str(args.get(protocol.FIELD_KIND, ""))
-        raise HubError(f"эпики не реализованы в сервисе: {epic_id} {kind}")
+        if kind == protocol.MSG_RESUME:
+            return await epics.resume(epic_id)
+        if kind == protocol.MSG_STOP:
+            return await epics.stop(epic_id)
+        raise HubError(f"для эпика вид {kind!r} не подходит: resume или stop")
 
     async def _owner_jobs(self, args: dict[str, Any]) -> dict[str, Any]:
         queue = self._store.queue
@@ -262,6 +277,7 @@ class HubService:
         enriched = await self._owner_views(jobs)
         return {
             protocol.FIELD_JOBS: enriched,
+            protocol.FIELD_EPICS: await self._store.epics.active_summaries(),
             protocol.FIELD_TOTAL: total,
             protocol.FIELD_OFFSET: offset,
         }
