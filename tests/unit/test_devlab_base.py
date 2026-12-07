@@ -483,42 +483,37 @@ class TestRefpolicy:
         assert operation("abc123", "def456") == "update"
 
     def test_check_ref_executor_wip_create(self):
-        from sa_home_devlab.hub.refpolicy import check_ref
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.refpolicy import check_ref
 
         result = check_ref(protocol.ROLE_EXECUTOR, "refs/heads/wip/task-1", "0" * 40, "abc123")
         assert result is None
 
     def test_check_ref_executor_agent_create(self):
-        from sa_home_devlab.hub.refpolicy import check_ref
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.refpolicy import check_ref
 
         result = check_ref(protocol.ROLE_EXECUTOR, "refs/heads/agent/task-1", "0" * 40, "abc123")
         assert result is None
 
     def test_check_ref_executor_delete_test_branch(self):
-        from sa_home_devlab.hub.refpolicy import check_ref
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.refpolicy import check_ref
 
         result = check_ref(protocol.ROLE_EXECUTOR, "refs/heads/test/branch", "abc123", "0" * 40)
         assert result is None
 
     def test_check_ref_executor_cannot_create_base(self):
-        from sa_home_devlab.hub.refpolicy import check_ref
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.refpolicy import check_ref
 
         result = check_ref(protocol.ROLE_EXECUTOR, "refs/heads/base/main", "0" * 40, "abc123")
         assert result is not None
         assert "не может" in result
 
     def test_check_ref_client_create_base(self):
-        from sa_home_devlab.hub.refpolicy import check_ref
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.refpolicy import check_ref
 
         result = check_ref(protocol.ROLE_CLIENT, "refs/heads/base/main", "0" * 40, "abc123")
         assert result is None
@@ -531,27 +526,24 @@ class TestRefpolicy:
         assert "не может пушить" in result
 
     def test_check_ref_non_heads_ref(self):
-        from sa_home_devlab.hub.refpolicy import check_ref
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.refpolicy import check_ref
 
         result = check_ref(protocol.ROLE_EXECUTOR, "refs/tags/v1", "0" * 40, "abc123")
         assert result is not None
         assert "только ветки" in result
 
     def test_check_updates_valid(self):
-        from sa_home_devlab.hub.refpolicy import check_updates
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.refpolicy import check_updates
 
         lines = ["0000000000000000000000000000000000000000 abc123 refs/heads/wip/task-1"]
         errors = check_updates(protocol.ROLE_EXECUTOR, lines)
         assert errors == []
 
     def test_check_updates_invalid(self):
-        from sa_home_devlab.hub.refpolicy import check_updates
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.refpolicy import check_updates
 
         lines = ["abc123 def456 refs/heads/base/main"]
         errors = check_updates(protocol.ROLE_EXECUTOR, lines)
@@ -559,9 +551,8 @@ class TestRefpolicy:
         assert "не может" in errors[0]
 
     def test_check_updates_malformed_line(self):
-        from sa_home_devlab.hub.refpolicy import check_updates
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.refpolicy import check_updates
 
         lines = ["bad line"]
         errors = check_updates(protocol.ROLE_EXECUTOR, lines)
@@ -569,18 +560,16 @@ class TestRefpolicy:
         assert "непонятная строка" in errors[0]
 
     def test_rules_for_executor(self):
-        from sa_home_devlab.hub.refpolicy import rules_for
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.refpolicy import rules_for
 
         rules = rules_for(protocol.ROLE_EXECUTOR, "")
         assert rules is not None
         assert protocol.WIP_BRANCH_PREFIX in rules
 
     def test_rules_for_client_with_user(self):
-        from sa_home_devlab.hub.refpolicy import rules_for
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.refpolicy import rules_for
 
         rules = rules_for(protocol.ROLE_CLIENT, "alice")
         assert rules is not None
@@ -600,9 +589,8 @@ class TestJoblogs:
         assert result == tmp_path / "job-123"
 
     def test_check_name_valid(self):
-        from sa_home_devlab.hub.joblogs import check_name
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.joblogs import check_name
 
         assert check_name(protocol.LOG_FILE_OUTPUT) == protocol.LOG_FILE_OUTPUT
         assert check_name(protocol.LOG_FILE_JUNIT) == protocol.LOG_FILE_JUNIT
@@ -616,9 +604,8 @@ class TestJoblogs:
             check_name("invalid.txt")
 
     def test_save_and_read_tail(self, tmp_path):
-        from sa_home_devlab.hub.joblogs import read_tail, save
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.joblogs import read_tail, save
 
         async def chunks():
             yield b"hello "
@@ -633,9 +620,8 @@ class TestJoblogs:
         assert total_size == 11
 
     def test_read_tail_missing_file(self, tmp_path):
-        from sa_home_devlab.hub.joblogs import read_tail
-
         from sa_home_devlab import protocol
+        from sa_home_devlab.hub.joblogs import read_tail
 
         result = read_tail(tmp_path, "nonexistent", protocol.LOG_FILE_OUTPUT, 100)
         assert result is None
