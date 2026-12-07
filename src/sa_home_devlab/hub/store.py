@@ -12,6 +12,8 @@ from typing import Any
 from sa_home_devlab import protocol
 from sa_home_devlab.db.connection import Database
 from sa_home_devlab.hub import queue
+from sa_home_devlab.hub import epics
+from sa_home_devlab.hub.epics import HubEpics
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.utils.clock import utc_now
 
@@ -66,13 +68,15 @@ class HubStore:
         self.git_root = data_dir / GIT_DIR_NAME
         self.logs_root = data_dir / LOGS_DIR_NAME
         self.queue = queue.HubQueue(self._db, self.logs_root, self.git_root, bench_windows)
+        self.epics = HubEpics(self._db, self.queue, self.git_root)
+        self.epics = HubEpics(self._db, self.queue, self.git_root)
 
     async def open(self) -> None:
         await self._db.open()
         legacy = [t for t in KEYED_TABLES if await self._keyed_by_name_only(t)]
         for table in legacy:
             await self._db.conn.execute(f"ALTER TABLE {table} RENAME TO {table}_legacy")
-        await self._db.conn.executescript(SCHEMA + queue.SCHEMA)
+        await self._db.conn.executescript(SCHEMA + queue.SCHEMA + epics.SCHEMA)
         for table in legacy:
             columns = KEYED_TABLES[table]
             await self._db.conn.execute(
@@ -87,6 +91,8 @@ class HubStore:
             await self._db.conn.execute(
                 queue.OPEN_RUNNING_ACTIVE, (utc_now().isoformat(), protocol.STATUS_RUNNING)
             )
+        if not await self._has_column("epics", "carried_red"):
+            await self._db.conn.execute(epics.ADD_CARRIED_RED_COLUMN)
         await self._db.conn.commit()
 
     async def _has_column(self, table: str, column: str) -> bool:
