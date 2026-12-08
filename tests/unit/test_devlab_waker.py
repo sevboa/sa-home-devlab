@@ -13,7 +13,7 @@ from sa_home_devlab.utils.clock import utc_now
 CLIENT = "claude-laptop"
 EXECUTOR = "node-executor"
 OTHER_EXECUTOR = "other"
-MODEL = "qwen-local"
+MODEL = "test-model"
 PROJECT = "demo"
 S = protocol
 

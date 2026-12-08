@@ -12,8 +12,8 @@ from sa_home_devlab import protocol
 from sa_home_devlab.config import DevlabModelConfig, DevlabModelsConfig
 
 SECRET = "sk-provider-secret-key"
-MODEL = "free-llama"
-UPSTREAM_MODEL = "meta/llama-3"
+MODEL = "test-model"
+UPSTREAM_MODEL = "test-remote"
 JOB = "job-1"
 EXECUTOR_TOKEN = "dlh_executor"
 CLIENT_TOKEN = "dlh_client"
@@ -306,9 +306,9 @@ async def test_introspect_sends_client_address_and_caches_per_address(setup, hub
     gateway, client = await setup()
     await client.get(protocol.HTTP_MODELS_PATH, headers=AUTH)
     assert hub_state.addresses == ["127.0.0.1"]
-    await gateway.hub.introspect(EXECUTOR_TOKEN, "100.64.0.9")
-    await gateway.hub.introspect(EXECUTOR_TOKEN, "100.64.0.9")
-    assert hub_state.addresses == ["127.0.0.1", "100.64.0.9"]
+    await gateway.hub.introspect(EXECUTOR_TOKEN, "192.0.2.9")
+    await gateway.hub.introspect(EXECUTOR_TOKEN, "192.0.2.9")
+    assert hub_state.addresses == ["127.0.0.1", "192.0.2.9"]
 
 
 async def test_rpm_waits_for_window_instead_of_failing(setup, clock):
