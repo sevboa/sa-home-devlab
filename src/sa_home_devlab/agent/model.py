@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from sa_home_devlab.agent.context import REASONING_FIELDS
+
+MODEL_TIMEOUT_S = 1800.0
+ERROR_SNIPPET_CHARS = 300
+RAW_LOG_CHARS = 1500
+FINISH_ERROR = "error"
+
+log = logging.getLogger(__name__)
+
+
+class ModelError(Exception):
+    def __init__(self, message: str, transient: bool = False, silence: bool = False) -> None:
+        super().__init__(message)
+        self.transient = transient
+        self.silence = silence
+
+
+class PaidFreeModelError(ModelError):
+    pass
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: str
+
+
+@dataclass(frozen=True)
+class ModelReply:
+    content: str
+    tool_calls: tuple[ToolCall, ...] = ()
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_usd: float | None = None
+    paid_free: bool = False
+    tokens_reasoning: int | None = None
+    reasoning: dict[str, Any] = field(default_factory=dict)
+
+    def as_message(self) -> dict[str, Any]:
+        message: dict[str, Any] = {"role": "assistant", "content": self.content}
+        if self.tool_calls:
+            message["tool_calls"] = [
+                {
+                    "id": call.id,
+                    "type": "function",
+                    "function": {"name": call.name, "arguments": call.arguments},
+                }
+                for call in self.tool_calls
+            ]
+            message.update(self.reasoning)
+        return message
+
+
+class ChatModel(Protocol):
+    async def complete(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        extra: dict[str, Any] | None = None,
+    ) -> ModelReply: ...
+
+
+def provider_error(data: Any) -> ModelError | None:
+    if not isinstance(data, dict):
+        return None
+    error = data.get("error")
+    choices = data.get("choices")
+    if error is None and isinstance(choices, list) and choices:
+        first = choices[0]
+        if isinstance(first, dict) and first.get("finish_reason") == FINISH_ERROR:
+            error = first.get("error") or "finish_reason=error"
+    if error is None:
+        return None
+    if isinstance(error, dict):
+        text = str(error.get("message") or error)
+        code: Any = error.get("code")
+    else:
+        text, code = str(error), None
+    try:
+        transient = int(code) == 429 or int(code) >= 500
+    except (TypeError, ValueError):
+        transient = True
+    return ModelError(f"провайдер вернул ошибку: {text[:ERROR_SNIPPET_CHARS]}", transient=transient)
+
+
+def raw_snippet(data: Any) -> str:
+    try:
+        text = json.dumps(data, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        text = repr(data)
+    return text[:RAW_LOG_CHARS]
+
+
+def parse_calls(message: dict[str, Any], step: int) -> tuple[ToolCall, ...]:
+    calls = []
+    for index, call in enumerate(message.get("tool_calls") or ()):
+        function = call["function"]
+        name = function.get("name")
+        if not name:
+            raise ModelError("ответ модели не разобран: вызов инструмента без имени")
+        calls.append(
+            ToolCall(
+                str(call.get("id") or f"call_{step}_{index}"),
+                str(name),
+                str(function.get("arguments") or "{}"),
+            )
+        )
+    return tuple(calls)
+
+
+def parse_reply(data: Any, step: int = 0) -> ModelReply:
+    failure = provider_error(data)
+    if failure is None:
+        try:
+            message = data["choices"][0]["message"]
+            calls = parse_calls(message, step)
+            usage = data.get("usage") or {}
+            content = str(message.get("content") or "")
+            finish_reason = data["choices"][0].get("finish_reason")
+            if finish_reason == "length":
+                content += (
+                    "\n\n[ответ обрезан по потолку длины — пиши короче, "
+                    "большие файлы пиши по частям]"
+                )
+            return ModelReply(
+                content=content,
+                tool_calls=calls,
+                tokens_in=int(usage.get("prompt_tokens") or 0),
+                tokens_out=int(usage.get("completion_tokens") or 0),
+                cost_usd=usage.get("cost"),
+                tokens_reasoning=usage.get("reasoning_tokens"),
+                reasoning={key: message[key] for key in REASONING_FIELDS if message.get(key)},
+            )
+        except ModelError as exc:
+            failure = exc
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
+            empty = isinstance(data, dict) and not data.get("choices")
+            failure = ModelError(
+                f"ответ модели не разобран: {type(exc).__name__}"
+                + (" (нет choices)" if empty else ""),
+                transient=empty,
+            )
+    log.warning("Ответ модели не разобран (%s): %s", failure, raw_snippet(data))
+    raise failure
+
+
+ModelFactory = Callable[
+    [str, str, str, str | None, Callable[[bool], None] | None], ChatModel
+]

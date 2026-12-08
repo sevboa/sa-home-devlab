@@ -18,14 +18,21 @@ class HubHttp:
     ) -> None:
         self._url = hub_url.rstrip("/")
         self._headers = {"Authorization": f"Bearer {token}"}
-        self._session = session or aiohttp.ClientSession(timeout=HUB_TIMEOUT)
+        self._opened_session = session
+
+    @property
+    def _session(self) -> aiohttp.ClientSession:
+        if self._opened_session is None:
+            self._opened_session = aiohttp.ClientSession(timeout=HUB_TIMEOUT)
+        return self._opened_session
 
     @property
     def url(self) -> str:
         return self._url
 
     async def close(self) -> None:
-        await self._session.close()
+        if self._opened_session is not None:
+            await self._opened_session.close()
 
     async def heartbeat(self, body: dict[str, Any]) -> dict[str, Any] | None:
         try:

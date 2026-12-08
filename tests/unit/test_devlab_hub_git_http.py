@@ -154,7 +154,6 @@ def test_feed_stdin_exists():
 
 def test_cgi_env_sets_protocol_vars():
     from sa_home_devlab.hub.git_http import cgi_env
-
     from sa_home_devlab.hub.store import Principal
 
     class FakeStore:
