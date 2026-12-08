@@ -4,9 +4,10 @@ import logging
 import time
 from collections.abc import Callable
 
-from sa_home_devlab import protocol, wake_core
-from sa_home_devlab.bot.service_link import ServiceLink
-from sa_home_devlab.db.store import Store
+from sa_home_node.wake.peers import NodeLink, WakeCache
+from sa_home_node.wake.ready import ensure_service_ready
+
+from sa_home_devlab import protocol
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.silence import SilenceService
 
@@ -20,8 +21,8 @@ class ExecutorWaker:
     def __init__(
         self,
         store: HubStore,
-        node_link: ServiceLink,
-        wake_store: Store,
+        node_link: NodeLink,
+        wake_store: WakeCache,
         executor_node: str,
         clock: Callable[[], float] = time.monotonic,
         silence: SilenceService | None = None,
@@ -45,7 +46,7 @@ class ExecutorWaker:
         if self._last_attempt is not None and now - self._last_attempt < WAKE_BACKOFF_S:
             return None
         self._last_attempt = now
-        outcome = await wake_core.ensure_service_ready(
+        outcome = await ensure_service_ready(
             self._node_link, self._wake_store, self._executor_node, protocol.EXECUTOR_SERVICE
         )
         log.info("Будим исполнителя «%s»: %s", self._executor_node, outcome)
