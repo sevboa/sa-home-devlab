@@ -23,7 +23,11 @@ devlab = "sa_home_devlab:PLUGIN"
 bot = [
     "sa-home-telegram @ git+https://github.com/sevboa/sa-home-telegram@v0.1.0",
 ]
+mcp = [
+    "mcp>=2.2,<3",
+]
 dev = [
+    "mcp>=2.2,<3",
     "sa-home-telegram @ git+https://github.com/sevboa/sa-home-telegram@v0.1.0",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",

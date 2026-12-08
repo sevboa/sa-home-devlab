@@ -25,9 +25,11 @@ from sa_home_bot.devlab.agent.paths import tracked_but_closed
 from sa_home_bot.devlab.agent.prompt import build_system, build_task, is_glm
 from sa_home_bot.devlab.agent.remote import REMOTE_R1
 from sa_home_bot.devlab.agent.repo import PUSH_INTERVAL_S, AgentRepo, agent_author
+from sa_home_bot.devlab.agent.resources import resources_text
 from sa_home_bot.devlab.agent.sandbox import LocalSandbox, ManagedSandbox
 from sa_home_bot.devlab.agent.spec import AgentSpec
 from sa_home_bot.devlab.agent.spend import JobSpend, MeteredChat, SpendState
+from sa_home_bot.devlab.agent.task_paths import draft_path, free_read_paths
 from sa_home_bot.devlab.agent.textmode import PROTOCOL_TEXT, TextProtocolChat
 from sa_home_bot.devlab.agent.tools import ToolBox, read_max_lines
 from sa_home_bot.devlab.agent.trace import StepTrace
@@ -276,6 +278,9 @@ class AgentWorker(WorkerLoops):
         self._outbox.items.append(OutboxItem(job_id=job_id, kind=kind, payload=payload))
         self._save_outbox()
         await self.drain()
+
+    async def send_deviation(self, job_id: str, kind: str, text: str) -> None:
+        await self.send(job_id, protocol.MSG_DEVIATION, {protocol.PAYLOAD_TEXT: text[:200]})
 
     async def drain(self) -> None:
         async with self._drain_lock:
@@ -553,6 +558,8 @@ class AgentWorker(WorkerLoops):
             spec,
             locked_paths=tuple(job.params.get(protocol.PARAM_EPIC_LOCKED) or ()),
             skip_tests=tuple(job.params.get(protocol.PARAM_EPIC_SKIP_TESTS) or ()),
+            free_reads=tuple(sorted(free_read_paths(job.task))),
+            draft_path=draft_path(job.task, spec.write_prefixes),
         )
         role_text = self._role_text(profile_name, profile)
         intro_text, reminder_text = self._code_mode_overrides(profile_name, profile)
@@ -601,6 +608,7 @@ class AgentWorker(WorkerLoops):
             limits,
             on_change=repo.on_change,
             on_step=lambda title: self._step_done(run, title),
+            on_deviation=lambda kind, text: self.send_deviation(run.job.id, kind, text),
             spend=spend.total_cost,
             tokens=spend.segment_tokens,
             trace=self._steps_trace(run.root).record,
@@ -619,6 +627,9 @@ class AgentWorker(WorkerLoops):
         )
         if role_text is not None:
             system = system + "\n\n" + role_text
+        resources = resources_text(spec.resources, spec.prompt_lang)
+        if resources:
+            system = system + "\n\n" + resources
         dialog = self._answered_dialog(run)
         uploads = asyncio.create_task(self._upload_steps_while_running(job.id, run.root))
         try:

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sa_home_devlab.agent.paths import matches
+from sa_home_devlab.agent.readstate import STYLE_CB_V5, RepeatLog
 from sa_home_devlab.agent.sandbox import FileSandbox, SandboxPathError, safe_relative
 from sa_home_devlab.agent.script import (
     TestCounts,
@@ -198,7 +199,8 @@ class ToolBox:
         self._sandbox = sandbox
         self._spec = spec
         self._read_lines = read_lines
-        self._script_names = api_functions()
+        self._repeats = RepeatLog() if spec.code_mode and spec.prompt_style == STYLE_CB_V5 else None
+        self._script_names = api_functions(claude_read=self._repeats is not None)
         self._handlers: dict[str, Any] = {
             TOOL_LIST_FILES: self._list_files,
             TOOL_READ_FILE: self._read_file,
@@ -292,12 +294,19 @@ class ToolBox:
         tail = f"\n... ещё {len(files) - len(shown)}" if len(files) > len(shown) else ""
         return "\n".join(shown) + tail if shown else "файлов нет"
 
+    def sync_reads(self, live_calls: list[int]) -> None:
+        if self._repeats is not None:
+            self._repeats.sync(live_calls)
+
     async def _read_file(self, args: dict[str, Any]) -> str:
         path = _argument(args, "path", str)
         text = await self._read_text(path)
         lines = text.splitlines()
         start = max(1, _argument(args, "start_line", int, 1))
-        end = min(len(lines), _argument(args, "end_line", int, start + self._read_lines - 1))
+        end_line = _argument(args, "end_line", int, start + self._read_lines - 1)
+        if end_line < start:
+            raise ToolError("end_line меньше start_line")
+        end = min(len(lines), end_line)
         end = min(end, start + self._read_lines - 1)
         if start > len(lines):
             raise ToolError(f"в файле {path} только {len(lines)} строк")

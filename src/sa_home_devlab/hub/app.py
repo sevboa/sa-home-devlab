@@ -29,6 +29,18 @@ PURGE_INTERVAL_S = 24 * 3600.0
 WAKE_DB_NAME = "wake.sqlite"
 
 
+class _ServerEmitter:
+    def __init__(self) -> None:
+        self._server: ProtoServer | None = None
+
+    def bind(self, server: ProtoServer) -> None:
+        self._server = server
+
+    async def __call__(self, event_type: str, data: dict) -> None:
+        if self._server is not None:
+            await self._server.broadcast_event(event_type, data)
+
+
 async def purge_loop(
     hub_queue: HubQueue, retention_days: int, interval_s: float = PURGE_INTERVAL_S
 ) -> None:
@@ -100,7 +112,8 @@ def build_hub_app(
 async def run_hub(settings) -> None:
     cfg = settings.devlab_hub
     host = cfg.bind_host or await vpn_address()
-    store = HubStore(cfg.data_dir, cfg.bench_windows)
+    emitter = _ServerEmitter()
+    store = HubStore(cfg.data_dir, cfg.bench_windows, emitter=emitter)
     await store.open()
     await store.epics.resume_all()
     wake_db = Database(cfg.data_dir / WAKE_DB_NAME)
@@ -114,6 +127,7 @@ async def run_hub(settings) -> None:
     nodes = SwarmNodes(node_link.get_state, settings.node.id or socket.gethostname(), host)
     server = ProtoServer(cfg.socket, HubService(store, nodes), token=settings.swarm.token)
     await server.start()
+    emitter.bind(server)
     runner = web.AppRunner(build_hub_app(store, nodes, settings.swarm.token, silence))
     await runner.setup()
     await web.TCPSite(runner, host, cfg.port).start()
