@@ -11,7 +11,7 @@ from typing import Any
 
 from sa_home_devlab import protocol
 from sa_home_devlab.db.connection import Database
-from sa_home_devlab.hub import epics, queue
+from sa_home_devlab.hub import epics, queue, repos
 from sa_home_devlab.hub.epics import HubEpics
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.utils.clock import utc_now
@@ -109,6 +109,14 @@ class HubStore:
         columns = await cur.fetchall()
         key = {row["name"] for row in columns if row["pk"]}
         return bool(columns) and key == {"name"}
+
+    async def add_project(self, name: str) -> Path:
+        name = await self.queue.add_project(name)
+        try:
+            return await repos.init_bare(self.git_root, name)
+        except (HubError, OSError):
+            await self.queue.remove_project(name)
+            raise
 
     async def close(self) -> None:
         await self._db.close()

@@ -9,8 +9,9 @@ from sa_home_node.proto.wire import ERR_UNKNOWN_ACTION, ProtoError
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub.errors import HubError
+from sa_home_devlab.hub.mcp_tools import job_view, live_fields
 from sa_home_devlab.hub.nodes import NodeDirectory
-from sa_home_devlab.hub.queue import DEFAULT_PAGE, Job, wire_job
+from sa_home_devlab.hub.queue import DEFAULT_PAGE, Job
 from sa_home_devlab.hub.store import HubStore
 
 TITLE_MAX_CHARS = 120
@@ -99,31 +100,8 @@ def task_title(task: str) -> str:
     return ""
 
 
-def _job_view(job: Job, with_task: bool = True) -> dict[str, Any]:
-    data = wire_job(job)
-    data[protocol.FIELD_ACTIVE_S] = job.active_s()
-    data[protocol.FIELD_TITLE] = task_title(job.task)
-    if not with_task:
-        del data["task"]
-    return data
-
-
-def _live_fields(job: Job, live: dict[str, Any]) -> dict[str, Any]:
-    fields: dict[str, Any] = {
-        protocol.PAYLOAD_TOKENS: max(job.tokens, live.get(protocol.PAYLOAD_TOKENS, 0))
-    }
-    for key in protocol.LIVE_VIEW_FIELDS:
-        if key in live:
-            fields[key] = live[key]
-    if job.status == protocol.STATUS_RUNNING and live.get(protocol.FIELD_PHASE):
-        fields[protocol.FIELD_PHASE] = live[protocol.FIELD_PHASE]
-    if not live.get(protocol.FIELD_USAGE_KNOWN, True) and not fields[protocol.PAYLOAD_TOKENS]:
-        fields[protocol.FIELD_USAGE_KNOWN] = False
-    return fields
-
-
 def owner_job_view(job: Job, epic_title: str | None = None) -> dict[str, Any]:
-    view = _job_view(job, with_task=False)
+    view = job_view(job, with_task=False)
     view[protocol.FIELD_TITLE] = epic_title if epic_title else task_title(job.task)
     return view
 
@@ -214,7 +192,7 @@ class HubService:
                 for dep_id in dep_ids
             ]
             view[protocol.FIELD_SLOT_WAIT] = job.id in waiting
-            view.update(_live_fields(job, lives.get(job.id, {})))
+            view.update(live_fields(job, lives.get(job.id, {})))
             epic_id = job.params.get(protocol.PARAM_EPIC)
             if epic_id in epic_totals:
                 view[protocol.FIELD_EPIC_TOTAL] = epic_totals[epic_id]

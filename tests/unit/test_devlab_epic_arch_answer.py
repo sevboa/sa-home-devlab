@@ -8,7 +8,7 @@ from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.utils.process import run
 
 CLIENT = "claude"
-EXECUTOR = "mycraft"
+EXECUTOR = "worker-node"
 MODEL = "qwen"
 PROJECT = "demo"
 BASE = "base/start"
