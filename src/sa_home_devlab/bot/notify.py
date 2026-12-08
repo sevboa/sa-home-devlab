@@ -3,10 +3,55 @@ from __future__ import annotations
 import html
 from typing import Any
 
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
 from sa_home_devlab import protocol
 
 CURSOR_KEY = "devlab_inbox_cursor"
 DEDUP_KEY = "devlab:{seq}"
+
+CB_PREFIX = "dl"
+CB_RELEASE = "rel"
+CB_STOP = "stop"
+CB_RESUME = "res"
+CB_EPIC_RESUME = "epr"
+CB_EPIC_STOP = "eps"
+
+
+def question_keyboard(job_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="▶️ Продолжить", callback_data=f"{CB_PREFIX}:{CB_RELEASE}:{job_id}"),
+            InlineKeyboardButton(text="⏹ Остановить", callback_data=f"{CB_PREFIX}:{CB_STOP}:{job_id}"),
+        ]
+    ])
+
+
+def epic_keyboard(epic_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="▶️ Продолжить", callback_data=f"{CB_PREFIX}:{CB_EPIC_RESUME}:{epic_id}"),
+            InlineKeyboardButton(text="⏹ Остановить", callback_data=f"{CB_PREFIX}:{CB_EPIC_STOP}:{epic_id}"),
+        ]
+    ])
+
+
+def failed_keyboard(job_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="▶️ Возобновить", callback_data=f"{CB_PREFIX}:{CB_RESUME}:{job_id}"),
+        ]
+    ])
+
+
+def notice_keyboard(kind: str, job_id: str, epic_id: str = "") -> InlineKeyboardMarkup | None:
+    if kind == protocol.MSG_QUESTION:
+        return question_keyboard(job_id)
+    if kind == protocol.MSG_FAILED:
+        return failed_keyboard(job_id)
+    if kind == protocol.MSG_EPIC_WAITING:
+        return epic_keyboard(epic_id) if epic_id else None
+    return None
 
 NOTIFIED_KINDS = (
     protocol.MSG_QUESTION,

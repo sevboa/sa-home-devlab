@@ -38,4 +38,5 @@ PLUGIN = Plugin(
         ("devlab_models", DevlabModelsConfig),
         ("devlab_notify", DevlabNotifyConfig),
     ),
+    bot="sa_home_devlab.bot.spec:BOT",
 )
