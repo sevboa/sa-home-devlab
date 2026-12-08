@@ -14,6 +14,7 @@ from typing import Protocol
 
 from sa_home_node.process import ProcResult
 
+from sa_home_devlab.agent.sandbox import CallHandler, PipeSession, SessionReply
 from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor.runner import RunResult
 from sa_home_devlab.fixups.devlab import DEVLAB_WRAPPER_PATH
@@ -141,6 +142,26 @@ class WrapperClient:
     ) -> None:
         archive = await asyncio.to_thread(pack_directory, directory, skip)
         await self.checked(command, command, name, input=archive, timeout=SYNC_TIMEOUT_S)
+
+    def open_session(self, name: str, argv: Sequence[str]) -> PipeSession:
+        return PipeSession([*self._prefix, "session", name, shlex.join(argv)])
+
+    async def session_request(
+        self,
+        session: PipeSession,
+        payload: bytes,
+        timeout_s: float,
+        on_call: CallHandler | None = None,
+    ) -> SessionReply:
+        await self._pause.wait_thawed()
+        started = self._clock()
+        frozen_before = self._pause.frozen_total()
+        return await session.request(
+            payload,
+            timeout_s,
+            lambda: self._clock() - started - (self._pause.frozen_total() - frozen_before),
+            on_call,
+        )
 
     async def exec(self, name: str, argv: Sequence[str], timeout_s: float) -> RunResult:
         limit = max(1, math.ceil(timeout_s))

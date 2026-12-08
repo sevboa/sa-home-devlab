@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from sa_home_devlab.executor.spec import TestSection
 from sa_home_devlab.executor.wrapper import SYNC_TIMEOUT_S, RunnerError, WrapperClient
 
 log = logging.getLogger(__name__)
@@ -26,6 +27,15 @@ class ImageRecipe:
     setup: tuple[str, ...] = ()
     setup_files: tuple[str, ...] = ()
     env: tuple[tuple[str, str], ...] = ()
+
+    @classmethod
+    def from_section(cls, section: TestSection, default_image: str) -> ImageRecipe:
+        return cls(
+            image=section.image or default_image,
+            setup=tuple(section.setup),
+            setup_files=tuple(section.setup_files),
+            env=tuple(section.env.items()),
+        )
 
 
 def read_setup_files(workdir: Path, names: Sequence[str]) -> dict[str, bytes]:

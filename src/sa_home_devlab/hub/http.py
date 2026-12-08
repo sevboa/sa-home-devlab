@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from datetime import datetime
-from typing import Protocol
 
 from aiohttp import web
 
@@ -11,15 +9,7 @@ from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.nodes import NodeDirectory
 from sa_home_devlab.hub.queue import TransitionRefused
 from sa_home_devlab.hub.store import HubStore, Principal
-
-
-class SilenceState(Protocol):
-    until: datetime | None
-
-
-class SilenceSource(Protocol):
-    async def load(self) -> SilenceState | None: ...
-
+from sa_home_devlab.silence import SilenceSource, SilenceState
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 

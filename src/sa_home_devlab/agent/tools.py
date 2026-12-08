@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sa_home_devlab.agent.paths import matches
-from sa_home_devlab.agent.sandbox import Sandbox, SandboxPathError, safe_relative
+from sa_home_devlab.agent.sandbox import FileSandbox, SandboxPathError, safe_relative
 from sa_home_devlab.agent.script import (
     TestCounts,
     api_functions,
@@ -191,7 +191,7 @@ def _with_final_newline(data: bytes) -> bytes | None:
 class ToolBox:
     def __init__(
         self,
-        sandbox: Sandbox,
+        sandbox: FileSandbox,
         spec: AgentSpec,
         read_lines: int = 200,
     ) -> None:

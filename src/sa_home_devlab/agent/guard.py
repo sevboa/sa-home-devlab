@@ -4,7 +4,7 @@ import asyncio
 import fnmatch
 from collections.abc import Callable
 
-from sa_home_devlab.agent.sandbox import Sandbox
+from sa_home_devlab.agent.sandbox import FileSandbox
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.protocol import RED_TESTS_ITEM, RED_TESTS_MARKER
 
@@ -55,7 +55,7 @@ def _in_allowed(path: str, allowed: tuple[str, ...]) -> bool:
 class FinishGuard:
     def __init__(
         self,
-        sandbox: Sandbox,
+        sandbox: FileSandbox,
         spec: AgentSpec,
         heavy: asyncio.Lock | None = None,
         on_phase: PhaseListener | None = None,
