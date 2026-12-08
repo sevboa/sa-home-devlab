@@ -13,9 +13,11 @@ DEDUP_KEY = "devlab:{seq}"
 CB_PREFIX = "dl"
 CB_RELEASE = "rel"
 CB_STOP = "stop"
+CB_STOP_CONFIRM = "stopc"
 CB_RESUME = "res"
 CB_EPIC_RESUME = "epr"
 CB_EPIC_STOP = "eps"
+CB_EPIC_STOP_CONFIRM = "epsc"
 
 
 def question_keyboard(job_id: str) -> InlineKeyboardMarkup:
@@ -40,6 +42,22 @@ def failed_keyboard(job_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
             InlineKeyboardButton(text="▶️ Возобновить", callback_data=f"{CB_PREFIX}:{CB_RESUME}:{job_id}"),
+        ]
+    ])
+
+
+def stop_confirm_keyboard(job_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="⚠️ Подтвердить остановку", callback_data=f"{CB_PREFIX}:{CB_STOP_CONFIRM}:{job_id}"),
+        ]
+    ])
+
+
+def epic_stop_confirm_keyboard(epic_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="⚠️ Подтвердить остановку", callback_data=f"{CB_PREFIX}:{CB_EPIC_STOP_CONFIRM}:{epic_id}"),
         ]
     ])
 

@@ -7,8 +7,31 @@ from typing import Any
 from sa_home_devlab import protocol
 from sa_home_devlab.bot.hub_call import call_hub
 from sa_home_devlab.bot.jobs_view import PAGE_SIZE, render_card, render_page
+from sa_home_devlab.bot.notify import (
+    CB_EPIC_RESUME,
+    CB_EPIC_STOP,
+    CB_EPIC_STOP_CONFIRM,
+    CB_PREFIX,
+    CB_RELEASE,
+    CB_RESUME,
+    CB_STOP,
+    CB_STOP_CONFIRM,
+    epic_stop_confirm_keyboard,
+    stop_confirm_keyboard,
+)
 
 log = logging.getLogger(__name__)
+
+POST_KINDS = {
+    CB_RELEASE: protocol.MSG_RELEASE,
+    CB_STOP_CONFIRM: protocol.MSG_STOP,
+    CB_RESUME: protocol.MSG_RESUME,
+}
+
+EPIC_POST_KINDS = {
+    CB_EPIC_RESUME: protocol.MSG_RESUME,
+    CB_EPIC_STOP_CONFIRM: protocol.MSG_STOP,
+}
 
 
 async def handle_jobs(message: Any, ctx: Any) -> None:
@@ -49,3 +72,42 @@ async def handle_dj_c(callback: Any, ctx: Any) -> None:
     rich_msg, keyboard = render_card(job, 0, now=now)
     await callback.message.edit_text(rich_msg.html, reply_markup=keyboard)
     await callback.answer()
+
+
+async def handle_dl_callback(callback: Any, ctx: Any) -> None:
+    data = callback.data or ""
+    parts = data.split(":")
+    if len(parts) < 3 or parts[0] != CB_PREFIX:
+        await callback.answer()
+        return
+    code = parts[1]
+    entity_id = parts[2]
+
+    if code == CB_STOP:
+        await callback.message.edit_reply_markup(reply_markup=stop_confirm_keyboard(entity_id))
+        await callback.answer()
+        return
+
+    if code == CB_EPIC_STOP:
+        await callback.message.edit_reply_markup(reply_markup=epic_stop_confirm_keyboard(entity_id))
+        await callback.answer()
+        return
+
+    if code in POST_KINDS:
+        action = protocol.ACTION_OWNER_POST
+        kind = POST_KINDS[code]
+    elif code in EPIC_POST_KINDS:
+        action = protocol.ACTION_OWNER_EPIC_POST
+        kind = EPIC_POST_KINDS[code]
+    else:
+        await callback.answer()
+        return
+
+    try:
+        await call_hub(ctx, action, {protocol.FIELD_ID: entity_id, protocol.FIELD_KIND: kind})
+    except (ConnectionError, OSError, TimeoutError, RuntimeError) as exc:
+        await callback.answer(str(exc), show_alert=True)
+        return
+
+    await callback.answer()
+    await callback.message.edit_reply_markup(reply_markup=None)
