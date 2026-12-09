@@ -5,7 +5,7 @@ import json
 import logging
 import secrets
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
@@ -130,9 +130,12 @@ class Epic:
     carried_red: str = ""
 
 
+EPIC_FIELDS = frozenset(field.name for field in fields(Epic))
+
+
 def _epic(row: aiosqlite.Row) -> Epic:
     keys = set(row.keys())
-    data = {key: row[key] for key in keys}
+    data = {key: row[key] for key in keys if key in EPIC_FIELDS}
     if PRIORITY_COLUMN not in keys:
         data[PRIORITY_COLUMN] = 0
     if CARRIED_RED_COLUMN not in keys:
