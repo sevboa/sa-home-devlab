@@ -109,8 +109,8 @@ def build_hub_app(
     return app
 
 
-async def run_hub(settings) -> None:
-    cfg = settings.devlab_hub
+async def run_hub(ctx) -> None:
+    cfg = ctx.sections["devlab_hub"]
     host = cfg.bind_host or await vpn_address()
     emitter = _ServerEmitter()
     store = HubStore(cfg.data_dir, cfg.bench_windows, emitter=emitter)
@@ -118,17 +118,19 @@ async def run_hub(settings) -> None:
     await store.epics.resume_all()
     wake_db = Database(cfg.data_dir / WAKE_DB_NAME)
     await wake_db.open()
-    node_link = ServiceLink(
-        settings.node.socket, token=settings.swarm.token, display_name="нода (devlab_hub)"
-    )
-    await node_link.start()
+    node_link = None
+    if ctx.node_socket:
+        node_link = ServiceLink(
+            ctx.node_socket, token=ctx.swarm_token, display_name="нода (devlab_hub)"
+        )
+        await node_link.start()
     silence = SilenceService(MemoryStateStore())
     waker = ExecutorWaker(store, node_link, None, cfg.executor_node, silence=silence)
-    nodes = SwarmNodes(node_link.get_state, settings.node.id or socket.gethostname(), host)
-    server = ProtoServer(cfg.socket, HubService(store, nodes), token=settings.swarm.token)
+    nodes = SwarmNodes(node_link.get_state if node_link else dict, ctx.node_id or socket.gethostname(), host)
+    server = ProtoServer(cfg.socket, HubService(store, nodes), token=ctx.swarm_token)
     await server.start()
     emitter.bind(server)
-    runner = web.AppRunner(build_hub_app(store, nodes, settings.swarm.token, silence))
+    runner = web.AppRunner(build_hub_app(store, nodes, ctx.swarm_token, silence))
     await runner.setup()
     await web.TCPSite(runner, host, cfg.port).start()
     log.info("Служба devlab_hub запущена: http://%s:%d, данные %s", host, cfg.port, cfg.data_dir)
@@ -145,7 +147,8 @@ async def run_hub(settings) -> None:
         for task in (purge_task, wake_task, stall_task):
             with contextlib.suppress(asyncio.CancelledError):
                 await task
-        await node_link.stop()
+        if node_link:
+            await node_link.stop()
         await wake_db.close()
         log.info("Останов службы devlab_hub...")
         await runner.cleanup()

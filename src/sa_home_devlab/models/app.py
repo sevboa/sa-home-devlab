@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 
 VPN_IP_TIMEOUT_S = 10.0
 PROVIDER_QUOTA_INTERVAL_S = 3600.0
+FALLBACK_NEIGHBOR_SOCKET = "./data/llm.sock"
 
 
 async def vpn_address() -> str:
@@ -56,8 +57,9 @@ async def provider_quota_loop(
         await asyncio.sleep(interval_s)
 
 
-async def run_models(settings) -> None:
-    cfg = settings.devlab_models
+async def run_models(ctx) -> None:
+    sections = getattr(ctx, "sections", None)
+    cfg = sections["devlab_models"] if sections and "devlab_models" in sections else ctx.devlab_models
     if not cfg.hub_url or not cfg.hub_token or not cfg.entries:
         raise RuntimeError(
             "devlab_models: нужны hub_url, hub_token и хотя бы одна [devlab_models.<имя>]"
@@ -75,7 +77,7 @@ async def run_models(settings) -> None:
         on_night=control.set_night,
     )
     neighbor = (
-        start_following(gate, cfg.neighbor_socket or settings.llm.socket) if local else None
+        start_following(gate, cfg.neighbor_socket or FALLBACK_NEIGHBOR_SOCKET) if local else None
     )
     windows = {name: RateWindow(spec.rpm) for name, spec in cfg.entries.items()}
     ledger = Ledger(cfg.data_dir)
