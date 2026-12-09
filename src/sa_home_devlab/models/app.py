@@ -7,6 +7,7 @@ import logging
 from aiohttp import web
 
 from sa_home_devlab import protocol
+from sa_home_devlab.address import resolve_bind_address
 from sa_home_devlab.models.backends import build_backend
 from sa_home_devlab.models.gateway import Gateway
 from sa_home_devlab.models.hubclient import HEARTBEAT_INTERVAL_S, HubClient
@@ -18,20 +19,8 @@ from sa_home_devlab.utils.process import run as _run_process
 
 log = logging.getLogger(__name__)
 
-VPN_IP_TIMEOUT_S = 10.0
 PROVIDER_QUOTA_INTERVAL_S = 3600.0
 FALLBACK_NEIGHBOR_SOCKET = "./data/llm.sock"
-
-
-async def vpn_address() -> str:
-    try:
-        result = await _run_process(["vpn", "ip", "-4"], timeout=VPN_IP_TIMEOUT_S)
-    except (OSError, TimeoutError) as exc:
-        raise RuntimeError(f"не удалось спросить адрес vpn0: {exc}") from exc
-    words = result.stdout_text.split()
-    if result.returncode != 0 or not words:
-        raise RuntimeError(f"vpn ip -4 не дал адреса: {result.stderr_text}")
-    return words[0]
 
 
 async def heartbeat_loop(
@@ -64,8 +53,8 @@ async def run_models(ctx) -> None:
         raise RuntimeError(
             "devlab_models: нужны hub_url, hub_token и хотя бы одна [devlab_models.<имя>]"
         )
-    host = cfg.bind_host or await vpn_address()
-    control = SliceControl()
+    host = await resolve_bind_address(cfg.bind_host, cfg.address_command)
+    control = SliceControl(_run_process)
     backends = {
         name: build_backend(name, spec, cfg, control) for name, spec in cfg.entries.items()
     }

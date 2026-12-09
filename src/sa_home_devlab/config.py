@@ -80,6 +80,7 @@ class DevlabHubConfig(BaseModel):
     port: int = Field(default=8720, ge=1, le=65535)
     data_dir: Path = Path("/mnt/data/devlab")
     bind_host: str = ""
+    address_command: list[str] = Field(default_factory=list)
     mailbox_retention_days: int = Field(default=30, ge=1)
     stalled_after_min: int = Field(default=45, ge=1)
     stall_check_s: float = Field(default=60.0, gt=0)
@@ -141,6 +142,7 @@ class DevlabModelsConfig(BaseModel):
     hub_token: str = ""
     port: int = Field(default=8721, ge=1, le=65535)
     bind_host: str = ""
+    address_command: list[str] = Field(default_factory=list)
     data_dir: Path = Path("./data/devlab_models")
     llamacpp_bin: str = "llama-server"
     llamacpp_port_min: int = Field(default=8730, ge=1, le=65535)
