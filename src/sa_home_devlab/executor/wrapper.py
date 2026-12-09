@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Protocol
 
 from sa_home_node.process import ProcResult
+from sa_home_node.process import run as default_run
 
 from sa_home_devlab.agent.sandbox import CallHandler, PipeSession, SessionReply
 from sa_home_devlab.config import DevlabConfig
@@ -109,7 +110,7 @@ class WrapperClient:
     def __init__(
         self,
         cfg: DevlabConfig,
-        spawn: Spawn,
+        spawn: Spawn = default_run,
         pause: PauseClock | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:

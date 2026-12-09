@@ -367,3 +367,12 @@ def test_config_validates_limits(field):
 
     with pytest.raises(ValueError):
         DevlabConfig(**{field: "1; rm -rf /"})
+
+
+def test_wrapper_client_spawns_real_processes_by_default():
+    from sa_home_node.process import run
+
+    from sa_home_devlab.config import DevlabConfig
+    from sa_home_devlab.executor.wrapper import WrapperClient
+
+    assert WrapperClient(DevlabConfig())._spawn is run
