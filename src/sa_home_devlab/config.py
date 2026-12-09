@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+CPUSET_PATTERN = r"^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$"
+OPTIONAL_CPUSET_PATTERN = r"^(|" + CPUSET_PATTERN[1:-1] + ")$"
+
+LLAMACPP_DEFAULTS: dict[str, Any] = {
+    "free": True,
+    "remote": False,
+    "threads": 8,
+    "threads_night": 12,
+    "cpus": "0-5,12-17",
+}
+
+
+class DevlabProfileConfig(BaseModel):
+    prompt_file: str = ""
+    intro_file: str = ""
+    reminder_file: str = ""
+    max_steps: int | None = Field(default=None, ge=1)
+    max_wall_s: float | None = Field(default=None, gt=0)
+    max_tokens: int | None = Field(default=None, ge=1)
+    write_prefixes: list[str] = Field(default_factory=list)
+    allow_no_changes: bool = False
+    expect_red: bool = False
+    write_new_only: bool = False
+    plan_check: bool = False
+    draft_after_reads: int = Field(default=0, ge=0)
+    require_verdict: bool = False
+    code_mode: bool = False
+    prompt_lang: Literal["ru", "en"] = "ru"
+    prompt_style: Literal["cb_v1", "cb_v2", "cb_v3", "cb_v4", "cb_v5"] = "cb_v3"
+    remote_style: Literal["r1", "r2", "r3"] = "r3"
+    protocol: Literal["tool", "text"] = "tool"
+    quick_steps: int = Field(default=0, ge=0)
+    quick_params: dict[str, Any] = Field(default_factory=dict)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class DevlabConfig(BaseModel):
+    socket: str = "./data/devlab.sock"
+    root: str = "/models/sa-home/devlab"
+    user: str = "devlab"
+    hub_url: str = ""
+    hub_token: str = ""
+    work_dir: str = ""
+    poll_interval_s: float = Field(default=5.0, gt=0)
+    heartbeat_interval_s: float = Field(default=30.0, gt=0)
+    owner_wait_s: float = Field(default=3600.0, ge=0)
+    freeze_max_s: float = Field(default=300.0, gt=0)
+    neighbor_socket: str = ""
+    switch_url: str = ""
+    test_image: str = "docker.io/library/python:3.13-slim"
+    test_cpuset: str = Field(default="6-11,18-23", pattern=CPUSET_PATTERN)
+    test_cpus: float = Field(default=12.0, gt=0)
+    test_memory: str = Field(default="24g", pattern=r"^[0-9]+[kmg]$")
+    agent_cpuset: str = Field(default="6-11", pattern=CPUSET_PATTERN)
+    agent_cpus: float = Field(default=6.0, gt=0)
+    agent_memory: str = Field(default="12g", pattern=r"^[0-9]+[kmg]$")
+    agent_slots: int = Field(default=1, ge=1, le=4)
+    agent_slot_models: list[Literal["any", "local", "remote"]] = Field(default_factory=list, max_length=4)
+    build_timeout_s: float = Field(default=1800.0, gt=0)
+    agent_max_steps: int = Field(default=60, ge=1)
+    agent_max_wall_s: float = Field(default=8 * 3600.0, gt=0)
+    agent_max_red_runs: int = Field(default=5, ge=1)
+    agent_max_cost_usd: float = Field(default=2.0, ge=0)
+    agent_max_tokens: int = Field(default=0, ge=0)
+    agent_context_tokens: int = Field(default=16000, ge=1000)
+    agent_reply_tokens: int = Field(default=2000, ge=100)
+    agent_profiles: dict[str, DevlabProfileConfig] = Field(default_factory=dict)
+    specs_dir: str = ""
+
+
+class DevlabHubConfig(BaseModel):
+    socket: str = "./data/devlab_hub.sock"
+    port: int = Field(default=8720, ge=1, le=65535)
+    data_dir: Path = Path("/mnt/data/devlab")
+    bind_host: str = ""
+    mailbox_retention_days: int = Field(default=30, ge=1)
+    stalled_after_min: int = Field(default=45, ge=1)
+    stall_check_s: float = Field(default=60.0, gt=0)
+    executor_node: str = ""
+    hub_node: str = ""
+    bench_windows: list[str] = Field(default_factory=list)
+
+
+class DevlabNotifyConfig(BaseModel):
+    enabled: bool = False
+    poll_s: float = Field(default=30.0, gt=0)
+    facts_max_chars: int = Field(default=1500, ge=100)
+
+
+class DevlabModelConfig(BaseModel):
+    kind: Literal["openai", "llamacpp"] = "openai"
+    base_url: str = ""
+    model: str = ""
+    api_key: str = ""
+    proxy: str = ""
+    free: bool = False
+    price_in_per_m: float = Field(default=0.0, ge=0)
+    price_out_per_m: float = Field(default=0.0, ge=0)
+    rpm: int = Field(default=0, ge=0)
+    rpd: int = Field(default=0, ge=0)
+    context: int = Field(default=0, ge=0)
+    remote: bool = True
+    report_cost: bool = False
+    params: dict[str, Any] = Field(default_factory=dict)
+    override: dict[str, Any] = Field(default_factory=dict)
+    read_timeout_s: int = Field(default=300, ge=1)
+    gguf: str = ""
+    threads: int = Field(default=0, ge=0)
+    threads_night: int = Field(default=0, ge=0)
+    cpus: str = Field(default="", pattern=OPTIONAL_CPUSET_PATTERN)
+    cpus_night: str = Field(default="", pattern=OPTIONAL_CPUSET_PATTERN)
+    idle_unload_s: int = Field(default=600, ge=0)
+    extra_args: list[str] = Field(default_factory=list)
+    shared_key: bool = False
+    provider_quota: bool = False
+    keep_reasoning: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _local_defaults(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("kind") == "llamacpp":
+            return {**LLAMACPP_DEFAULTS, **data}
+        return data
+
+    @model_validator(mode="after")
+    def _llamacpp_needs_gguf(self) -> DevlabModelConfig:
+        if self.kind == "llamacpp" and not self.gguf:
+            raise ValueError("kind=llamacpp требует gguf")
+        return self
+
+
+class DevlabModelsConfig(BaseModel):
+    hub_url: str = ""
+    hub_token: str = ""
+    port: int = Field(default=8721, ge=1, le=65535)
+    bind_host: str = ""
+    data_dir: Path = Path("./data/devlab_models")
+    llamacpp_bin: str = "llama-server"
+    llamacpp_port_min: int = Field(default=8730, ge=1, le=65535)
+    llamacpp_port_max: int = Field(default=8749, ge=1, le=65535)
+    freeze_max_s: float = Field(default=300.0, gt=0)
+    neighbor_socket: str = ""
+    entries: dict[str, DevlabModelConfig] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _collect_entries(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        own = {k: v for k, v in data.items() if k in cls.model_fields}
+        own["entries"] = {k: v for k, v in data.items() if k not in cls.model_fields and isinstance(v, dict)}
+        return own

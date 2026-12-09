@@ -1,0 +1,60 @@
+# Бот devlab
+
+## Обзор
+
+Модуль `src/sa_home_devlab/bot/` содержит интеграцию с Telegram-ботом для управления заданиями devlab и уведомлений о статусе.
+
+## Компоненты
+
+### spec.py
+
+Определяет спецификацию бота `BOT` с командой `/jobs`, роутером `"devlab"` и хуками `on_start`/`on_stop` для запуска `DevlabNotifier`.
+
+- `build_router(ctx: BotContext) -> Router` — создаёт роутер с хендлерами `/jobs`, `dj:p:*`, `dj:c:*`
+- `_on_start(ctx)` — запускает `DevlabNotifier` с owner_ids из подписок
+- `_on_stop(ctx)` — останавливает `DevlabNotifier`
+
+### handlers.py
+
+Хендлеры для команд бота:
+
+- `handle_jobs(message, ctx)` — показывает список активных заданий
+- `handle_dj_p(callback, ctx)` — пагинация списка заданий
+- `handle_dj_c(callback, ctx)` — карточка задания
+
+Все хендлеры используют `_call_hub(ctx, action, args)` для вызова хаба через `ctx.node_link.command()` с адресом из `ctx.sections["devlab_notify"].hub_node`.
+
+### notifier.py
+
+`DevlabNotifier` — фоновая задача для опроса inbox хаба и отправки уведомлений владельцам.
+
+- `tick()` — один проход: читает курсор из `ctx.app_state`, вызывает `owner_inbox`, отправляет уведомления через `ctx.notifier.send_direct()`
+- `start()` / `stop()` — управление задачей
+- `kick()` — форсированный запуск следующего прохода
+
+Курсор хранится в `ctx.app_state` под ключом `devlab_inbox_cursor`. При первом запуске (курсора нет) сохраняется курсор из ответа хаба, но уведомления не отправляются.
+
+### jobs_view.py
+
+Функции рендеринга списка заданий и карточек:
+
+- `render_page(jobs, offset, total, now, counts, epics)` — HTML-страница списка с клавиатурой
+- `render_card(job, offset, now, confirm_stop)` — карточка одного задания
+
+### notify.py
+
+Функции форматирования уведомлений:
+
+- `compose_text(message, max_chars)` — текст уведомления из сообщения inbox
+- `wants_notice(message)` — проверка, нужно ли уведомление
+- `notice_keyboard(kind, job_id, epic_id)` — клавиатура для кнопок действий
+
+## Изменения
+
+**2026-12-08**: Перевод бота на реальные API sa_home_telegram:
+- Хендлеры используют `ctx.node_link.command(action, args, dst=Address(...), timeout=...)` вместо несуществующего `ctx.hub.owner_jobs()`
+- `DevlabNotifier` использует `ctx.app_state.get/set` вместо `store.get_state/set_state`
+- Отправка уведомлений через `ctx.notifier.send_direct(chat_id, text, reply_markup=, dedup_key=)`
+- Адрес хаба берётся из `ctx.sections["devlab_notify"].hub_node`
+- Время берётся из `datetime.now(UTC)` вместо `ctx.now`
+- Тесты переписаны на фейки с реальными сигнатурами API

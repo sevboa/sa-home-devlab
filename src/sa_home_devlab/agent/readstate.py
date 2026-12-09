@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+STYLE_CB_V5 = "cb_v5"
+UNCHANGED_NOTE = (
+    "[note] {path} unchanged since call {call} - the content is above in this "
+    "conversation or in your script variables"
+)
+
+
+class RepeatLog:
+    def __init__(self) -> None:
+        self._files: dict[str, tuple[str, list[tuple[int, int, int]]]] = {}
+
+    def reset(self) -> None:
+        self._files.clear()
+
+    def forget_call(self, call: int) -> None:
+        for _digest, spans in self._files.values():
+            spans[:] = [span for span in spans if span[2] != call]
+
+    def sync(self, live_calls: list[int]) -> None:
+        for _digest, spans in self._files.values():
+            spans[:] = [span for span in spans if span[2] in live_calls]
+
+    def check(self, path: str, digest: str, start: int, end: int, call: int) -> str:
+        known = self._files.get(path)
+        if known is None or known[0] != digest:
+            known = (digest, [])
+            self._files[path] = known
+        spans = known[1]
+        same_start = _same_start_call(spans, start)
+        if same_start is not None:
+            return UNCHANGED_NOTE.format(path=path, call=same_start)
+        covering = _covering_call(spans, start, end)
+        if covering is not None:
+            return UNCHANGED_NOTE.format(path=path, call=covering)
+        spans.append((start, end, call))
+        return ""
+
+
+def _same_start_call(spans: list[tuple[int, int, int]], start: int) -> int | None:
+    for span_start, _span_end, call in spans:
+        if span_start == start:
+            return call
+    return None
+
+
+def _covering_call(spans: list[tuple[int, int, int]], start: int, end: int) -> int | None:
+    reach = start
+    calls: list[int] = []
+    for span_start, span_end, call in sorted(spans):
+        if span_start <= reach and span_end >= reach:
+            reach = span_end + 1
+            calls.append(call)
+    return max(calls) if calls and reach > end else None
