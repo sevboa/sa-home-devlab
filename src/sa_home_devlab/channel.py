@@ -12,6 +12,7 @@ from typing import Any
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from sa_home_node.proto.client import ProtoClient
 from sa_home_node.proto.endpoints import resolve_endpoint
 from sa_home_node.proto.wire import Envelope
@@ -23,6 +24,7 @@ log = logging.getLogger(__name__)
 SendFn = Callable[..., Awaitable[None]]
 RECONNECT_DELAY_S = 5.0
 MAX_QUEUE = 50
+CHANNEL_CAPABILITIES = {"claude/channel": {}}
 
 DEFAULT_CONFIGS = ("./config.toml", "~/.config/sa-home-devlab/config.toml")
 
@@ -117,6 +119,23 @@ class ChannelMcpServer:
             "devlab-channel",
             on_list_tools=self._handle_list_tools,
             on_call_tool=self._handle_call_tool,
+        )
+        self._server.add_request_handler(
+            "server/discover",
+            types.RequestParams,
+            self._handle_discover,
+        )
+
+    async def _handle_discover(
+        self, ctx: Any, params: types.RequestParams | None
+    ) -> types.DiscoverResult:
+        return types.DiscoverResult(
+            supported_versions=list(MODERN_PROTOCOL_VERSIONS),
+            capabilities=self._server.get_capabilities(
+                experimental_capabilities=CHANNEL_CAPABILITIES,
+                protocol_version=ctx.protocol_version,
+            ),
+            instructions=self._server.instructions,
         )
 
     def _save_connection(self, ctx: Any) -> None:
@@ -229,7 +248,7 @@ class ChannelMcpServer:
 
         async with stdio_server() as (read_stream, write_stream):
             init_options = self._server.create_initialization_options(
-                experimental_capabilities={"claude/channel": {}}
+                experimental_capabilities=CHANNEL_CAPABILITIES
             )
             bus_task = asyncio.create_task(self._bus_loop(endpoint, token))
             try:

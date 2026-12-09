@@ -11,6 +11,7 @@ from sa_home_node.proto.servicelink import ServiceLink
 from sa_home_node.wake.peers import NodeLink  # noqa: F401
 
 from sa_home_devlab import protocol
+from sa_home_devlab.address import resolve_bind_address
 from sa_home_devlab.db.connection import Database
 from sa_home_devlab.hub import connect_http, executor_api, git_http, mcp_http
 from sa_home_devlab.hub.http import build_app
@@ -20,11 +21,9 @@ from sa_home_devlab.hub.service import HubService
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.hub.waker import WAKE_STEP_INTERVAL_S, ExecutorWaker
 from sa_home_devlab.silence import MemoryStateStore, SilenceService
-from sa_home_devlab.utils.process import run
 
 log = logging.getLogger(__name__)
 
-VPN_IP_TIMEOUT_S = 10.0
 PURGE_INTERVAL_S = 24 * 3600.0
 WAKE_DB_NAME = "wake.sqlite"
 
@@ -84,17 +83,6 @@ async def wake_loop(waker: ExecutorWaker, interval_s: float = WAKE_STEP_INTERVAL
         await asyncio.sleep(interval_s)
 
 
-async def vpn_address() -> str:
-    try:
-        result = await run(["vpn", "ip", "-4"], timeout=VPN_IP_TIMEOUT_S)
-    except (OSError, TimeoutError) as exc:
-        raise RuntimeError(f"не удалось спросить адрес vpn0: {exc}") from exc
-    words = result.stdout_text.split()
-    if result.returncode != 0 or not words:
-        raise RuntimeError(f"vpn ip -4 не дал адреса: {result.stderr_text}")
-    return words[0]
-
-
 def build_hub_app(
     store: HubStore,
     nodes: NodeDirectory,
@@ -111,7 +99,7 @@ def build_hub_app(
 
 async def run_hub(ctx) -> None:
     cfg = ctx.sections["devlab_hub"]
-    host = cfg.bind_host or await vpn_address()
+    host = await resolve_bind_address(cfg.bind_host, cfg.address_command)
     emitter = _ServerEmitter()
     store = HubStore(cfg.data_dir, cfg.bench_windows, emitter=emitter)
     await store.open()

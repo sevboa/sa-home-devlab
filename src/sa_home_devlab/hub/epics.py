@@ -606,10 +606,24 @@ class HubEpics:
     async def _enqueue(self, epic: Epic, task: EpicTask, tasks: Sequence[EpicTask]) -> None:
         is_tester = task.profile == protocol.PROFILE_TESTER
         red = [] if is_tester else await self._red_tests_before(task, tasks)
-        if not is_tester and epic.carried_red:
-            carried = json.loads(epic.carried_red)
-            if isinstance(carried, list):
-                red = list(dict.fromkeys([t for t in carried if isinstance(t, str)] + red))
+        if not is_tester:
+            current_red = await self.collect_carried_red(epic.id)
+            stored_red = json.loads(epic.carried_red) if epic.carried_red else []
+
+            tester_files = set()
+            for t in tasks:
+                if t.profile == protocol.PROFILE_TESTER and t.outcome == OUTCOME_DONE:
+                    tester_files.update(t.paths)
+
+            current_set = set(current_red)
+            filtered_stored = [
+                test
+                for test in stored_red
+                if test in current_set or not any(f in test for f in tester_files)
+            ]
+
+            all_red = list(dict.fromkeys(filtered_stored + current_red + red))
+            red = all_red
         plan_tasks = [
             PlanTask(t.title, t.task, t.model, t.profile, t.paths, t.depends_on) for t in tasks
         ]
