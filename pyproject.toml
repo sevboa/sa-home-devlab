@@ -21,14 +21,14 @@ devlab = "sa_home_devlab:PLUGIN"
 
 [project.optional-dependencies]
 bot = [
-    "sa-home-telegram @ git+https://github.com/sevboa/sa-home-telegram@v0.1.0",
+    "sa-home-telegram @ git+https://github.com/sevboa/sa-home-telegram@v0.1.1",
 ]
 mcp = [
     "mcp>=2.2,<3",
 ]
 dev = [
     "mcp>=2.2,<3",
-    "sa-home-telegram @ git+https://github.com/sevboa/sa-home-telegram@v0.1.0",
+    "sa-home-telegram @ git+https://github.com/sevboa/sa-home-telegram@v0.1.1",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "pytest-xdist>=3.5",
