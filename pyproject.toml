@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sa-home-devlab"
-version = "0.1.4"
+version = "0.1.5"
 description = "Мастерская агентов как плагин sa-home-node: хаб заданий, шлюз моделей, исполнитель в Podman"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -40,7 +40,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-sa_home_devlab = ["**/*.sql", "**/*.sh"]
+sa_home_devlab = ["**/*.sql", "**/*.sh", "**/*.md"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
