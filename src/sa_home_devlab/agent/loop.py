@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from sa_home_devlab import protocol
 from sa_home_devlab.agent.context import (
     FOLDED_OUTPUT_PREFIX,
     estimate_tokens,
@@ -28,13 +29,14 @@ from sa_home_devlab.agent.model import (
     PaidFreeModelError,
     ToolCall,
 )
-from sa_home_devlab.agent.sandbox import FAILED_LINE
+from sa_home_devlab.agent.sandbox import FAILED_LINE, SandboxPathError
 from sa_home_devlab.agent.script import SCRIPT_FAILED_HEAD, TestCounts
 from sa_home_devlab.agent.tools import (
     READ_ONLY_TOOLS,
     TOOL_ASK_OWNER,
     TOOL_EXECUTE,
     TOOL_FINISH,
+    TOOL_ORDER_TEST,
     TOOL_STEP_DONE,
     UNKNOWN_TOOL_EXAMPLE,
     ControlRequest,
@@ -722,7 +724,7 @@ class AgentLoop:
             )
         except ToolError as exc:
             return f"ошибка: {exc}", None
-        except Exception as exc:
+        except (OSError, SandboxPathError, RuntimeError) as exc:
             log.warning("Инструмент %s упал: %s", call.name, type(exc).__name__)
             return f"ошибка инструмента: {type(exc).__name__}: {exc}", None
         if outcome.green is not None:
@@ -746,10 +748,21 @@ class AgentLoop:
         summary = None
         if control.tool == TOOL_FINISH:
             result, summary = await self._finish(control.args, seg)
+        elif control.tool == TOOL_ORDER_TEST:
+            result, summary = await self._order_test(control.args)
         else:
             result = self._ask(control.args, seg)
         parts = [text, f"{control.label}: {result}" if result else ""]
         return "\n".join(part for part in parts if part), summary
+
+    async def _order_test(self, args: dict[str, Any]) -> tuple[str, str | None]:
+        path = args.get("path")
+        reason = args.get("reason")
+        if not isinstance(path, str) or not path.strip():
+            return "ошибка: order_test требует непустой path", None
+        if not isinstance(reason, str) or not reason.strip():
+            return "ошибка: order_test требует непустой reason", None
+        return "", f"{protocol.ANSWER_BAD_TEST} {path.strip()}\n{reason.strip()}"
 
     def _ask(self, args: dict[str, Any], seg: Segment) -> str:
         question = args.get("question")

@@ -17,6 +17,7 @@ from sa_home_devlab.hub import joblogs, repos
 from sa_home_devlab.hub.epic_plan import (
     PlanTask,
     check_plan,
+    epic_test_files,
     later_test_files,
     neighbors_note,
     parse_red_tests,
@@ -704,7 +705,7 @@ class HubEpics:
                     protocol.PARAM_EPIC: epic.id,
                     protocol.PARAM_EPIC_INDEX: task.idx,
                     protocol.PARAM_ARCHITECT_ANSWERS: task.architect_answers,
-                    protocol.PARAM_EPIC_LOCKED: ["*"],
+                    protocol.PARAM_EPIC_LOCKED: epic_test_files(tasks),
                 },
             )
             await conn.execute(

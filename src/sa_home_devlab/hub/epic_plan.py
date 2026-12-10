@@ -70,6 +70,10 @@ def later_test_files(tasks: Sequence[Planned], index: int) -> list[str]:
     return [path for path in dict.fromkeys(skipped) if path not in own]
 
 
+def epic_test_files(tasks: Sequence[Planned]) -> list[str]:
+    return list(dict.fromkeys(path for task in tasks for path in plan_test_files(task.paths)))
+
+
 def tester_locked_files(tasks: Sequence[Planned], index: int) -> list[str]:
     if tasks[index].profile == protocol.PROFILE_TESTER:
         return []

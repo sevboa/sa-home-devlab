@@ -1,11 +1,9 @@
 from sa_home_devlab.agent.notes import NOTES_LIMIT_CHARS
-from sa_home_devlab.agent.remote import SCRIPT_OUTPUT_MAX_CHARS_R2
 from sa_home_devlab.agent.script import (
     SCRIPT_CHECK_R2,
     SCRIPT_OUTPUT_CHARS,
     with_check_api,
 )
-
 
 SETTING_TITLE_EN = "## Setting"
 RULES_TITLE_EN = "Project rules (mandatory):"
@@ -39,15 +37,15 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
     (
         "glob",
         "def glob(pattern: str) -> list[str]: ...",
-        "paths of project files matching a pattern from the root: * within a directory, ** across "
-        "directories, ? one character; glob(\"src/**/*.py\")",
+        ("paths of project files matching a pattern from the root: * within a directory, ** across "
+        "directories, ? one character; glob(\"src/**/*.py\")"),
     ),
     (
         "read",
         "def read(path: str, start: int = 1, end: int | None = None) -> str: ...",
-        "file text, lines start..end (1-based, end inclusive), without start and end the whole "
+        ("file text, lines start..end (1-based, end inclusive), without start and end the whole "
         "file; exact text, suitable for old in edit(); missing file, non-text file or start "
-        "beyond the last line - EditError (\"в файле N строк\")",
+        "beyond the last line - EditError (\"в файле N строк\")"),
     ),
     (
         "read_numbered",
@@ -62,71 +60,77 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
     (
         "grep",
         'def grep(pattern: str, prefix: str = "", context: int = 0) -> list[str]: ...',
-        "Python regular expression over the lines of files whose path starts with prefix; "
+        ("Python regular expression over the lines of files whose path starts with prefix; "
         "returns a list of strings \"path:n:line\" (context \"path-n-line\"), at most 200; "
-        "there is no shell, so slice in Python: grep(...)[:40], not | head",
+        "there is no shell, so slice in Python: grep(...)[:40], not | head"),
     ),
     (
         "edit",
         "def edit(path: str, old: str, new: str) -> None: ...",
-        "replace the single occurrence of old with new in the file at once; 0 or more than 1 "
+        ("replace the single occurrence of old with new in the file at once; 0 or more than 1 "
         "occurrences (the text lists match line numbers), a closed path, or new comments or "
-        "docstrings in .py under src/ and tests/ - EditError, the edit is not applied",
+        "docstrings in .py under src/ and tests/ - EditError, the edit is not applied"),
     ),
     (
         "write",
         "def write(path: str, content: str) -> None: ...",
-        "create or overwrite a file at once; a closed path or new comments or docstrings in .py "
-        "under src/ and tests/ - EditError, the edit is not applied",
+        ("create or overwrite a file at once; a closed path or new comments or docstrings in .py "
+        "under src/ and tests/ - EditError, the edit is not applied"),
     ),
     (
         "run",
         "def run(command: str) -> Result: ...",
-        "an allowed command as a string without a shell: no |, &&, > or substitutions "
+        ("an allowed command as a string without a shell: no |, &&, > or substitutions "
         "(pytest..., ruff...); returns Result; a disallowed command - Result with code 126, no "
-        "exception",
+        "exception"),
     ),
     (
         "run_tests",
         "def run_tests(paths: list[str]) -> Result: ...",
-        "pytest over a list of test paths (path::test_name works); returns Result; if a test "
+        ("pytest over a list of test paths (path::test_name works); returns Result; if a test "
         "that existed before the task edits fails, output gets the line \"упал тест, "
-        "существовавший до правок задания\"",
+        "существовавший до правок задания\""),
     ),
     (
         "step_done",
         "def step_done(text: str) -> None: ...",
-        "optional intermediate check of a step with summary text (finish() closes all steps "
+        ("optional intermediate check of a step with summary text (finish() closes all steps "
         "itself); the guard runs the changed tests; "
         "accepted - control returns and the script goes on; rejected - StepRejected with the "
-        "reason, the script stops",
+        "reason, the script stops"),
     ),
     (
         "finish",
         "def finish(summary: str) -> NoReturn: ...",
-        "finish the task with summary; the guard checks the diff, tests and project rules; "
+        ("finish the task with summary; the guard checks the diff, tests and project rules; "
         "ends the script; a long summary - in triple quotes: "
-        "finish(\"\"\"Итог: \"x\" готов.\"\"\")",
+        "finish(\"\"\"Итог: \"x\" готов.\"\"\")"),
     ),
     (
         "ask_owner",
         "def ask_owner(question: str) -> NoReturn: ...",
-        "ask the owner (a long question - in triple quotes, as in finish()); the answer "
-        "arrives as the next message; ends the script",
+        ("ask the owner (a long question - in triple quotes, as in finish()); the answer "
+        "arrives as the next message; ends the script"),
+    ),
+    (
+        "order_test",
+        "def order_test(path: str, reason: str) -> NoReturn: ...",
+        ("order a run of the file path with the remark reason: the order closes the task and the "
+        "hub reruns the job that checks this file with this remark; ends the script"),
     ),
     (
         "diff",
         "def diff() -> str: ...",
-        "unified diff of all changed text files in the working copy against the task base "
-        "(src, tests, docs and the rest)",
+        ("unified diff of all changed text files in the working copy against the task base "
+        "(src, tests, docs and the rest)"),
     ),
     (
         "note",
         "def note(text: str) -> None: ...",
-        "append a note to the task notes file: it survives history folding and restarts and its "
+        ("append a note to the task notes file: it survives history folding and restarts and its "
         "text is shown to you at the start; write signatures, paths, expected values, decisions, "
         f"what is already done; limit {NOTES_LIMIT_CHARS} chars, when full the note is not "
-        "written and a request to compress via notes_set() is printed",
+        "written and a request to compress via notes_set() is printed"),
     ),
     (
         "notes",
@@ -141,22 +145,22 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
     (
         "Result",
         "class Result: ...",
-        "outcome of run()/run_tests(): code: int, output: str (output tail), ok: bool (code == "
+        ("outcome of run()/run_tests(): code: int, output: str (output tail), ok: bool (code == "
         "0); print(r) prints \"[код N]\" and the output; run_tests() appends lines "
         "\"комментарии запрещены: path:line ...\" and sets ok=False if changed .py files under "
-        "src/ and tests/ contain comments or docstrings",
+        "src/ and tests/ contain comments or docstrings"),
     ),
     (
         "StepRejected",
         "class StepRejected(Exception): ...",
-        "the guard did not accept step_done(): the reason is in the exception text, the script "
-        "stops",
+        ("the guard did not accept step_done(): the reason is in the exception text, the script "
+        "stops"),
     ),
     (
         "EditError",
         "class EditError(Exception): ...",
-        "an edit or read failed: fragment not found or found more than once, no such file or "
-        "it is not text, start beyond the end of the file, closed path",
+        ("an edit or read failed: fragment not found or found more than once, no such file or "
+        "it is not text, start beyond the end of the file, closed path"),
     ),
 )
 
@@ -164,11 +168,11 @@ _API_V5_READ = (
     (
         "read",
         "def read(path: str, start: int = 1, end: int | None = None) -> str: ...",
-        "file text, lines start..end (1-based, end inclusive), without start and end the whole "
+        ("file text, lines start..end (1-based, end inclusive), without start and end the whole "
         "file; exact text, suitable for old in edit(); a repeated read of an unchanged range "
         "that is already above in this conversation prints a note "
         "\"[note] ... unchanged since call N\" in the call output; missing file, non-text file or "
-        "start beyond the end - EditError (\"в файле N строк\")",
+        "start beyond the end - EditError (\"в файле N строк\")"),
     ),
     (
         "read_numbered",
@@ -180,9 +184,9 @@ _API_V5_WRITE = (
     (
         "write",
         "def write(path: str, content: str) -> None: ...",
-        "create a new file at once; edits of an existing file go through edit(path, old, new); a "
+        ("create a new file at once; edits of an existing file go through edit(path, old, new); a "
         "closed path or new comments or docstrings in .py under src/ and tests/ - EditError, the "
-        "edit is not applied",
+        "edit is not applied"),
     ),
 )
 
@@ -190,9 +194,9 @@ _API_V5_WRITE = (
 _API_V5_TODO = (
     "todo",
     "def todo(items: list[str | tuple[str, str]] | None = None) -> str | None: ...",
-    "your own task list: replaces it with items, each a string or a (text, status) pair, "
+    ("your own task list: replaces it with items, each a string or a (text, status) pair, "
     "status is pending, in_progress or done; todo() without items returns the current list; "
-    "it survives history folding and restarts and is shown to you with the notes",
+    "it survives history folding and restarts and is shown to you with the notes"),
 )
 
 
@@ -237,7 +241,7 @@ SCRIPT_API_R2_EN = with_check_api(
     (
         SCRIPT_CHECK_R2[0],
         SCRIPT_CHECK_R2[1],
-        "in one call: the narrow tests (paths or the changed test files of the task) and the "
-        "project guards (ruff etc.); a Result with an OK/FAIL summary for each check",
+        ("in one call: the narrow tests (paths or the changed test files of the task) and the "
+        "project guards (ruff etc.); a Result with an OK/FAIL summary for each check"),
     ),
 )

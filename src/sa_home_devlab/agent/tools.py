@@ -72,6 +72,7 @@ TOOL_RUN_COMMAND = "run_command"
 TOOL_RUN_TESTS = "run_tests"
 TOOL_FINISH = "finish"
 TOOL_ASK_OWNER = "ask_owner"
+TOOL_ORDER_TEST = "order_test"
 TOOL_STEP_DONE = "step_done"
 TOOL_SEARCH = "search"
 TOOL_EXECUTE = "execute"
@@ -106,6 +107,7 @@ SCRIPT_STATE_RESET = (
 SCRIPT_BUDGET_MARGIN_S = 20.0
 DIFF_EMPTY = "изменений относительно базы нет"
 STEP_GATE_MISSING = "закрыть шаг из скрипта сейчас нельзя"
+ORDER_TEST_ORDERED = "заказ теста {path} принят: задание закрыто, хаб перезапустит проверяющее его задание"
 CALL_UNKNOWN = "неизвестный вызов хоста {name!r}"
 SCRIPT_TOOL_NOTE = (
     "[note] {name} — функция внутри кода, а не инструмент; вызов исполнен как код инструмента "
@@ -271,6 +273,13 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "Завершает работу. Принимается только при изменённых файлах и зелёных тестах.",
         summary=_text("Что сделано"),
     ),
+    _schema(
+        TOOL_ORDER_TEST,
+        "Заказать прогон файла path с замечанием reason: заказ закрывает задание, хаб "
+        "перезапустит задание, которое проверяет этот файл, с этим замечанием.",
+        path=_text("Путь тест-файла, который нужно перезапустить"),
+        reason=_text("Замечание для задания, которое проверяет этот файл"),
+    ),
 ]
 
 SEARCH_DEFINITION = _schema(
@@ -390,6 +399,7 @@ class ToolBox:
             TOOL_WRITE_FILE: self._write_file,
             TOOL_RUN_COMMAND: self._run_command,
             TOOL_RUN_TESTS: self._run_tests,
+            TOOL_ORDER_TEST: self._order_test,
         }
         if spec.code_mode:
             self._handlers = {TOOL_SEARCH: self._search, TOOL_EXECUTE: self._execute}
@@ -641,6 +651,20 @@ class ToolBox:
         result = await self._sandbox.exec(argv, timeout_s)
         text = result.summary(self._spec.output_chars, timeout_s)
         return ToolOutcome(text, green=result.ok)
+
+    async def _order_test(self, args: dict[str, Any]) -> ToolOutcome:
+        path = safe_relative(_argument(args, "path", str))
+        reason = str(_argument(args, "reason", str)).strip()
+        if not reason:
+            raise ToolError("reason обязателен: скажи, что не так с тестом")
+        return ToolOutcome(
+            ORDER_TEST_ORDERED.format(path=path),
+            control=ControlRequest(
+                TOOL_ORDER_TEST,
+                {"path": path, "reason": reason},
+                TOOL_ORDER_TEST,
+            ),
+        )
 
     async def _as_script(self, name: str, args: dict[str, Any]) -> ToolOutcome:
         code = f"print({name}(**{args!r}))"

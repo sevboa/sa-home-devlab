@@ -9,6 +9,7 @@ from sa_home_devlab.agent.sandbox import IGNORED_DIRS
 CONTROL_STEP_DONE = "step_done"
 CONTROL_FINISH = "finish"
 CONTROL_ASK_OWNER = "ask_owner"
+CONTROL_ORDER_TEST = "order_test"
 SCRIPT_GREP_MAX_MATCHES = 200
 SCRIPT_GREP_MAX_FILE_BYTES = 200_000
 SCRIPT_FILENAME = "<script>"
@@ -36,15 +37,15 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
     (
         "glob",
         "def glob(pattern: str) -> list[str]: ...",
-        "пути файлов проекта по шаблону от корня: * внутри каталога, ** через каталоги, ? один "
-        "символ; glob(\"src/**/*.py\")",
+        ("пути файлов проекта по шаблону от корня: * внутри каталога, ** через каталоги, ? один "
+        "символ; glob(\"src/**/*.py\")"),
     ),
     (
         "read",
         "def read(path: str, start: int = 1, end: int | None = None) -> str: ...",
-        "текст файла, строки start..end (с 1, end включительно), без start и end — весь файл; "
+        ("текст файла, строки start..end (с 1, end включительно), без start и end — весь файл; "
         "точный текст, годится для old в edit(); нет файла, файл не текстовый или start за "
-        "концом файла — EditError («в файле N строк»)",
+        "концом файла — EditError («в файле N строк»)"),
     ),
     (
         "read_numbered",
@@ -59,70 +60,76 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
     (
         "grep",
         'def grep(pattern: str, prefix: str = "", context: int = 0) -> list[str]: ...',
-        "регулярное выражение Python по строкам файлов с путём от prefix; возвращает список "
+        ("регулярное выражение Python по строкам файлов с путём от prefix; возвращает список "
         "строк «путь:n:строка» (контекст «путь-n-строка»), не больше 200; оболочки нет, срез "
-        "делай в Python: grep(...)[:40], а не | head",
+        "делай в Python: grep(...)[:40], а не | head"),
     ),
     (
         "edit",
         "def edit(path: str, old: str, new: str) -> None: ...",
-        "заменить в файле единственное вхождение old на new сразу; 0 или больше 1 вхождения "
+        ("заменить в файле единственное вхождение old на new сразу; 0 или больше 1 вхождения "
         "(в тексте номера строк совпадений), закрытый путь, новые комментарии или докстринги "
-        "в .py под src/ и tests/ — EditError, правка не применяется",
+        "в .py под src/ и tests/ — EditError, правка не применяется"),
     ),
     (
         "write",
         "def write(path: str, content: str) -> None: ...",
-        "создать или перезаписать файл сразу; закрытый путь или новые комментарии и докстринги "
-        "в .py под src/ и tests/ — EditError, правка не применяется",
+        ("создать или перезаписать файл сразу; закрытый путь или новые комментарии и докстринги "
+        "в .py под src/ и tests/ — EditError, правка не применяется"),
     ),
     (
         "run",
         "def run(command: str) -> Result: ...",
-        "разрешённая команда строкой без оболочки: без |, &&, > и подстановок (pytest…, ruff…); "
-        "вернёт Result; недопустимая команда — Result с кодом 126, исключения нет",
+        ("разрешённая команда строкой без оболочки: без |, &&, > и подстановок (pytest…, ruff…); "
+        "вернёт Result; недопустимая команда — Result с кодом 126, исключения нет"),
     ),
     (
         "run_tests",
         "def run_tests(paths: list[str]) -> Result: ...",
-        "pytest по списку путей тестов (можно путь::имя_теста); вернёт Result; если упал тест, "
+        ("pytest по списку путей тестов (можно путь::имя_теста); вернёт Result; если упал тест, "
         "существовавший до правок задания, в output строка «упал тест, существовавший до правок "
-        "задания»",
+        "задания»"),
     ),
     (
         CONTROL_STEP_DONE,
         "def step_done(text: str) -> None: ...",
-        "необязательная промежуточная проверка шага с итогом text (finish() сам закрывает все "
+        ("необязательная промежуточная проверка шага с итогом text (finish() сам закрывает все "
         "шаги); страж прогонит изменённые тесты; "
         "принят — возвращает управление, скрипт идёт дальше; не принят — StepRejected с "
-        "причиной, скрипт останавливается",
+        "причиной, скрипт останавливается"),
     ),
     (
         CONTROL_FINISH,
         "def finish(summary: str) -> NoReturn: ...",
-        "завершить задание с итогом summary; страж проверит дифф, тесты и правила проекта; "
+        ("завершить задание с итогом summary; страж проверит дифф, тесты и правила проекта; "
         "завершает скрипт; длинный итог — в тройных кавычках: "
-        "finish(\"\"\"Итог: \"x\" готов.\"\"\")",
+        "finish(\"\"\"Итог: \"x\" готов.\"\"\")"),
     ),
     (
         CONTROL_ASK_OWNER,
         "def ask_owner(question: str) -> NoReturn: ...",
-        "вопрос владельцу (длинный — в тройных кавычках, как у finish()); ответ придёт "
-        "следующим сообщением; завершает скрипт",
+        ("вопрос владельцу (длинный — в тройных кавычках, как у finish()); ответ придёт "
+        "следующим сообщением; завершает скрипт"),
+    ),
+    (
+        CONTROL_ORDER_TEST,
+        "def order_test(path: str, reason: str) -> NoReturn: ...",
+        ("заказать прогон файла path с замечанием reason: заказ закрывает задание, хаб "
+        "перезапустит задание, которое проверяет этот файл, с этим замечанием; завершает скрипт"),
     ),
     (
         "diff",
         "def diff() -> str: ...",
-        "унифицированный дифф всех изменённых текстовых файлов рабочей копии против базы "
-        "задания (src, tests, docs и остальные)",
+        ("унифицированный дифф всех изменённых текстовых файлов рабочей копии против базы "
+        "задания (src, tests, docs и остальные)"),
     ),
     (
         "note",
         "def note(text: str) -> None: ...",
-        "дописать заметку в файл заметок задания: он переживает свёртку истории и перезапуск, "
+        ("дописать заметку в файл заметок задания: он переживает свёртку истории и перезапуск, "
         "его текст показан тебе в начале; пиши сигнатуры, пути, ожидаемые значения, решения, "
         f"что уже сделано; лимит {NOTES_LIMIT_CHARS} симв., при переполнении заметка не "
-        "пишется, а печатается просьба сжать через notes_set()",
+        "пишется, а печатается просьба сжать через notes_set()"),
     ),
     (
         "notes",
@@ -137,10 +144,10 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
     (
         "Result",
         "class Result: ...",
-        "итог run()/run_tests(): code: int, output: str (хвост вывода), ok: bool (code == "
+        ("итог run()/run_tests(): code: int, output: str (хвост вывода), ok: bool (code == "
         "0); print(r) печатает «[код N]» и вывод; run_tests() добавляет в output строки "
         "«комментарии запрещены: путь:строка …» и ставит ok=False, если в изменённых .py "
-        "файлах src/ и tests/ есть комментарии или докстринги",
+        "файлах src/ и tests/ есть комментарии или докстринги"),
     ),
     (
         "StepRejected",
@@ -150,8 +157,8 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
     (
         "EditError",
         "class EditError(Exception): ...",
-        "правка или чтение не удались: фрагмент не найден или найден не один раз, файла нет или "
-        "он не текстовый, start за концом файла, путь закрыт",
+        ("правка или чтение не удались: фрагмент не найден или найден не один раз, файла нет или "
+        "он не текстовый, start за концом файла, путь закрыт"),
     ),
 )
 
@@ -164,8 +171,8 @@ SCRIPT_RUN_TESTS_R2_ABOUT = (
 SCRIPT_CHECK_R2 = (
     "check",
     "def check(paths: list[str] | None = None) -> Result: ...",
-    "одним вызовом: узкие тесты (paths или изменённые тестовые файлы задания) и стражи проекта "
-    "(ruff и др.); Result со сводкой «OK …» или «FAIL …» по каждой проверке",
+    ("одним вызовом: узкие тесты (paths или изменённые тестовые файлы задания) и стражи проекта "
+    "(ruff и др.); Result со сводкой «OK …» или «FAIL …» по каждой проверке"),
 )
 
 
@@ -271,8 +278,8 @@ class _Signal(BaseException):
         self.payload = args
 
 
-def _signal(tool, key, value):
-    raise _Signal(tool, {key: str(value)})
+def _signal(tool, **payload):
+    raise _Signal(tool, {key: str(value) for key, value in payload.items()})
 
 
 def _call(name, args):
@@ -327,13 +334,17 @@ def notes_set(text):
 
 
 def finish(summary):
-    _signal("finish", "summary", summary)
+    _signal("finish", summary=summary)
 
 
 def ask_owner(question):
     if _CONFIG.get("ask_denied"):
         raise EditError(_CONFIG["ask_denied"])
-    _signal("ask_owner", "question", question)
+    _signal("ask_owner", question=question)
+
+
+def order_test(path, reason):
+    _signal("order_test", path=path, reason=reason)
 
 
 def _relative(path):
