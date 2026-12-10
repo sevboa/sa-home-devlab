@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 from aiohttp import web
@@ -22,6 +23,7 @@ STORE_KEY = web.AppKey("store", HubStore)
 NODES_KEY = web.AppKey("nodes", NodeDirectory)
 SWARM_TOKEN_KEY = web.AppKey("swarm_token", str)
 SILENCE_KEY = web.AppKey("silence", SilenceSource)
+CONTENT_DIR_KEY = web.AppKey("content_dir", Path)
 
 
 async def silence_state(app: web.Application) -> SilenceState | None:
@@ -58,8 +60,13 @@ async def auth_middleware(request: web.Request, handler: Handler) -> web.StreamR
     principal = await request.app[STORE_KEY].authenticate(token) if token else None
     if principal is None:
         raise web.HTTPUnauthorized(headers={"WWW-Authenticate": "Bearer"})
-    node_ips = (await request.app[NODES_KEY].addresses()).get(principal.name, frozenset())
+    source = principal.node or principal.name
+    node_ips = (await request.app[NODES_KEY].addresses()).get(source, frozenset())
     if request.remote not in node_ips:
+        raise web.HTTPForbidden()
+    if principal.tools and request.url.path.startswith(
+        (protocol.HTTP_API_PREFIX, protocol.HTTP_GIT_PREFIX)
+    ):
         raise web.HTTPForbidden()
     allowed = getattr(handler, ROLES_ATTR, None)
     if allowed is not None and principal.role not in allowed:
@@ -120,6 +127,7 @@ def build_app(
     nodes: NodeDirectory,
     swarm_token: str = "",
     silence: SilenceSource | None = None,
+    content_dir: Path | None = None,
 ) -> web.Application:
     app = web.Application(middlewares=[error_middleware, auth_middleware])
     app[STORE_KEY] = store
@@ -127,6 +135,8 @@ def build_app(
     app[SWARM_TOKEN_KEY] = swarm_token
     if silence is not None:
         app[SILENCE_KEY] = silence
+    if content_dir is not None:
+        app[CONTENT_DIR_KEY] = content_dir
     app.router.add_get(protocol.HTTP_HEALTH_PATH, health)
     app.router.add_get(protocol.HTTP_SILENCE_PATH, show_silence)
     app.router.add_post(protocol.HTTP_SILENCE_PATH, set_silence)

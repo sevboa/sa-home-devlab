@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 import socket
+from pathlib import Path
 
 from aiohttp import web
 from sa_home_node.proto.server import ProtoServer
@@ -88,9 +89,10 @@ def build_hub_app(
     nodes: NodeDirectory,
     swarm_token: str = "",
     silence: SilenceService | None = None,
+    content_dir: Path | None = None,
 ) -> web.Application:
     silence_service = silence if silence is not None else SilenceService(store)
-    app = build_app(store, nodes, swarm_token, silence_service)
+    app = build_app(store, nodes, swarm_token, silence_service, content_dir)
     connect_http.add_routes(app)
     git_http.add_routes(app)
     executor_api.add_routes(app)
@@ -119,7 +121,8 @@ async def run_hub(ctx) -> None:
     server = ProtoServer(cfg.socket, HubService(store, nodes), token=ctx.swarm_token)
     await server.start()
     emitter.bind(server)
-    runner = web.AppRunner(build_hub_app(store, nodes, ctx.swarm_token, silence))
+    content_dir = Path(cfg.content_dir) if cfg.content_dir else None
+    runner = web.AppRunner(build_hub_app(store, nodes, ctx.swarm_token, silence, content_dir))
     await runner.setup()
     await web.TCPSite(runner, host, cfg.port).start()
     log.info("Служба devlab_hub запущена: http://%s:%d, данные %s", host, cfg.port, cfg.data_dir)

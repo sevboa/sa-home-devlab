@@ -88,6 +88,7 @@ class DevlabHubConfig(BaseModel):
     stall_check_s: float = Field(default=60.0, gt=0)
     executor_node: str = ""
     hub_node: str = ""
+    content_dir: str = ""
     bench_windows: list[str] = Field(default_factory=list)
 
 

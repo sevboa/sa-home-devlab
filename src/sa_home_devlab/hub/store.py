@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -22,6 +22,10 @@ LOGS_DIR_NAME = "logs"
 TOKEN_BYTES = 32
 NAME_MAX_CHARS = 64
 HEARTBEAT_FRESH_S = 120
+TOKEN_SCOPE_COLUMNS = {
+    "tools": "tools TEXT NOT NULL DEFAULT ''",
+    "node": "node TEXT NOT NULL DEFAULT ''",
+}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tokens (
@@ -30,6 +34,8 @@ CREATE TABLE IF NOT EXISTS tokens (
     hash TEXT NOT NULL UNIQUE,
     created TEXT NOT NULL,
     revoked TEXT,
+    tools TEXT NOT NULL DEFAULT '',
+    node TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (name, role)
 );
 CREATE TABLE IF NOT EXISTS heartbeats (
@@ -55,6 +61,8 @@ KEYED_TABLES = {
 class Principal:
     name: str
     role: str
+    node: str = ""
+    tools: tuple[str, ...] = ()
 
 
 def hash_token(token: str) -> str:
@@ -63,6 +71,24 @@ def hash_token(token: str) -> str:
 
 def new_token() -> str:
     return protocol.TOKEN_PREFIX + secrets.token_urlsafe(TOKEN_BYTES)
+
+
+def token_scope(name: str, tools: Sequence[str], node: str) -> tuple[tuple[str, ...], str]:
+    from sa_home_devlab.hub import mcp_tools
+
+    if not tools:
+        if node and name != node:
+            raise HubError(f"токен ноды должен называться как нода {node!r}, а не {name!r}")
+        return (), ""
+    granted = tuple(dict.fromkeys(tool.strip() for tool in tools))
+    unknown = [tool for tool in granted if tool not in mcp_tools.TOOLS_BY_NAME]
+    if unknown:
+        raise HubError(f"неизвестный инструмент: {', '.join(repr(tool) for tool in unknown)}")
+    if not node:
+        raise HubError(f"токен с инструментами {', '.join(granted)} требует ноду-источник")
+    if name == node:
+        raise HubError(f"имя токена {name!r} должно отличаться от имени ноды-источника {node!r}")
+    return granted, node
 
 
 class HubStore:
@@ -97,6 +123,9 @@ class HubStore:
             await self._db.conn.execute(
                 queue.OPEN_RUNNING_ACTIVE, (utc_now().isoformat(), protocol.STATUS_RUNNING)
             )
+        for column, definition in TOKEN_SCOPE_COLUMNS.items():
+            if not await self._has_column("tokens", column):
+                await self._db.conn.execute(f"ALTER TABLE tokens ADD COLUMN {definition}")
         if not await self._has_column("epics", epics.NOTES_COLUMN):
             await self._db.conn.execute(epics.ADD_NOTES_COLUMN)
         if not await self._has_column("epics", epics.PRIORITY_COLUMN):
@@ -148,12 +177,20 @@ class HubStore:
                     (key, value),
                 )
 
-    async def issue_token(self, name: str, role: str, replace: bool = False) -> str:
+    async def issue_token(
+        self,
+        name: str,
+        role: str,
+        replace: bool = False,
+        tools: Sequence[str] = (),
+        node: str = "",
+    ) -> str:
         name = name.strip()
         if not name or len(name) > NAME_MAX_CHARS:
             raise HubError(f"имя токена: от 1 до {NAME_MAX_CHARS} символов")
         if role not in protocol.ROLES:
             raise HubError(f"неизвестная роль {role!r}, есть: {', '.join(protocol.ROLES)}")
+        granted, source = token_scope(name, tools, node.strip())
         token = new_token()
         async with self._db.transaction() as conn:
             cur = await conn.execute(
@@ -164,8 +201,15 @@ class HubStore:
                 raise HubError(f"токен {name!r} уже выпущен: сначала revoke_token")
             await conn.execute("DELETE FROM tokens WHERE name = ? AND role = ?", (name, role))
             await conn.execute(
-                "INSERT INTO tokens (name, role, hash, created) VALUES (?, ?, ?, ?)",
-                (name, role, hash_token(token), utc_now().isoformat()),
+                "INSERT INTO tokens (name, role, hash, created, tools, node) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    name,
+                    role,
+                    hash_token(token),
+                    utc_now().isoformat(),
+                    json.dumps(granted),
+                    source,
+                ),
             )
         return token
 
@@ -192,11 +236,18 @@ class HubStore:
 
     async def authenticate(self, token: str) -> Principal | None:
         cur = await self._db.conn.execute(
-            "SELECT name, role FROM tokens WHERE hash = ? AND revoked IS NULL",
+            "SELECT name, role, tools, node FROM tokens WHERE hash = ? AND revoked IS NULL",
             (hash_token(token),),
         )
         row = await cur.fetchone()
-        return Principal(row["name"], row["role"]) if row else None
+        if row is None:
+            return None
+        return Principal(
+            row["name"],
+            row["role"],
+            row["node"],
+            tuple(json.loads(row["tools"] or "[]")),
+        )
 
     async def count_active(self) -> int:
         cur = await self._db.conn.execute("SELECT count(*) AS n FROM tokens WHERE revoked IS NULL")

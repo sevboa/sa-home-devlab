@@ -342,6 +342,7 @@ TOOL_EPIC = "devlab_epic"
 TOOL_EPIC_RESUME = "devlab_epic_resume"
 TOOL_EPIC_STOP = "devlab_epic_stop"
 TOOL_EPIC_DELETE = "devlab_epic_delete"
+TOOL_GUIDE = "devlab_guide"
 
 RESOURCE_TASK_TEMPLATE = "devlab://task-template"
 RESOURCE_USAGE = "devlab://usage"

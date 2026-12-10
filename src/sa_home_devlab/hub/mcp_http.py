@@ -8,7 +8,7 @@ from aiohttp import web
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import mcp_tools
 from sa_home_devlab.hub.errors import HubError
-from sa_home_devlab.hub.http import PRINCIPAL_KEY, STORE_KEY, roles
+from sa_home_devlab.hub.http import CONTENT_DIR_KEY, PRINCIPAL_KEY, STORE_KEY, roles
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -48,7 +48,7 @@ def initialize(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def tools_list() -> dict[str, Any]:
+def tools_list(granted: tuple[str, ...]) -> dict[str, Any]:
     return {
         "tools": [
             {
@@ -56,7 +56,7 @@ def tools_list() -> dict[str, Any]:
                 "description": tool.description,
                 "inputSchema": tool.schema(),
             }
-            for tool in mcp_tools.TOOLS
+            for tool in mcp_tools.visible_tools(granted)
         ]
     }
 
@@ -69,6 +69,8 @@ async def tools_call(ctx: mcp_tools.Context, params: dict[str, Any]) -> dict[str
     tool = mcp_tools.TOOLS_BY_NAME.get(params.get("name", ""))
     if tool is None:
         raise RpcError(INVALID_PARAMS, f"нет инструмента {params.get('name')!r}")
+    if ctx.tools and tool.name not in ctx.tools:
+        return text_result(f"{tool.name}: у токена {ctx.client!r} нет доступа к этому инструменту", True)
     arguments = params.get("arguments") or {}
     if not isinstance(arguments, dict):
         raise RpcError(INVALID_PARAMS, "arguments — объект")
@@ -114,7 +116,7 @@ async def dispatch(ctx: mcp_tools.Context, method: str, params: dict[str, Any]) 
     if method == protocol.MCP_METHOD_PING:
         return {}
     if method == protocol.MCP_METHOD_TOOLS_LIST:
-        return tools_list()
+        return tools_list(ctx.tools)
     if method == protocol.MCP_METHOD_TOOLS_CALL:
         return await tools_call(ctx, params)
     if method == protocol.MCP_METHOD_RESOURCES_LIST:
@@ -139,8 +141,14 @@ async def mcp_post(request: web.Request) -> web.Response:
     params = body.get("params") or {}
     if not isinstance(params, dict):
         return web.json_response(failure(body["id"], INVALID_PARAMS, "params — объект"))
-    session = request.headers.get("X-Devlab-Session", "")
-    ctx = mcp_tools.Context(request.app[STORE_KEY], request[PRINCIPAL_KEY].name, session)
+    principal = request[PRINCIPAL_KEY]
+    ctx = mcp_tools.Context(
+        request.app[STORE_KEY],
+        principal.name,
+        request.headers.get("X-Devlab-Session", ""),
+        principal.tools,
+        request.app.get(CONTENT_DIR_KEY),
+    )
     try:
         return web.json_response(reply(body["id"], await dispatch(ctx, body["method"], params)))
     except RpcError as exc:

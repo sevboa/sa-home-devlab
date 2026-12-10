@@ -26,7 +26,12 @@ TOKEN_ACTIONS = (
     ActionSpec(
         id=protocol.ACTION_ISSUE_TOKEN,
         title="Выпустить токен",
-        params=(NAME_PARAM, ActionParam(name="role", title="Роль", choices=protocol.ROLES)),
+        params=(
+            NAME_PARAM,
+            ActionParam(name="role", title="Роль", choices=protocol.ROLES),
+            ActionParam(name="tools", title="Инструменты через запятую", required=False),
+            ActionParam(name="node", title="Нода-источник", required=False),
+        ),
     ),
     ActionSpec(
         id=protocol.ACTION_REVOKE_TOKEN,
@@ -117,6 +122,11 @@ def owner_job_view(job: Job, epic_title: str | None = None) -> dict[str, Any]:
     view = job_view(job, with_task=False)
     view[protocol.FIELD_TITLE] = epic_title if epic_title else task_title(job.task)
     return view
+
+
+def _tool_names(args: dict[str, Any]) -> tuple[str, ...]:
+    listed = str(args.get("tools", ""))
+    return tuple(part.strip() for part in listed.split(",") if part.strip())
 
 
 def _int_arg(args: dict[str, Any], name: str, default: int) -> int:
@@ -301,11 +311,20 @@ class HubService:
         name = str(args.get("name", ""))
         if action == protocol.ACTION_ISSUE_TOKEN:
             role = str(args.get("role", ""))
+            node = str(args.get("node", ""))
+            tools = _tool_names(args)
             known = await self._nodes.addresses()
-            if len(known) > 1 and name.strip() not in known:
-                nodes = ", ".join(sorted(known))
-                raise HubError(f"имя токена должно быть нодой роя: {name!r} нет среди {nodes}")
-            return {"name": name, "role": role, "token": await self._store.issue_token(name, role)}
+            if len(known) > 1:
+                listed = ", ".join(sorted(known))
+                if tools and node not in known:
+                    raise HubError(f"нода-источник {node!r} нет среди {listed}")
+                if not tools and name.strip() not in known:
+                    raise HubError(f"имя токена должно быть нодой роя: {name!r} нет среди {listed}")
+            return {
+                "name": name,
+                "role": role,
+                "token": await self._store.issue_token(name, role, tools=tools, node=node),
+            }
         if action == protocol.ACTION_REVOKE_TOKEN:
             await self._store.revoke_token(name, str(args.get("role", "")))
             return {"name": name, "revoked": True}

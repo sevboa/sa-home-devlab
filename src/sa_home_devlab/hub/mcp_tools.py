@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sa_home_devlab import protocol
+from sa_home_devlab import protocol, task_template
 from sa_home_devlab.hub import joblogs, repos
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.queue import wire_job
@@ -36,6 +36,8 @@ class Context:
     store: HubStore
     client: str
     session: str = ""
+    tools: tuple[str, ...] = ()
+    content_dir: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -435,6 +437,15 @@ async def reviews(ctx: Context, model: str = "", since: str = "") -> Any:
     return {"reviews": await ctx.store.queue.reviews(model, since)}
 
 
+GUIDE_FILE = f"{protocol.TOOL_GUIDE}.md"
+
+
+async def guide(ctx: Context) -> str:
+    if ctx.content_dir is not None and (path := ctx.content_dir / GUIDE_FILE).is_file():
+        return path.read_text(encoding="utf-8")
+    return task_template.architect_section()
+
+
 ID = Param("id", "string", "Номер задания из devlab_submit.", required=True)
 TASK_PART_PARAMS = tuple(
     Param(name, "string", DESCRIPTIONS[name], required=name in protocol.TASK_REQUIRED_PARTS)
@@ -760,7 +771,20 @@ TOOLS: tuple[Tool, ...] = (
     ),
 )
 
-TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS}
+GUIDE_TOOL = Tool(
+    protocol.TOOL_GUIDE,
+    "Правила постановки задач в мастерскую: что требует goal, bounds, example и sources.",
+    (),
+    guide,
+)
+
+TOOLS_BY_NAME = {tool.name: tool for tool in (*TOOLS, GUIDE_TOOL)}
+
+
+def visible_tools(granted: tuple[str, ...] = ()) -> tuple[Tool, ...]:
+    if not granted:
+        return TOOLS
+    return tuple(tool for tool in TOOLS_BY_NAME.values() if tool.name in set(granted))
 
 
 @dataclass(frozen=True)
