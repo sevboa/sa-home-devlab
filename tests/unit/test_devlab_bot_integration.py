@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from aiogram.types import InputRichMessage
 
 from sa_home_devlab import protocol
 
@@ -130,13 +131,14 @@ class TestJobsHandler:
 
         message = MagicMock()
         message.answer = AsyncMock()
+        message.answer_rich = AsyncMock()
 
         await handle_jobs(message, fake_ctx)
 
-        message.answer.assert_called_once()
-        call_text = message.answer.call_args[0][0] if message.answer.call_args[0] else message.answer.call_args[1].get("text", "")
-        assert "job-001" in str(call_text)
-        assert "job-002" in str(call_text)
+        message.answer_rich.assert_awaited_once()
+        rich_message = message.answer_rich.await_args.kwargs["rich_message"]
+        assert "job-001" in rich_message.html
+        assert "job-002" in rich_message.html
 
     @pytest.mark.asyncio
     async def test_jobs_handler_shows_empty_message_when_no_jobs(self, fake_ctx):
@@ -174,7 +176,8 @@ class TestJobsHandler:
         await handle_dj_p(callback, fake_ctx)
 
         callback.answer.assert_called_once()
-        callback.message.edit_text.assert_called_once()
+        callback.message.edit_text.assert_awaited_once()
+        assert isinstance(callback.message.edit_text.await_args.kwargs["rich_message"], InputRichMessage)
 
     @pytest.mark.asyncio
     async def test_dj_c_callback_shows_card_with_job_id(self, sample_jobs, fake_ctx):
@@ -191,9 +194,9 @@ class TestJobsHandler:
         await handle_dj_c(callback, fake_ctx)
 
         callback.answer.assert_called_once()
-        callback.message.edit_text.assert_called_once()
-        call_text = callback.message.edit_text.call_args[0][0] if callback.message.edit_text.call_args[0] else callback.message.edit_text.call_args[1].get("text", "")
-        assert "job-001" in str(call_text)
+        callback.message.edit_text.assert_awaited_once()
+        rich_message = callback.message.edit_text.await_args.kwargs["rich_message"]
+        assert "job-001" in rich_message.html
 
 
 class TestDevlabNotifier:

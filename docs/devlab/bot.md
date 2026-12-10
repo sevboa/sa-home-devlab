@@ -51,6 +51,13 @@
 
 ## Изменения
 
+**2026-12-10**: Список заданий, пагинация и карточка задания отправляются как rich-сообщение:
+`handle_jobs` зовёт `message.answer_rich(rich_message=, reply_markup=)`, `handle_dj_p` и `handle_dj_c`
+— `sa_home_telegram.ui.redraw_rich(callback, rich, markup)`. Раньше `rich_msg.html` уходил в обычный
+`message.answer`/`edit_text`, и Telegram отвечал `Unsupported start tag "p"`. Текстовый аргумент и
+`parse_mode` в этих трёх путях больше не передаются; ответ «Заданий нет.» и `handle_dl_callback`
+не тронуты. Тесты: `tests/unit/test_devlab_bot_rich.py`, `tests/unit/test_devlab_bot_integration.py`.
+
 **2026-12-08**: Перевод бота на реальные API sa_home_telegram:
 - Хендлеры используют `ctx.node_link.command(action, args, dst=Address(...), timeout=...)` вместо несуществующего `ctx.hub.owner_jobs()`
 - `DevlabNotifier` использует `ctx.app_state.get/set` вместо `store.get_state/set_state`

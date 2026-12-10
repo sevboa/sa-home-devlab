@@ -4,6 +4,8 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
+from sa_home_telegram.ui import redraw_rich
+
 from sa_home_devlab import protocol
 from sa_home_devlab.bot.hub_call import call_hub
 from sa_home_devlab.bot.jobs_view import PAGE_SIZE, render_card, render_page
@@ -46,7 +48,7 @@ async def handle_jobs(message: Any, ctx: Any) -> None:
         return
     now = datetime.now(UTC)
     rich_msg, keyboard, _ = render_page(jobs, 0, total, now=now)
-    await message.answer(rich_msg.html, reply_markup=keyboard)
+    await message.answer_rich(rich_message=rich_msg, reply_markup=keyboard)
 
 
 async def handle_dj_p(callback: Any, ctx: Any) -> None:
@@ -60,7 +62,7 @@ async def handle_dj_p(callback: Any, ctx: Any) -> None:
     total = result.get(protocol.FIELD_TOTAL, 0)
     now = datetime.now(UTC)
     rich_msg, keyboard, _ = render_page(jobs, offset, total, now=now)
-    await callback.message.edit_text(rich_msg.html, reply_markup=keyboard)
+    await redraw_rich(callback, rich_msg, keyboard)
     await callback.answer()
 
 
@@ -70,7 +72,7 @@ async def handle_dj_c(callback: Any, ctx: Any) -> None:
     job = await call_hub(ctx, protocol.ACTION_OWNER_JOB, {protocol.FIELD_ID: job_id})
     now = datetime.now(UTC)
     rich_msg, keyboard = render_card(job, 0, now=now)
-    await callback.message.edit_text(rich_msg.html, reply_markup=keyboard)
+    await redraw_rich(callback, rich_msg, keyboard)
     await callback.answer()
 
 
