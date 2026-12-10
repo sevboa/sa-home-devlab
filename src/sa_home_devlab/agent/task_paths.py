@@ -1,30 +1,58 @@
+
 from __future__ import annotations
 
 import re
 
-BACKTICKED = re.compile(r"`([^`\s]+)`")
-LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
-ALLOWED_PATHS_MARK = "**Менять можно только**"
+
+def _extract_paths(text: str) -> set[str]:
+    paths = set()
+    backtick_paths = re.findall(r'`([^`]+)`', text)
+    for path in backtick_paths:
+        cleaned = path.rstrip('.,;')
+        if cleaned and '/' in cleaned and '.' in cleaned:
+            paths.add(cleaned)
+
+    if not paths:
+        words = re.findall(r'\b[\w./-]+\.[\w/]+\b', text)
+        for word in words:
+            cleaned = word.rstrip('.,;')
+            if cleaned and '/' in cleaned and '.' in cleaned:
+                paths.add(cleaned)
+
+    return paths
 
 
-def task_paths(task: str) -> tuple[str, ...]:
-    paths: dict[str, None] = {}
-    for line in task.splitlines():
-        mark_pos = _find_mark_outside_backticks(line)
-        if mark_pos < 0:
-            continue
-        for token in BACKTICKED.finditer(line[mark_pos + len(ALLOWED_PATHS_MARK) :]):
-            paths.setdefault(LINE_SUFFIX.sub("", token.group(1)), None)
-    return tuple(paths)
+def free_read_paths(task_text: str) -> set[str]:
+    paths = set()
+    for section in ["## Образец", "## Источники"]:
+        pattern = rf"{re.escape(section)}\n(.*?)(?=\n##|$)"
+        match = re.search(pattern, task_text, re.DOTALL)
+        if match:
+            content = match.group(1)
+            paths.update(_extract_paths(content))
+    return paths
 
 
-def _find_mark_outside_backticks(line: str) -> int:
-    pos = 0
-    while True:
-        pos = line.find(ALLOWED_PATHS_MARK, pos)
-        if pos < 0:
-            return -1
-        before = line[:pos]
-        if before.count("`") % 2 == 0:
-            return pos
-        pos += 1
+def draft_path(task_text: str, write_prefixes: tuple[str, ...]) -> str | None:
+    pattern = r'\*\*Менять можно только\*\*\s*(.*?)(?=\n\n|\n##|$)'
+    match = re.search(pattern, task_text, re.DOTALL)
+    if match:
+        content = match.group(1)
+        paths = _extract_paths(content)
+        for path in sorted(paths):
+            for prefix in write_prefixes:
+                if path.startswith(prefix):
+                    return path
+
+    pattern = r"## Менять можно только\n(.*?)(?=\n##|$)"
+    match = re.search(pattern, task_text, re.DOTALL)
+    if match:
+        content = match.group(1)
+        for line in content.splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                for prefix in write_prefixes:
+                    if line.startswith(prefix):
+                        return line
+
+    return None

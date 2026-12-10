@@ -7,8 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sa_home_node.process import run as process_run
-
+from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.agent.paths import matches
 from sa_home_devlab.agent.sandbox import (
     IGNORED_DIRS,
@@ -22,7 +21,6 @@ from sa_home_devlab.agent.sandbox import (
     safe_relative,
 )
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor.image import ImageRecipe, ensure_image
 from sa_home_devlab.executor.runner import JUNIT_FILE
 from sa_home_devlab.executor.spec import ProjectSpec
@@ -35,6 +33,7 @@ from sa_home_devlab.executor.wrapper import (
     extract_files,
     job_name,
 )
+from sa_home_node import process
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +47,7 @@ class PodmanSandbox:
         recipe: ImageRecipe,
         spec: AgentSpec,
         baseline: dict[str, str] | None = None,
-        spawn: Spawn = process_run,
+        spawn: Spawn = process.run,
         pause: PauseClock | None = None,
         cpus: float | None = None,
         memory: str | None = None,
@@ -256,7 +255,7 @@ class PodmanSandbox:
     async def _pull(self) -> None:
         try:
             result = await self._wrapper.call("sync-out", self._name, timeout=SYNC_TIMEOUT_S)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.warning("sync-out %s: %s", self._name, exc)
             return
         if result.returncode != 0:
@@ -306,7 +305,7 @@ SandboxFactory = Callable[[SandboxRequest], ManagedSandbox]
 
 def podman_sandbox_factory(
     cfg: DevlabConfig,
-    spawn: Spawn = process_run,
+    spawn: Spawn = process.run,
     pause: PauseClock | None = None,
     cpus: float | None = None,
     memory: str | None = None,

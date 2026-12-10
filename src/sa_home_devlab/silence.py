@@ -5,7 +5,10 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import Any, Protocol
+
+from sa_home_devlab import protocol
+from sa_home_devlab.hub.errors import HubError
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +34,14 @@ class MemoryStateStore:
             self._values.pop(key, None)
         else:
             self._values[key] = updated
+
+
+class SilenceSource(Protocol):
+    async def load(self) -> SilenceState | None: ...
+
+    async def start(self, minutes: int | None, set_by: str = "") -> SilenceState: ...
+
+    async def off(self) -> bool: ...
 
 
 @dataclass
@@ -69,8 +80,25 @@ class SilenceState:
         return self.until is None or now < self.until
 
 
-class SilenceSource(Protocol):
-    async def load(self) -> SilenceState | None: ...
+def silence_period(minutes: object) -> int | None:
+    if minutes is None:
+        return None
+    if isinstance(minutes, bool) or not isinstance(minutes, int | str):
+        raise HubError("minutes: целое число")
+    try:
+        value = int(minutes)
+    except ValueError as exc:
+        raise HubError("minutes: целое число") from exc
+    if value < 1:
+        raise HubError("срок тишины — от 1 минуты")
+    return value
+
+
+def silence_view(state: SilenceState | None) -> dict[str, Any] | None:
+    if state is None:
+        return None
+    until = state.until
+    return {protocol.FIELD_SILENCE_UNTIL: until.isoformat() if until is not None else None}
 
 
 class SilenceService:
@@ -85,8 +113,6 @@ class SilenceService:
         return None
 
     async def start(self, minutes: int | None, set_by: str = "") -> SilenceState:
-        if minutes is not None and minutes < 1:
-            raise ValueError("срок тишины — от 1 минуты")
         now = self._clock()
         end = None if minutes is None else now + timedelta(minutes=minutes)
         result: list[SilenceState] = []

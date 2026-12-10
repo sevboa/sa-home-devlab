@@ -5,6 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from sa_home_devlab import protocol
 from sa_home_devlab.agent.model import ChatModel, ModelReply, PaidFreeModelError
 
 PAID_FREE_TEXT = "бесплатная модель начала тратить деньги: ${cost:.4f} за один ответ"
@@ -79,11 +80,28 @@ class JobSpend:
         elif not self._state.model:
             self._update(model=model)
 
+    def live(self) -> dict[str, Any]:
+        state = self._state
+        live: dict[str, Any] = {
+            protocol.FIELD_MODEL_STEPS: state.replies,
+            protocol.PAYLOAD_TOKENS: self.total_tokens(),
+            protocol.FIELD_SEGMENT_TOKENS: state.tokens,
+            protocol.FIELD_USAGE_KNOWN: state.usage_replies > 0 or state.replies == 0,
+        }
+        if state.reasoning_tokens:
+            live[protocol.FIELD_REASONING_TOKENS] = state.reasoning_tokens
+        if state.context_tokens:
+            live[protocol.FIELD_CONTEXT_TOKENS] = state.context_tokens
+            live[protocol.FIELD_FOLDS] = state.folds
+            if state.context_limit:
+                live[protocol.FIELD_CONTEXT_LIMIT] = state.context_limit
+        return live
+
     def take_report(self) -> dict[str, Any]:
         state = self._state
         report = {
-            "tokens": state.tokens - state.reported_tokens,
-            "cost_usd": max(0.0, state.cost - state.reported_cost),
+            protocol.PAYLOAD_TOKENS: state.tokens - state.reported_tokens,
+            protocol.PAYLOAD_COST_USD: max(0.0, state.cost - state.reported_cost),
         }
         self._update(reported_tokens=state.tokens, reported_cost=state.cost)
         return report

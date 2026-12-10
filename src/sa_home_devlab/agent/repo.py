@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from sa_home_devlab import protocol
+from sa_home_devlab.executor.mirror import GitError, ProjectMirror
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +38,7 @@ def agent_author(model: str) -> CommitAuthor:
 class AgentRepo:
     def __init__(
         self,
-        mirror: object,
+        mirror: ProjectMirror,
         workdir: Path,
         git_dir: Path,
         job_id: str,
@@ -91,13 +93,13 @@ class AgentRepo:
     async def _head(self) -> str:
         try:
             return await self._git("rev-parse", "--verify", "-q", f"{HEAD_REF}^{{commit}}")
-        except Exception:  # noqa: BLE001
+        except GitError:
             return ""
 
     async def _is_ancestor(self, ancestor: str, descendant: str) -> bool:
         try:
             await self._git("merge-base", "--is-ancestor", ancestor, descendant)
-        except Exception:  # noqa: BLE001
+        except GitError:
             return False
         return True
 
@@ -107,11 +109,11 @@ class AgentRepo:
             self._base = await self._mirror.resolve(self._base_branch)
             try:
                 hub_tip = await self._mirror.resolve(self._wip_branch)
-            except Exception:  # noqa: BLE001
+            except GitError:
                 hub_tip = ""
             try:
                 prior = "" if hub_tip else await self._mirror.resolve(self._agent_branch)
-            except Exception:  # noqa: BLE001
+            except GitError:
                 prior = ""
             if not (self._git_dir / "HEAD").exists():
                 self._git_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -143,39 +145,127 @@ class AgentRepo:
         await self._git(*args, extra_env=self._author_env())
         return await self._head()
 
-    async def commit(self, message: str) -> str | None:
+    async def _push(self) -> bool:
+        head = await self._head()
+        if not head or head == (self._pushed or self._base):
+            return False
+        await self._mirror.runner.run(
+            "push",
+            "-q",
+            self._mirror.url,
+            f"{head}:{self._wip_ref}",
+            git_dir=self._git_dir,
+            work_tree=self._workdir,
+        )
+        self._pushed = head
+        self._last_push = self._clock()
+        return True
+
+    def _cancel_timer(self) -> None:
+        if self._timer is not None and self._timer is not asyncio.current_task():
+            self._timer.cancel()
+        self._timer = None
+
+    async def on_change(self, description: str) -> None:
         async with self._lock:
-            return await self._commit(message, allow_empty=False)
+            if await self._commit(description, allow_empty=False) is None:
+                return
+            wait = self._interval - (self._clock() - self._last_push)
+            if wait <= 0:
+                self._cancel_timer()
+                await self._push_quietly()
+            elif self._timer is None:
+                self._timer = asyncio.create_task(self._push_later(wait))
 
-    async def milestone(self, message: str) -> str | None:
+    async def _push_quietly(self) -> None:
+        try:
+            await self._push()
+        except GitError as error:
+            log.warning("push wip/%s отложен: %s", self._job_id, error)
+
+    async def _push_later(self, wait: float) -> None:
+        await asyncio.sleep(wait)
         async with self._lock:
-            return await self._commit(MILESTONE_PREFIX + message, allow_empty=False)
+            self._timer = None
+            await self._push_quietly()
 
-    async def push(self) -> str | None:
+    async def flush(self) -> bool:
         async with self._lock:
-            head = await self._head()
-            if not head or head == self._pushed:
-                return None
-            await self._git("push", "-q", "-f", "origin", self._wip_branch)
-            self._pushed = head
-            self._last_push = self._clock()
-            return head
+            self._cancel_timer()
+            return await self._push()
 
-    async def close(self, abandoned: bool = False) -> None:
+    async def milestone(self, title: str) -> str:
         async with self._lock:
-            if self._timer is not None:
-                self._timer.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await self._timer
-            if abandoned:
-                await self._commit(ABANDONED_PREFIX + LEFTOVER_MESSAGE, allow_empty=True)
-            await self.push()
+            self._cancel_timer()
+            sha = await self._commit(f"{MILESTONE_PREFIX}{title}", allow_empty=True)
+            await self._push()
+            return sha or ""
 
-    def start_periodic_push(self) -> None:
-        async def _push_loop() -> None:
-            while True:
-                await asyncio.sleep(self._interval)
-                with contextlib.suppress(Exception):
-                    await self.push()
+    async def milestones(self) -> list[str]:
+        out = await self._git("log", "--reverse", "--format=%s", f"{self._base}..{HEAD_REF}")
+        return [
+            line[len(MILESTONE_PREFIX) :]
+            for line in out.splitlines()
+            if line.startswith(MILESTONE_PREFIX)
+        ]
 
-        self._timer = asyncio.create_task(_push_loop())
+    async def _compose(self, headline: str) -> str:
+        lines = [
+            headline.strip() or f"Задание {self._job_id}",
+            "",
+            f"Задание: {self._job_id}",
+            f"Автор: {self._author.name}",
+        ]
+        milestones = await self.milestones()
+        if milestones:
+            lines += ["", "Вехи:", *(f"- {title}" for title in milestones)]
+        return "\n".join(lines) + "\n"
+
+    async def _squash(self, headline: str) -> str | None:
+        await self._commit(LEFTOVER_MESSAGE, allow_empty=False)
+        await self._push()
+        tree = await self._git("rev-parse", f"{HEAD_REF}^{{tree}}")
+        if tree == await self._git("rev-parse", f"{self._base}^{{tree}}"):
+            return None
+        message = await self._compose(headline)
+        sha = await self._git(
+            "commit-tree", tree, "-p", self._base, "-m", message, extra_env=self._author_env()
+        )
+        await self._mirror.runner.run(
+            "push",
+            "-q",
+            self._mirror.url,
+            f"+{sha}:{protocol.HEADS_REF_PREFIX}{self._agent_branch}",
+            git_dir=self._git_dir,
+            work_tree=self._workdir,
+        )
+        return sha
+
+    async def _drop_wip(self) -> None:
+        if self._pushed:
+            await self._mirror.delete_branch(self._wip_branch)
+            self._pushed = ""
+        await asyncio.to_thread(shutil.rmtree, self._git_dir, True)
+
+    async def _close(self, headline: str, keep_wip: bool) -> str | None:
+        async with self._lock:
+            self._cancel_timer()
+            sha = await self._squash(headline)
+            if keep_wip:
+                await asyncio.to_thread(shutil.rmtree, self._git_dir, True)
+            else:
+                await self._drop_wip()
+            return sha
+
+    async def finish(self, summary: str) -> str | None:
+        return await self._close(summary, keep_wip=False)
+
+    async def abandon(self, reason: str) -> str | None:
+        return await self._close(f"{ABANDONED_PREFIX}{reason}", keep_wip=True)
+
+    async def aclose(self) -> None:
+        timer, self._timer = self._timer, None
+        if timer is not None:
+            timer.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await timer

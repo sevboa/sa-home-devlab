@@ -8,17 +8,17 @@ import re
 import shlex
 import tarfile
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Protocol
 
-from sa_home_node.process import ProcResult
-from sa_home_node.process import run as default_run
-
-from sa_home_devlab.agent.sandbox import CallHandler, PipeSession, SessionReply
 from sa_home_devlab.config import DevlabConfig
+from sa_home_devlab.agent.sandbox import CallHandler, PipeSession, SessionReply
 from sa_home_devlab.executor.runner import RunResult
+from sa_home_devlab.models.neighbor import NeverFrozen
 from sa_home_devlab.fixups.devlab import DEVLAB_WRAPPER_PATH
+from sa_home_node import process
+from sa_home_node.process import ProcResult
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +32,6 @@ class PauseClock(Protocol):
     def frozen_total(self) -> float: ...
 
     async def wait_thawed(self) -> None: ...
-
 
 EXEC_GRACE_S = 30.0
 EXEC_TICK_S = 0.5
@@ -96,26 +95,16 @@ def extract_member(archive: bytes, name: str) -> bytes | None:
     return extract_files(archive).get(name)
 
 
-class _NeverFrozen:
-    frozen = False
-
-    def frozen_total(self) -> float:
-        return 0.0
-
-    async def wait_thawed(self) -> None:
-        pass
-
-
 class WrapperClient:
     def __init__(
         self,
         cfg: DevlabConfig,
-        spawn: Spawn = default_run,
+        spawn: Spawn = process.run,
         pause: PauseClock | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._spawn = spawn
-        self._pause = pause or _NeverFrozen()
+        self._pause = pause or NeverFrozen()
         self._clock = clock
         self._prefix = ["sudo", "-n", "-u", cfg.user, str(DEVLAB_WRAPPER_PATH)]
 
@@ -144,26 +133,6 @@ class WrapperClient:
         archive = await asyncio.to_thread(pack_directory, directory, skip)
         await self.checked(command, command, name, input=archive, timeout=SYNC_TIMEOUT_S)
 
-    def open_session(self, name: str, argv: Sequence[str]) -> PipeSession:
-        return PipeSession([*self._prefix, "session", name, shlex.join(argv)])
-
-    async def session_request(
-        self,
-        session: PipeSession,
-        payload: bytes,
-        timeout_s: float,
-        on_call: CallHandler | None = None,
-    ) -> SessionReply:
-        await self._pause.wait_thawed()
-        started = self._clock()
-        frozen_before = self._pause.frozen_total()
-        return await session.request(
-            payload,
-            timeout_s,
-            lambda: self._clock() - started - (self._pause.frozen_total() - frozen_before),
-            on_call,
-        )
-
     async def exec(self, name: str, argv: Sequence[str], timeout_s: float) -> RunResult:
         limit = max(1, math.ceil(timeout_s))
         await self._pause.wait_thawed()
@@ -188,10 +157,30 @@ class WrapperClient:
             timed_out=result.returncode == TIMEOUT_EXIT_CODE,
         )
 
+    def open_session(self, name: str, argv: Sequence[str]) -> PipeSession:
+        return PipeSession([*self._prefix, "session", name, shlex.join(argv)])
+
+    async def session_request(
+        self,
+        session: PipeSession,
+        payload: bytes,
+        timeout_s: float,
+        on_call: CallHandler | None = None,
+    ) -> SessionReply:
+        await self._pause.wait_thawed()
+        started = self._clock()
+        frozen_before = self._pause.frozen_total()
+        return await session.request(
+            payload,
+            timeout_s,
+            lambda: self._clock() - started - (self._pause.frozen_total() - frozen_before),
+            on_call,
+        )
+
     async def _interrupt(self, name: str, call: asyncio.Future[ProcResult]) -> RunResult:
         try:
             await self.call("interrupt", name, merge_stderr=True, timeout=CLEANUP_TIMEOUT_S)
-        except (OSError, asyncio.CancelledError) as exc:
+        except Exception as exc:
             log.warning("interrupt %s: %s", name, exc)
         done, _ = await asyncio.wait({call}, timeout=EXEC_GRACE_S)
         if not done:
@@ -235,10 +224,10 @@ class WrapperClient:
     async def remove_container(self, name: str) -> None:
         try:
             await self.call("rm", name, merge_stderr=True, timeout=CLEANUP_TIMEOUT_S)
-        except (OSError, asyncio.CancelledError) as exc:
+        except Exception as exc:
             log.warning("rm %s: %s", name, exc)
 
-    async def sweep(self, keep: Sequence[str]) -> None:
+    async def sweep(self, keep: Iterable[str]) -> None:
         names = sorted({job_id.lower() for job_id in keep if NAME_RE.match(job_id.lower())})
         await self.checked("уборка осиротевших копий", "sweep", *names, timeout=SYNC_TIMEOUT_S)
 
@@ -246,5 +235,5 @@ class WrapperClient:
         await self.remove_container(name)
         try:
             await self.call("clean", name, merge_stderr=True, timeout=CLEANUP_TIMEOUT_S)
-        except (OSError, asyncio.CancelledError) as exc:
+        except Exception as exc:
             log.warning("clean %s: %s", name, exc)

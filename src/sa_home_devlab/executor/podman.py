@@ -5,8 +5,6 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from sa_home_node.process import run as default_run
-
 from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor.image import ImageRecipe, ensure_image
 from sa_home_devlab.executor.runner import JUNIT_FILE, RunRequest, RunResult
@@ -19,6 +17,7 @@ from sa_home_devlab.executor.wrapper import (
     extract_member,
     job_name,
 )
+from sa_home_node import process
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +33,7 @@ class _Active:
 
 class PodmanTestRunner:
     def __init__(
-        self, cfg: DevlabConfig, spawn: Spawn = default_run, pause: PauseClock | None = None
+        self, cfg: DevlabConfig, spawn: Spawn = process.run, pause: PauseClock | None = None
     ) -> None:
         self._cfg = cfg
         self._wrapper = WrapperClient(cfg, spawn, pause)
@@ -123,7 +122,7 @@ class PodmanTestRunner:
     async def _sync_out(self, name: str, workdir: Path) -> None:
         try:
             result = await self._wrapper.call("sync-out", name, JUNIT_FILE, timeout=SYNC_TIMEOUT_S)
-        except (OSError, asyncio.CancelledError) as exc:
+        except Exception as exc:
             log.warning("sync-out %s: %s", name, exc)
             return
         if result.returncode != 0:

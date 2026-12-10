@@ -13,8 +13,10 @@ log = logging.getLogger(__name__)
 SILENCE_RELAY_TIMEOUT_S = 10.0
 SILENCE_FIELD = "silence"
 MAIN_DEMAND_FIELD = "main_demand"
-SILENCE_PATH = "/silence"
+SILENCE_PATH = "/v1/silence"
+SILENCE_STATUS_PATH = "/v1/switch/status"
 _NOT_SENT = object()
+_SILENCE_UNREADABLE = object()
 
 
 class SilenceRelay:
@@ -23,6 +25,7 @@ class SilenceRelay:
         self._timeout = aiohttp.ClientTimeout(total=timeout_s)
         self._session: aiohttp.ClientSession | None = None
         self._sent: Any = _NOT_SENT
+        self._own_silence_in_strata = False
         self._ok = True
 
     async def push(self, reply: Mapping[str, Any]) -> None:
@@ -32,6 +35,12 @@ class SilenceRelay:
         demand = reply.get(protocol.FIELD_LOCAL_DEMAND)
         if self._session is None:
             self._session = aiohttp.ClientSession()
+        from_hub = value is not None
+        if not from_hub and not self._own_silence_in_strata:
+            kept = await self._strata_silence()
+            if kept is _SILENCE_UNREADABLE:
+                return
+            value = kept
         body = {SILENCE_FIELD: value}
         if protocol.FIELD_LOCAL_DEMAND in reply:
             body[MAIN_DEMAND_FIELD] = demand
@@ -43,6 +52,7 @@ class SilenceRelay:
             ) as resp:
                 if resp.status == 200:
                     self._ok = True
+                    self._own_silence_in_strata = from_hub
                     if self._sent != (value, demand):
                         log.info(
                             "Тишина видеокарты передана strata-switch: %s, спрос %s", value, demand
@@ -55,6 +65,25 @@ class SilenceRelay:
         if self._ok:
             self._ok = False
             log.warning("strata-switch не принял тишину: %s", reason)
+
+    async def _strata_silence(self) -> Any:
+        try:
+            async with self._session.get(
+                self._url.rstrip("/") + SILENCE_STATUS_PATH,
+                timeout=self._timeout,
+            ) as resp:
+                if resp.status != 200:
+                    reason = f"HTTP {resp.status}"
+                else:
+                    status = await resp.json()
+        except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
+            reason = f"{type(exc).__name__}: {exc}"
+        else:
+            if isinstance(status, dict):
+                return status.get(SILENCE_FIELD)
+            reason = "нет объекта состояния"
+        log.warning("strata-switch не отдал состояние тишины: %s", reason)
+        return _SILENCE_UNREADABLE
 
     async def close(self) -> None:
         if self._session is not None:

@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import difflib
-import fnmatch
 import hashlib
 import json
 import os
 import re
 import signal
-import subprocess
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -40,13 +38,6 @@ CallHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 class SandboxPathError(Exception):
     pass
-
-
-def safe_relative(path: str) -> str:
-    pure = PurePosixPath(path.strip())
-    if not path.strip() or pure.is_absolute() or ".." in pure.parts:
-        raise SandboxPathError(f"путь {path!r} недопустим: нужен относительный путь внутри проекта")
-    return str(pure)
 
 
 def clip_tail(text: str, limit: int) -> str:
@@ -195,7 +186,7 @@ class PipeSession:
             return {"ok": False, "reason": CALL_UNAVAILABLE}
         try:
             return await on_call(call)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return {"ok": False, "reason": CALL_FAILED.format(error=f"{type(exc).__name__}: {exc}")}
 
     @staticmethod
@@ -309,6 +300,13 @@ class ManagedSandbox(Sandbox, Protocol):
     async def resume(self) -> None: ...
 
     async def aclose(self) -> None: ...
+
+
+def safe_relative(path: str) -> str:
+    pure = PurePosixPath(path.strip())
+    if not path.strip() or pure.is_absolute() or ".." in pure.parts:
+        raise SandboxPathError(f"путь {path!r} недопустим: нужен относительный путь внутри проекта")
+    return str(pure)
 
 
 class LocalSandbox:
@@ -458,96 +456,3 @@ class LocalSandbox:
         if prefixes:
             paths = [p for p in paths if p.startswith(prefixes)]
         return await asyncio.to_thread(self._render_diff, paths)
-
-
-class FileSandbox:
-    def __init__(
-        self,
-        root: Path,
-        forbidden_paths: tuple[str, ...] = (),
-        secret_paths: tuple[str, ...] = (),
-    ) -> None:
-        self._root = root
-        self._forbidden = forbidden_paths
-        self._secret = secret_paths
-
-    def _resolve(self, path: str) -> Path:
-        return self._root / safe_relative(path)
-
-    def _check_path(self, path: str) -> str:
-        relative = safe_relative(path)
-        if any(
-            fnmatch.fnmatch(relative, pattern)
-            or (pattern.endswith("/") and relative.startswith(pattern))
-            for pattern in self._forbidden
-        ):
-            raise SandboxPathError(f"путь {relative} закрыт для правок правилами проекта")
-        if any(
-            fnmatch.fnmatch(relative, pattern)
-            or (pattern.endswith("/") and relative.startswith(pattern))
-            for pattern in self._secret
-        ):
-            raise SandboxPathError(f"путь {relative} закрыт для правок правилами проекта")
-        return relative
-
-    def _check_read(self, path: str) -> str:
-        relative = safe_relative(path)
-        if any(
-            fnmatch.fnmatch(relative, pattern)
-            or (pattern.endswith("/") and relative.startswith(pattern))
-            for pattern in self._secret
-        ):
-            raise SandboxPathError(f"путь {relative} закрыт для чтения")
-        return relative
-
-    def read_file(self, path: str) -> bytes:
-        target = self._resolve(self._check_read(path))
-        return target.read_bytes()
-
-    def write_file(self, path: str, data: bytes) -> None:
-        target = self._resolve(self._check_path(path))
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-
-    def list_files(self) -> list[str]:
-        found = []
-        for path in self._root.rglob("*"):
-            relative = path.relative_to(self._root)
-            if path.is_file() and not IGNORED_DIRS.intersection(relative.parts):
-                found.append(relative.as_posix())
-        return sorted(found)
-
-    async def changed_digests(self) -> dict[str, str]:
-        current = {}
-        for rel in self.list_files():
-            target = self._root / rel
-            current[rel] = hashlib.sha256(target.read_bytes()).hexdigest()
-        return current
-
-    def edit_file(self, path: str, old: str, new: str) -> None:
-        target = self._resolve(self._check_path(path))
-        text = target.read_text()
-        count = text.count(old)
-        if count != 1:
-            raise SandboxPathError(
-                f"фрагмент old найден {count} раз в {path}: нужно ровно один"
-            )
-        target.write_text(text.replace(old, new, 1))
-
-    def exec(self, argv: Sequence[str], timeout_s: float) -> ExecResult:
-        try:
-            result = subprocess.run(
-                list(argv),
-                check=False,
-                capture_output=True,
-                timeout=timeout_s,
-                cwd=str(self._root),
-            )
-            return ExecResult(result.returncode, result.stdout.decode(errors="replace"))
-        except subprocess.TimeoutExpired:
-            return ExecResult(-1, "", timed_out=True)
-        except OSError as exc:
-            return ExecResult(127, f"{type(exc).__name__}: {exc}")
-
-
-Sandbox = FileSandbox

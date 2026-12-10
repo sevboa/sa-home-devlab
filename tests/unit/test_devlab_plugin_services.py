@@ -70,8 +70,7 @@ def test_run_executor_exists():
 
     assert asyncio.iscoroutinefunction(run_executor)
     sig = inspect.signature(run_executor)
-    params = list(sig.parameters.keys())
-    assert len(params) == 1
+    assert list(sig.parameters) == ["ctx", "runner", "sandboxes", "models"]
 
 
 @pytest.mark.asyncio

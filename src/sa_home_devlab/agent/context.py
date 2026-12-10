@@ -5,9 +5,12 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from sa_home_devlab.agent.dialog import ANSWER_PREFIX
 from sa_home_devlab.agent.notes import NOTES_BLOCK_PATTERN, notes_block
 
 CHARS_PER_TOKEN = 3
+REASONING_FIELD = "reasoning_content"
+REASONING_FIELDS = (REASONING_FIELD, "reasoning", "reasoning_details")
 FOLDED_OUTPUT_PREFIX = "[вывод свёрнут"
 FOLDED_OUTPUT = (
     FOLDED_OUTPUT_PREFIX + ": {size} симв.; был показан раньше, повтор этого вызова "
@@ -28,9 +31,6 @@ DROPPED_STEPS_PATTERN = re.compile(r"\n\n\[свёрнуто (\d+) шагов\]$"
 MARKER_RESERVE_CHARS = 60
 SEPARATOR_CHARS = 2
 FOLD_TARGET_SHARE = 0.6
-ANSWER_PREFIX = "ответ владельца: "
-REASONING_FIELD = "reasoning_content"
-REASONING_FIELDS = (REASONING_FIELD, "reasoning", "reasoning_details")
 
 
 def estimate_tokens(value: Any) -> int:
@@ -258,41 +258,6 @@ def _trim_last_unit(window: _Window) -> bool:
     return False
 
 
-def fold_old_results(
-    messages: list[dict[str, Any]],
-    budget_tokens: int,
-    keep_recent: int = 2,
-    notes_text: Callable[[], str] | None = None,
-    on_fold: Callable[[], None] | None = None,
-) -> list[dict[str, Any]]:
-    window = _Window(messages, budget_tokens)
-    if window.fits():
-        return messages
-    if on_fold is not None:
-        on_fold()
-    boundary = _old_boundary(messages, keep_recent)
-    window.limit = max(1, int(budget_tokens * FOLD_TARGET_SHARE))
-    for stage in (_fold_reasoning, _fold_tool_outputs, _fold_arguments, _fold_replies):
-        if stage(window, boundary):
-            return messages
-    window.limit = budget_tokens
-    if window.fits():
-        return messages
-    if _truncate_messages(window, ("tool",)):
-        return messages
-    if _truncate_messages(window, ("user",)):
-        return messages
-    if _drop_batch(window) and window.fits():
-        return messages
-    _trim_last_unit(window)
-    return messages
-
-
-def task_text(messages: list[dict[str, Any]]) -> str:
-    task = DROPPED_STEPS_PATTERN.sub("", str(messages[1].get("content") or ""))
-    return NOTES_BLOCK_PATTERN.sub("", task)
-
-
 def set_notes_block(messages: list[dict[str, Any]], notes: str) -> bool:
     content = messages[1]["content"]
     marker = DROPPED_STEPS_PATTERN.search(content)
@@ -303,6 +268,45 @@ def set_notes_block(messages: list[dict[str, Any]], notes: str) -> bool:
         return False
     messages[1]["content"] = updated
     return True
+
+
+def fold_old_results(
+    messages: list[dict[str, Any]],
+    budget_tokens: int,
+    keep_recent: int,
+    notes_text: Callable[[], str] | None = None,
+    on_fold: Callable[[], None] | None = None,
+) -> int:
+    window = _Window(messages, budget_tokens)
+    if window.fits():
+        return window.tokens()
+    if on_fold is not None:
+        on_fold()
+    if notes_text is not None and set_notes_block(messages, notes_text()):
+        window.reset()
+        if window.fits():
+            return window.tokens()
+    boundary = _old_boundary(messages, keep_recent)
+    window.limit = max(1, int(budget_tokens * FOLD_TARGET_SHARE))
+    for stage in (_fold_reasoning, _fold_tool_outputs, _fold_arguments, _fold_replies):
+        if stage(window, boundary):
+            return window.tokens()
+    window.limit = budget_tokens
+    if window.fits():
+        return window.tokens()
+    if _truncate_messages(window, ("tool",)):
+        return window.tokens()
+    if _truncate_messages(window, ("user",)):
+        return window.tokens()
+    if _drop_batch(window) and window.fits():
+        return window.tokens()
+    _trim_last_unit(window)
+    return window.tokens()
+
+
+def task_text(messages: list[dict[str, Any]]) -> str:
+    task = DROPPED_STEPS_PATTERN.sub("", str(messages[1].get("content") or ""))
+    return NOTES_BLOCK_PATTERN.sub("", task)
 
 
 def pinned_report(messages: list[dict[str, Any]]) -> str:

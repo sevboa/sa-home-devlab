@@ -13,6 +13,7 @@ from sa_home_devlab.hub.mcp_tools import job_view, live_fields
 from sa_home_devlab.hub.nodes import NodeDirectory
 from sa_home_devlab.hub.queue import DEFAULT_PAGE, Job
 from sa_home_devlab.hub.store import HubStore
+from sa_home_devlab.silence import SilenceService, silence_period, silence_view
 
 TITLE_MAX_CHARS = 120
 OWNER_INBOX_MAX_LIMIT = 200
@@ -33,6 +34,18 @@ TOKEN_ACTIONS = (
         params=(
             NAME_PARAM,
             ActionParam(name="role", title="Роль", required=False, choices=protocol.ROLES),
+        ),
+    ),
+)
+SILENCE_ACTION = ActionSpec(
+    id=protocol.ACTION_SILENCE,
+    title="Тишина видеокарты",
+    params=(
+        ActionParam(
+            name=protocol.FIELD_MINUTES, type="integer", required=False, title="Минуты тишины"
+        ),
+        ActionParam(
+            name=protocol.FIELD_OFF, type="boolean", required=False, title="Снять тишину"
         ),
     ),
 )
@@ -125,7 +138,7 @@ class HubService:
     def describe(self) -> ServiceDescription:
         return ServiceDescription(
             info=ServiceInfo(node=self._node, service=protocol.SERVICE_NAME, version="1"),
-            actions=TOKEN_ACTIONS + OWNER_ACTIONS,
+            actions=TOKEN_ACTIONS + OWNER_ACTIONS + (SILENCE_ACTION,),
         )
 
     async def get_state(self) -> dict[str, Any]:
@@ -260,6 +273,16 @@ class HubService:
             protocol.FIELD_OFFSET: offset,
         }
 
+    async def _silence(self, args: dict[str, Any]) -> dict[str, Any]:
+        silence = SilenceService(self._store)
+        if args.get(protocol.FIELD_OFF):
+            await silence.off()
+            return {protocol.FIELD_SILENCE: None}
+        state = await silence.start(
+            silence_period(args.get(protocol.FIELD_MINUTES)), set_by=self._node
+        )
+        return {protocol.FIELD_SILENCE: silence_view(state)}
+
     async def _dispatch(self, action: str, args: dict[str, Any]) -> dict[str, Any]:
         if action == protocol.ACTION_OWNER_INBOX:
             return await self._owner_inbox(args)
@@ -273,6 +296,8 @@ class HubService:
             return await self._owner_epic_post(args)
         if action == protocol.ACTION_OWNER_JOBS:
             return await self._owner_jobs(args)
+        if action == protocol.ACTION_SILENCE:
+            return await self._silence(args)
         name = str(args.get("name", ""))
         if action == protocol.ACTION_ISSUE_TOKEN:
             role = str(args.get("role", ""))

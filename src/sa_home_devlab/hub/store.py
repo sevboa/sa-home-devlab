@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS heartbeats (
     data TEXT NOT NULL,
     seen TEXT NOT NULL,
     PRIMARY KEY (name, role)
+);
+CREATE TABLE IF NOT EXISTS state (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
 );
 """
 
@@ -125,6 +129,24 @@ class HubStore:
     async def close(self) -> None:
         await self._db.close()
 
+    async def get_state(self, key: str) -> str | None:
+        cur = await self._db.conn.execute("SELECT value FROM state WHERE key = ?", (key,))
+        row = await cur.fetchone()
+        return row["value"] if row else None
+
+    async def update_state(self, key: str, update: Callable[[str | None], str | None]) -> None:
+        async with self._db.transaction() as conn:
+            cur = await conn.execute("SELECT value FROM state WHERE key = ?", (key,))
+            row = await cur.fetchone()
+            value = update(row["value"] if row else None)
+            if value is None:
+                await conn.execute("DELETE FROM state WHERE key = ?", (key,))
+            else:
+                await conn.execute(
+                    "INSERT INTO state (key, value) VALUES (?, ?)"
+                    " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, value),
+                )
 
     async def issue_token(self, name: str, role: str, replace: bool = False) -> str:
         name = name.strip()

@@ -20,7 +20,7 @@ from sa_home_devlab.hub.queue import HubQueue
 from sa_home_devlab.hub.service import HubService
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.hub.waker import WAKE_STEP_INTERVAL_S, ExecutorWaker
-from sa_home_devlab.silence import MemoryStateStore, SilenceService
+from sa_home_devlab.silence import SilenceService
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +89,8 @@ def build_hub_app(
     swarm_token: str = "",
     silence: SilenceService | None = None,
 ) -> web.Application:
-    app = build_app(store, nodes, swarm_token, silence)
+    silence_service = silence if silence is not None else SilenceService(store)
+    app = build_app(store, nodes, swarm_token, silence_service)
     connect_http.add_routes(app)
     git_http.add_routes(app)
     executor_api.add_routes(app)
@@ -112,7 +113,7 @@ async def run_hub(ctx) -> None:
             ctx.node_socket, token=ctx.swarm_token, display_name="нода (devlab_hub)"
         )
         await node_link.start()
-    silence = SilenceService(MemoryStateStore())
+    silence = SilenceService(store)
     waker = ExecutorWaker(store, node_link, None, cfg.executor_node, silence=silence)
     nodes = SwarmNodes(node_link.get_state if node_link else dict, ctx.node_id or socket.gethostname(), host)
     server = ProtoServer(cfg.socket, HubService(store, nodes), token=ctx.swarm_token)

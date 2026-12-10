@@ -5,7 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from sa_home_devlab.protocol import STEPS_MAX_BYTES
+from sa_home_devlab import protocol
 
 TraceSink = Callable[[dict[str, Any]], None]
 
@@ -18,7 +18,7 @@ class StepTrace:
     def __init__(
         self,
         path: Path,
-        max_bytes: int = STEPS_MAX_BYTES,
+        max_bytes: int = protocol.STEPS_MAX_BYTES,
         scrub: Callable[[str], str] = _identity,
     ) -> None:
         self._path = path

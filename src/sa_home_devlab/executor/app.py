@@ -8,20 +8,30 @@ from pathlib import Path
 
 from sa_home_node.proto.server import ProtoServer
 
+from sa_home_devlab.agent.loop import AgentLimits
+from sa_home_devlab.agent.model import ModelFactory
+from sa_home_devlab.agent.prompt_texts import use_prompt_texts
 from sa_home_devlab.config import DevlabConfig
+from sa_home_devlab.executor.agent_sandbox import SandboxFactory, podman_sandbox_factory
+from sa_home_devlab.executor.agent_worker import AgentSettings, AgentWorker, SlotRegistry
 from sa_home_devlab.executor.busy import BusyTracker
 from sa_home_devlab.executor.hub import ExecutorHub
 from sa_home_devlab.executor.park import ParkMode
 from sa_home_devlab.executor.podman import PodmanTestRunner
 from sa_home_devlab.executor.routing import (
+    MODELS_ANY,
     GatewayModels,
     ModelCatalog,
 )
 from sa_home_devlab.executor.runner import TestRunner
 from sa_home_devlab.executor.service import ExecutorService
+from sa_home_devlab.executor.silence_relay import SilenceRelay
 from sa_home_devlab.executor.worker import (
     TestWorker,
+    WorkerLoops,
     WorkerSettings,
+    forever,
+    send_heartbeat,
 )
 from sa_home_devlab.executor.wrapper import PauseClock, WrapperClient
 from sa_home_devlab.models.neighbor import NeighborGate, start_following, stop_following
@@ -59,8 +69,7 @@ async def acquire_work_lock(work_dir: Path):
             waited += LOCK_POLL_INTERVAL_S
 
 
-def agent_limits(cfg: DevlabConfig):
-    from sa_home_devlab.executor.agent_worker import AgentLimits
+def agent_limits(cfg: DevlabConfig) -> AgentLimits:
     return AgentLimits(
         max_steps=cfg.agent_max_steps,
         max_wall_s=cfg.agent_max_wall_s,
@@ -69,6 +78,8 @@ def agent_limits(cfg: DevlabConfig):
         max_tokens=cfg.agent_max_tokens,
         context_tokens=cfg.agent_context_tokens,
         reply_tokens=cfg.agent_reply_tokens,
+        finish_nudge_after=cfg.agent_finish_nudge_after,
+        reply_cap_tokens=cfg.agent_reply_cap_tokens,
     )
 
 
@@ -87,7 +98,12 @@ def slot_dir(work_dir: Path, index: int) -> Path:
     return work_dir if index == 0 else work_dir / f"agent-{index}"
 
 
-async def run_executor(ctx) -> None:
+async def run_executor(
+    ctx,
+    runner: TestRunner | None = None,
+    sandboxes: SandboxFactory | None = None,
+    models: ModelFactory | None = None,
+) -> None:
     cfg = ctx.config
     if not cfg.hub_url or not cfg.hub_token:
         raise RuntimeError("devlab: нужны hub_url и hub_token (роль executor)")
@@ -95,7 +111,7 @@ async def run_executor(ctx) -> None:
     gate = NeighborGate(
         freeze=containers.pause, thaw=containers.unpause, freeze_max_s=cfg.freeze_max_s
     )
-    runner = build_runner(cfg, gate)
+    runner = runner or build_runner(cfg, gate)
     work_dir = work_dir_of(cfg)
     work_dir.mkdir(parents=True, exist_ok=True)
     work_lock = await acquire_work_lock(work_dir)
@@ -113,18 +129,62 @@ async def run_executor(ctx) -> None:
         specs_dir=Path(cfg.specs_dir).expanduser() if cfg.specs_dir else None,
         park=park,
     )
+    use_prompt_texts(ctx.content.file_text)
     tester = TestWorker(hub, runner, worker_settings, busy)
+    slots = SlotRegistry()
+    kinds = cfg.agent_slot_models or [MODELS_ANY] * cfg.agent_slots
+    slot_dirs = [slot_dir(work_dir, index) for index in range(len(kinds))]
+    sandbox_factory = sandboxes or podman_sandbox_factory(
+        cfg,
+        pause=gate,
+        cpus=cfg.agent_cpus / len(kinds),
+        memory=split_memory(cfg.agent_memory, len(kinds)),
+    )
+    agents: list[AgentWorker] = []
+    for index, directory in enumerate(slot_dirs):
+        directory.mkdir(parents=True, exist_ok=True)
+        agents.append(
+            AgentWorker(
+                hub,
+                models or gateways,
+                sandbox_factory,
+                AgentSettings(
+                    **{**vars(worker_settings), "work_dir": directory},
+                    limits=agent_limits(cfg),
+                    profiles=cfg.agent_profiles,
+                    slots=slots,
+                    models_kind=kinds[index],
+                ),
+                catalog,
+                busy,
+            )
+        )
     service = ExecutorService(ctx.node_id or socket.gethostname(), busy, park=park)
+    relay = SilenceRelay(cfg.switch_url) if cfg.switch_url else None
     server = ProtoServer(cfg.socket, service, token=ctx.swarm_token)
     await server.start()
     log.info(
-        "Служба devlab (исполнитель) запущена: хаб %s, каталог %s",
+        "Служба devlab (исполнитель) запущена: хаб %s, каталог %s, агентских слотов %d (%s)",
         hub.url,
         work_dir,
+        len(kinds),
+        ", ".join(kinds),
     )
-    neighbor = start_following(gate, cfg.neighbor_socket or ctx.node_socket)
+    neighbor_socket = cfg.neighbor_socket or ctx.node_socket
+    neighbor = start_following(gate, neighbor_socket) if neighbor_socket else None
     tasks = [
-        asyncio.create_task(tester.run_loops(heartbeat=False)),
+        asyncio.create_task(tester.run(heartbeat=False)),
+        *(asyncio.create_task(agent.run(heartbeat=False)) for agent in agents),
+        asyncio.create_task(
+            beat_forever(
+                hub,
+                busy,
+                (tester, *agents),
+                cfg.heartbeat_interval_s,
+                agents[0],
+                relay=relay,
+            )
+        ),
     ]
     try:
         await asyncio.Event().wait()
@@ -136,10 +196,32 @@ async def run_executor(ctx) -> None:
             await asyncio.wait_for(runner.aclose(), RUNNER_CLOSE_TIMEOUT_S)
         except TimeoutError:
             log.warning("Уборка контейнеров не закончилась за %g с", RUNNER_CLOSE_TIMEOUT_S)
-        await stop_following(neighbor, gate)
+        if neighbor is not None:
+            await stop_following(neighbor, gate)
         log.info("Останов службы devlab...")
         await gateways.close()
+        if relay is not None:
+            await relay.close()
         await server.stop()
         await hub.close()
         log.info("Служба devlab остановлена чисто")
         work_lock.close()
+
+
+async def beat_forever(
+    hub: ExecutorHub,
+    busy: BusyTracker,
+    workers: tuple[WorkerLoops, ...],
+    interval_s: float,
+    scrubber: WorkerLoops,
+    relay: SilenceRelay | None = None,
+) -> None:
+    async def beat() -> None:
+        jobs = [job for worker in workers for job in worker.jobs]
+        progress = {key: count for worker in workers for key, count in worker.progress.items()}
+        live = {key: entry for worker in workers for key, entry in worker.live.items()}
+        reply = await send_heartbeat(hub, busy, jobs, progress, live)
+        if relay is not None:
+            await relay.push(reply)
+
+    await forever(beat, interval_s, "Heartbeat", scrubber.scrub)

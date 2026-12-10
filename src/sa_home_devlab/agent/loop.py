@@ -129,6 +129,10 @@ DENIAL_REPEAT_TURN = (
 REPEAT_REASON = "модель повторяет {call}"
 DENIAL_REPEAT_REASON = "модель повторяет вызов, на который среда отказала"
 REPEAT_SKIPPED = "не выполнено: стоп-кран на повторах"
+PLAN_FINISHED_ON_REPEAT = (
+    "План в plans/ прошёл проверку стража; модель повторяла вызовы вместо finish(), "
+    "задание завершено средой."
+)
 UNKNOWN_TOOL_LIMIT = 3
 UNKNOWN_TOOL_REASON = "модель шлёт вызовы неизвестных инструментов"
 RECENT_CALLS_WINDOW = 6
@@ -220,6 +224,7 @@ class Segment:
     near_count: int = 0
     near_number: int = 0
     near_hit: bool = False
+    near_output: str = ""
     turn_number: int = 0
     turn_message: dict[str, Any] | None = None
     repeat_reason: str | None = None
@@ -339,10 +344,6 @@ class AgentLoop:
         self._finish_signature = ""
         self._finish_repeats = 0
 
-    @property
-    def status(self) -> str:
-        return "running"
-
     def _emit(self, **entry: Any) -> None:
         if self._trace is not None:
             self._trace({"t": int(time.time()), **entry})
@@ -425,7 +426,8 @@ class AgentLoop:
         )
         seg = Segment(messages, self._clock())
         opening = task_text(messages)
-        set_notes_block(messages, "")
+        await self._tools.open_segment(opening)
+        set_notes_block(messages, self._tools.notes_text())
         self._task_steps = [number for number, _ in task_steps(opening)]
         self._emit(event="start", resumed=resume is not None)
         tools_tokens = estimate_tokens(self._tools.definitions)
@@ -447,12 +449,13 @@ class AgentLoop:
                 if self._trace is not None or self._on_fold is not None
                 else 0
             )
-            fold_old_results(
+            window = fold_old_results(
                 messages,
                 budget,
                 limits.keep_recent,
+                self._tools.notes_text,
+                self._tools.reset_reads,
             )
-            window = estimate_tokens(messages)
             if self._on_fold is not None and window < before:
                 self._on_fold()
             if window > budget:
@@ -531,6 +534,10 @@ class AgentLoop:
             if finished is not None:
                 return self._result(AgentStatus.FINISHED, seg, summary=finished)
             if seg.repeat_reason is not None:
+                if self._guard.plan_check and not await self._guard.verify():
+                    return self._result(
+                        AgentStatus.FINISHED, seg, summary=PLAN_FINISHED_ON_REPEAT
+                    )
                 if seg.near_hit:
                     template = CODE_REPEAT_TURN if self._tools.code_mode else REPEAT_TURN
                     messages.append(
@@ -636,6 +643,7 @@ class AgentLoop:
             return template.format(number=seg.turn_number), None
         seg.denial = None
         text, summary = await self._run_tool(call, args, seg)
+        self._note_near_output(text, seg)
         if call.name not in READ_ONLY_TOOLS:
             seg.tree_fingerprint = None
         repeated = self._denial_repeat(seg, entry)
@@ -657,6 +665,8 @@ class AgentLoop:
 
     def _denial_repeat(self, seg: Segment, entry: tuple[str, str]) -> str | None:
         if seg.denial is None:
+            return None
+        if seg.denial.startswith("Чтение не выполнено"):
             return None
         key = (seg.denial, entry[1])
         known = seg.denials.get(key)
@@ -687,6 +697,12 @@ class AgentLoop:
         seg.recent_calls = [*seg.recent_calls, entry][-RECENT_CALLS_WINDOW:]
         return repeats, entry
 
+    def _note_near_output(self, text: str, seg: Segment) -> None:
+        output = NUMBERS.sub("", text)
+        if seg.near_count > 1 and output != seg.near_output:
+            seg.near_count = 1
+        seg.near_output = output
+
     def _count_near(self, call: ToolCall, args: dict[str, Any], seg: Segment) -> bool:
         near = _near_key(self._tools.script_code(call.name, args))
         if near is None or seg.tree_fingerprint is None:
@@ -706,7 +722,7 @@ class AgentLoop:
             )
         except ToolError as exc:
             return f"ошибка: {exc}", None
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.warning("Инструмент %s упал: %s", call.name, type(exc).__name__)
             return f"ошибка инструмента: {type(exc).__name__}: {exc}", None
         if outcome.green is not None:

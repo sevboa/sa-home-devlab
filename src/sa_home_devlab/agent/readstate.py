@@ -10,17 +10,17 @@ UNCHANGED_NOTE = (
 class RepeatLog:
     def __init__(self) -> None:
         self._files: dict[str, tuple[str, list[tuple[int, int, int]]]] = {}
+        self._marked: dict[str, int] = {}
 
     def reset(self) -> None:
         self._files.clear()
+        self._marked.clear()
 
     def forget_call(self, call: int) -> None:
         for _digest, spans in self._files.values():
             spans[:] = [span for span in spans if span[2] != call]
-
-    def sync(self, live_calls: list[int]) -> None:
-        for _digest, spans in self._files.values():
-            spans[:] = [span for span in spans if span[2] in live_calls]
+        for path in [path for path, marked in self._marked.items() if marked == call]:
+            del self._marked[path]
 
     def check(self, path: str, digest: str, start: int, end: int, call: int) -> str:
         known = self._files.get(path)
@@ -28,21 +28,13 @@ class RepeatLog:
             known = (digest, [])
             self._files[path] = known
         spans = known[1]
-        same_start = _same_start_call(spans, start)
-        if same_start is not None:
-            return UNCHANGED_NOTE.format(path=path, call=same_start)
         covering = _covering_call(spans, start, end)
-        if covering is not None:
+        if covering is not None and self._marked.get(path) != call - 1:
+            self._marked[path] = call
             return UNCHANGED_NOTE.format(path=path, call=covering)
+        self._marked.pop(path, None)
         spans.append((start, end, call))
         return ""
-
-
-def _same_start_call(spans: list[tuple[int, int, int]], start: int) -> int | None:
-    for span_start, _span_end, call in spans:
-        if span_start == start:
-            return call
-    return None
 
 
 def _covering_call(spans: list[tuple[int, int, int]], start: int, end: int) -> int | None:

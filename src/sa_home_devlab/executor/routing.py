@@ -1,18 +1,29 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
+import aiohttp
+
 from sa_home_devlab import protocol
+from sa_home_devlab.agent.model import ChatModel, GatewayChat, ModelError, ModelReply
 from sa_home_devlab.agent.prompt import DEFAULT_STYLE
-from sa_home_devlab.executor.hub import ExecutorHub
+from sa_home_devlab.executor.hub import ExecutorHub, HubRequestError
 
 log = logging.getLogger(__name__)
 
 CATALOG_TTL_S = 15.0
+ROUTE_ROUNDS = 6
+ROUTE_RETRY_S = 5.0
+ROUTE_RETRY_MAX_S = 60.0
+SILENCE_WAIT_S = 60.0
+SILENCE_CUT_TEXT = "тишина видеокарты: запрос к локальной модели оборван"
+TOKENS_PER_PRICE_UNIT = 1_000_000
+
 MODELS_ANY = "any"
 MODELS_LOCAL = "local"
 MODELS_REMOTE = "remote"
@@ -67,7 +78,7 @@ class CatalogEntry:
     def price(self, tokens_in: int, tokens_out: int) -> float:
         if self.free:
             return 0.0
-        return (tokens_in * self.price_in + tokens_out * self.price_out) / 1_000_000
+        return (tokens_in * self.price_in + tokens_out * self.price_out) / TOKENS_PER_PRICE_UNIT
 
 
 class Catalog(Protocol):
@@ -94,7 +105,7 @@ class ModelCatalog:
         if fresh or self._loaded_at is None or now - self._loaded_at >= self._ttl_s:
             try:
                 raw = await self._hub.catalog()
-            except Exception as exc:
+            except HubRequestError as exc:
                 if self._loaded_at is None:
                     raise
                 log.warning("Каталог моделей не обновлён, беру прошлый: %s", exc)
@@ -117,10 +128,138 @@ class ModelCatalog:
         return [e for e in await self._all(fresh) if e.name == model and e.url]
 
 
+def price_reply(entry: CatalogEntry, reply: ModelReply) -> ModelReply:
+    actual = reply.cost_usd
+    if entry.free:
+        return replace(reply, cost_usd=actual or 0.0, paid_free=bool(actual and actual > 0))
+    if actual is not None:
+        return reply
+    return replace(reply, cost_usd=entry.price(reply.tokens_in, reply.tokens_out))
+
+
+class SilenceWatch:
+    def __init__(self) -> None:
+        self.active = False
+        self._tasks: set[asyncio.Future] = set()
+        self._cut: set[asyncio.Future] = set()
+
+    def update(self, active: bool) -> None:
+        self.active = active
+        if not active:
+            return
+        for task in list(self._tasks):
+            if not task.done():
+                self._cut.add(task)
+                task.cancel()
+
+    async def guard(self, call: Awaitable[ModelReply]) -> ModelReply:
+        task = asyncio.ensure_future(call)
+        self._tasks.add(task)
+        try:
+            return await task
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if task in self._cut and (current is None or current.cancelling() == 0):
+                raise ModelError(SILENCE_CUT_TEXT, transient=True, silence=True) from None
+            raise
+        finally:
+            self._tasks.discard(task)
+            self._cut.discard(task)
+
+
+class FailoverChat:
+    def __init__(
+        self,
+        catalog: Catalog,
+        make_chat: Callable[[CatalogEntry], GatewayChat],
+        model: str,
+        rounds: int = ROUTE_ROUNDS,
+        retry_s: float = ROUTE_RETRY_S,
+        retry_max_s: float = ROUTE_RETRY_MAX_S,
+        silence_wait_s: float = SILENCE_WAIT_S,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        silence: SilenceWatch | None = None,
+        on_wait: Callable[[bool], None] | None = None,
+    ) -> None:
+        self._silence = silence
+        self._catalog = catalog
+        self._make_chat = make_chat
+        self._model = model
+        self._rounds = rounds
+        self._retry_s = retry_s
+        self._retry_max_s = retry_max_s
+        self._silence_wait_s = silence_wait_s
+        self._sleep = sleep
+        self._on_wait = on_wait
+        self._preferred: str | None = None
+
+    async def complete(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        extra: dict[str, Any] | None = None,
+    ) -> ModelReply:
+        last: ModelError | None = None
+        attempt = 0
+        while attempt < self._rounds:
+            if attempt:
+                await self._sleep(min(self._retry_s * 2 ** (attempt - 1), self._retry_max_s))
+            entries = await self._ordered(fresh=attempt > 0)
+            if not entries:
+                last = ModelError(f"модели {self._model!r} нет на живых шлюзах", transient=True)
+                attempt += 1
+                continue
+            silent = False
+            for entry in entries:
+                try:
+                    chat = self._make_chat(entry)
+                    call = (
+                        chat.complete(messages, tools, extra=extra)
+                        if extra
+                        else chat.complete(messages, tools)
+                    )
+                    if self._silence is not None and not entry.remote:
+                        reply = await self._silence.guard(call)
+                    else:
+                        reply = await call
+                except ModelError as exc:
+                    if not exc.transient:
+                        raise
+                    local_in_silence = (
+                        self._silence is not None and self._silence.active and not entry.remote
+                    )
+                    if exc.silence or local_in_silence:
+                        log.info("Тишина видеокарты, модель %s ждёт: %s", self._model, exc)
+                        silent = True
+                        continue
+                    log.warning("Шлюз %s модели %s: %s", entry.gateway, self._model, exc)
+                    last = exc
+                    continue
+                self._preferred = entry.gateway
+                return price_reply(entry, reply)
+            if silent:
+                if self._on_wait is not None:
+                    self._on_wait(True)
+                await self._sleep(self._silence_wait_s)
+                if self._on_wait is not None:
+                    self._on_wait(False)
+                continue
+            attempt += 1
+        assert last is not None
+        raise ModelError(f"все шлюзы модели {self._model!r} отказали: {last}")
+
+    async def _ordered(self, fresh: bool) -> list[CatalogEntry]:
+        entries = await self._catalog.entries(self._model, fresh)
+        return sorted(entries, key=lambda e: e.gateway != self._preferred)
+
+
 class GatewayModels:
-    def __init__(self, catalog: Catalog, token: str) -> None:
+    def __init__(self, catalog: Catalog, token: str, silence: SilenceWatch | None = None) -> None:
+        self._silence = silence
         self._catalog = catalog
         self._token = token
+        self._session: aiohttp.ClientSession | None = None
 
     def __call__(
         self,
@@ -129,8 +268,24 @@ class GatewayModels:
         prompt_style: str = DEFAULT_STYLE,
         reminder: str | None = None,
         on_wait: Callable[[bool], None] | None = None,
-    ) -> Any:
-        return None
+    ) -> ChatModel:
+        if self._session is None:
+            self._session = aiohttp.ClientSession()
+        session = self._session
+
+        def make(entry: CatalogEntry) -> GatewayChat:
+            return GatewayChat(
+                entry.url,
+                self._token,
+                model,
+                job_id,
+                session=session,
+                prompt_style=prompt_style,
+                reminder=reminder,
+            )
+
+        return FailoverChat(self._catalog, make, model, silence=self._silence, on_wait=on_wait)
 
     async def close(self) -> None:
-        pass
+        if self._session is not None:
+            await self._session.close()

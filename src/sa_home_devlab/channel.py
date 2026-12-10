@@ -12,7 +12,7 @@ from typing import Any
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
-from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 from sa_home_node.proto.client import ProtoClient
 from sa_home_node.proto.endpoints import resolve_endpoint
 from sa_home_node.proto.wire import Envelope
@@ -130,7 +130,7 @@ class ChannelMcpServer:
         self, ctx: Any, params: types.RequestParams | None
     ) -> types.DiscoverResult:
         return types.DiscoverResult(
-            supported_versions=list(MODERN_PROTOCOL_VERSIONS),
+            supported_versions=list(HANDSHAKE_PROTOCOL_VERSIONS),
             capabilities=self._server.get_capabilities(
                 experimental_capabilities=CHANNEL_CAPABILITIES,
                 protocol_version=ctx.protocol_version,

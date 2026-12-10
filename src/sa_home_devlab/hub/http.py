@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from aiohttp import web
 
@@ -9,7 +10,7 @@ from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.nodes import NodeDirectory
 from sa_home_devlab.hub.queue import TransitionRefused
 from sa_home_devlab.hub.store import HubStore, Principal
-from sa_home_devlab.silence import SilenceSource, SilenceState
+from sa_home_devlab.silence import SilenceSource, SilenceState, silence_period, silence_view
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
@@ -83,6 +84,37 @@ async def health(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "service": protocol.SERVICE_NAME})
 
 
+async def silence_body(request: web.Request) -> dict[str, Any]:
+    try:
+        body = await request.json()
+    except ValueError as exc:
+        raise HubError("тело запроса: ожидается JSON-объект") from exc
+    if not isinstance(body, dict):
+        raise HubError("тело запроса: ожидается JSON-объект")
+    return body
+
+
+@roles(protocol.ROLE_CLIENT)
+async def show_silence(request: web.Request) -> web.Response:
+    state = await silence_state(request.app)
+    return web.json_response({protocol.FIELD_SILENCE: silence_view(state)})
+
+
+@roles(protocol.ROLE_CLIENT)
+async def set_silence(request: web.Request) -> web.Response:
+    body = await silence_body(request)
+    silence = request.app[SILENCE_KEY]
+    if body.get(protocol.FIELD_OFF):
+        await silence.off()
+        state = None
+    else:
+        state = await silence.start(
+            silence_period(body.get(protocol.FIELD_MINUTES)),
+            set_by=request[PRINCIPAL_KEY].name,
+        )
+    return web.json_response({protocol.FIELD_SILENCE: silence_view(state)})
+
+
 def build_app(
     store: HubStore,
     nodes: NodeDirectory,
@@ -96,4 +128,6 @@ def build_app(
     if silence is not None:
         app[SILENCE_KEY] = silence
     app.router.add_get(protocol.HTTP_HEALTH_PATH, health)
+    app.router.add_get(protocol.HTTP_SILENCE_PATH, show_silence)
+    app.router.add_post(protocol.HTTP_SILENCE_PATH, set_silence)
     return app

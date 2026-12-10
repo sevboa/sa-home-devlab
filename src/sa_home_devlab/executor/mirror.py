@@ -7,7 +7,7 @@ import tarfile
 from pathlib import Path
 
 from sa_home_devlab import protocol
-from sa_home_devlab.utils.process import run
+from sa_home_node.process import run
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ class GitRunner:
         if result.returncode != 0:
             message = result.stderr_text.replace(self._token, SECRET_MASK)
             raise GitError(f"git {argv[0]}: {message}")
-        return result.stdout.encode()
+        return result.stdout
 
 
 class ProjectMirror:

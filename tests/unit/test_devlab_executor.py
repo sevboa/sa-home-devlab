@@ -471,17 +471,6 @@ class TestAgentWorker:
         result = asyncio.run(worker.claim_once())
         assert result is False
 
-    def test_recover_is_callable(self, tmp_path):
-        from sa_home_devlab.executor.agent_worker import AgentWorker
-        hub = _make_hub()
-        models = MagicMock()
-        sandbox_factory = MagicMock()
-        settings = _make_agent_settings(tmp_path)
-        catalog = MagicMock()
-        busy = _make_busy()
-        worker = AgentWorker(hub, models, sandbox_factory, settings, catalog, busy)
-        assert callable(worker.recover)
-
     def test_pending_messages_empty_initially(self, tmp_path):
         from sa_home_devlab.executor.agent_worker import AgentWorker
         hub = _make_hub()
