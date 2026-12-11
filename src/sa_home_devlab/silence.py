@@ -69,6 +69,10 @@ class SilenceState:
         return self.until is None or now < self.until
 
 
+class SilenceSource(Protocol):
+    async def load(self) -> SilenceState | None: ...
+
+
 class SilenceService:
     def __init__(self, store: StateStore, clock: Callable[[], datetime] | None = None) -> None:
         self.store = store

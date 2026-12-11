@@ -291,12 +291,15 @@ class HubQueue:
         logs_root: Path,
         git_root: Path,
         bench_windows: Collection[str] = (),
+        *,
+        emitter: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
     ) -> None:
         self.observers: list[Callable[[str], Awaitable[None]]] = []
         self._db = db
         self.logs_root = logs_root
         self._git_root = git_root
         self._bench_windows = list(bench_windows)
+        self._emitter = emitter
         in_windows(self._bench_windows, time(0, 0))
         self._lock = asyncio.Lock()
         self._finish_events: dict[str, asyncio.Event] = {}
@@ -456,6 +459,7 @@ class HubQueue:
         purpose: str = protocol.PURPOSE_DEV,
         depends_on: Collection[str] = (),
         fallback: str = "",
+        session: str = "",
     ) -> Job:
         if not model.strip() or not task.strip():
             raise HubError("у задания должны быть модель и task.md")
@@ -485,6 +489,9 @@ class HubQueue:
             if not await cur.fetchone():
                 raise HubError(f"проекта {project!r} нет")
             await self._check_deps(conn, client, deps)
+            extra: dict[str, Any] = {}
+            if session:
+                extra[protocol.PARAM_SESSION] = session
             return await HubQueue._insert_agent_job(
                 conn,
                 client,
@@ -497,6 +504,7 @@ class HubQueue:
                 purpose,
                 deps,
                 fallback,
+                extra_params=extra,
             )
 
     async def submit_test(
@@ -844,6 +852,9 @@ class HubQueue:
             message = await self._post(conn, job_id, protocol.DIRECTION_TO_CLIENT, kind, payload)
         self._wake_waiters(job_id)
         await self._observe(job_id)
+        await self._emit_job(
+            job, kind, payload.get(protocol.PAYLOAD_TEXT, "")
+        )
         return message
 
     async def _observe(self, job_id: str) -> None:
@@ -853,11 +864,62 @@ class HubQueue:
             except Exception:
                 log.exception("Наблюдатель задания %s упал", job_id)
 
+    async def _emit_job(self, job: Job, kind: str, text: str = "") -> None:
+        if self._emitter is None:
+            return
+        epic = ""
+        if job.id:
+            cur = await self._db.conn.execute(
+                "SELECT epic_id FROM epic_tasks WHERE job_id = ? LIMIT 1", (job.id,)
+            )
+            row = await cur.fetchone()
+            if row:
+                epic = row["epic_id"]
+        session = job.params.get(protocol.PARAM_SESSION, "")
+        low_kinds = {
+            protocol.MSG_QUESTION,
+            protocol.MSG_STALLED,
+            protocol.MSG_EXECUTOR_OFFLINE,
+            protocol.MSG_EPIC_WAITING,
+            protocol.MSG_FAILED,
+            protocol.MSG_STOPPED,
+        }
+        level = protocol.LEVEL_HIGH
+        if kind in low_kinds:
+            level = protocol.LEVEL_LOW
+        elif kind == protocol.MSG_DONE and not epic:
+            level = protocol.LEVEL_LOW
+        elif kind == protocol.MSG_DONE and epic:
+            cur = await self._db.conn.execute(
+                "SELECT idx FROM epic_tasks WHERE epic_id = ? AND outcome = ?"
+                " ORDER BY idx DESC LIMIT 1",
+                (epic, "done"),
+            )
+            last_done = await cur.fetchone()
+            cur = await self._db.conn.execute(
+                "SELECT idx FROM epic_tasks WHERE epic_id = ? ORDER BY idx DESC LIMIT 1",
+                (epic,),
+            )
+            last_task = await cur.fetchone()
+            if last_done and last_task and last_done["idx"] == last_task["idx"]:
+                level = protocol.LEVEL_LOW
+        await self._emitter(protocol.EVENT_TYPE_DEVLAB_JOB, {
+            "job_id": job.id,
+            "kind": kind,
+            "project": job.project,
+            "epic": epic,
+            "profile": job.params.get(protocol.PARAM_PROFILE, ""),
+            "text": text[:300],
+            "session": session,
+            "level": level,
+        })
+
     async def notify_client(self, job_id: str, kind: str, payload: dict[str, Any]) -> Message:
         async with self._tx() as conn:
-            await self._load(conn, job_id)
+            job = await self._load(conn, job_id)
             message = await self._post(conn, job_id, protocol.DIRECTION_TO_CLIENT, kind, payload)
         self._wake_waiters(job_id)
+        await self._emit_job(job, kind, payload.get(protocol.PAYLOAD_TEXT, ""))
         return message
 
     async def _requeue(
@@ -953,6 +1015,7 @@ class HubQueue:
                     await self._post(
                         conn, job_id, protocol.DIRECTION_TO_CLIENT, protocol.MSG_STOPPED, {}
                     )
+                    await self._emit_job(job, protocol.MSG_STOPPED)
             elif job.status != protocol.STATUS_WAITING_OWNER:
                 raise HubError(f"release только для задания, ждущего ответа, сейчас {job.status}")
             message = await self._post(conn, job_id, protocol.DIRECTION_TO_EXECUTOR, kind, payload)
@@ -1288,7 +1351,7 @@ class HubQueue:
         return {row["job_id"]: json.loads(row["data"]) for row in await cur.fetchall()}
 
     async def flag_stalled(
-        self, threshold_s: float, executor_alive: bool, now: datetime | None = None
+        self, threshold_s: float, alive: bool, now: datetime | None = None
     ) -> list[Message]:
         now = now or utc_now()
         flagged: list[Message] = []
@@ -1319,13 +1382,16 @@ class HubQueue:
                     continue
                 payload = {
                     protocol.PAYLOAD_SILENT_MIN: int(silent // 60),
-                    protocol.PAYLOAD_EXECUTOR_ALIVE: executor_alive,
+                    protocol.PAYLOAD_EXECUTOR_ALIVE: bool(alive),
                 }
                 flagged.append(
                     await self._post(
                         conn, row["id"], protocol.DIRECTION_TO_CLIENT, protocol.MSG_STALLED, payload
                     )
                 )
+        for msg in flagged:
+            job = await self.get_job(msg.job_id)
+            await self._emit_job(job, "stalled")
         return flagged
 
     async def flag_waiting(
@@ -1371,6 +1437,9 @@ class HubQueue:
                         conn, row["id"], protocol.DIRECTION_TO_CLIENT, kind, payload
                     )
                 )
+        for msg in flagged:
+            job = await self.get_job(msg.job_id)
+            await self._emit_job(job, msg.kind)
         return flagged
 
     async def purge(self, retention_days: int, now: datetime | None = None) -> int:

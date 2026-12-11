@@ -61,11 +61,15 @@ def new_token() -> str:
 
 
 class HubStore:
-    def __init__(self, data_dir: Path, bench_windows: Collection[str] = ()) -> None:
+    def __init__(
+        self, data_dir: Path, bench_windows: Collection[str] = (), *, emitter: Any = None
+    ) -> None:
         self._db = Database(data_dir / HUB_DB_NAME)
         self.git_root = data_dir / GIT_DIR_NAME
         self.logs_root = data_dir / LOGS_DIR_NAME
-        self.queue = queue.HubQueue(self._db, self.logs_root, self.git_root, bench_windows)
+        self.queue = queue.HubQueue(
+            self._db, self.logs_root, self.git_root, bench_windows, emitter=emitter
+        )
         self.epics = epics.HubEpics(self._db, self.queue, self.git_root)
 
     async def open(self) -> None:
@@ -94,6 +98,8 @@ class HubStore:
             await self._db.conn.execute(epics.ADD_PRIORITY_COLUMN)
         if not await self._has_column("epics", epics.CARRIED_RED_COLUMN):
             await self._db.conn.execute(epics.ADD_CARRIED_RED_COLUMN)
+        if not await self._has_column("epics", epics.SESSION_COLUMN):
+            await self._db.conn.execute(epics.ADD_SESSION_COLUMN)
         for name, statement in epics.ADD_EPIC_TASKS_COLUMNS:
             if not await self._has_column("epic_tasks", name):
                 await self._db.conn.execute(statement)

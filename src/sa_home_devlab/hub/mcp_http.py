@@ -139,7 +139,8 @@ async def mcp_post(request: web.Request) -> web.Response:
     params = body.get("params") or {}
     if not isinstance(params, dict):
         return web.json_response(failure(body["id"], INVALID_PARAMS, "params — объект"))
-    ctx = mcp_tools.Context(request.app[STORE_KEY], request[PRINCIPAL_KEY].name)
+    session = request.headers.get("X-Devlab-Session", "")
+    ctx = mcp_tools.Context(request.app[STORE_KEY], request[PRINCIPAL_KEY].name, session, request[PRINCIPAL_KEY].role)
     try:
         return web.json_response(reply(body["id"], await dispatch(ctx, body["method"], params)))
     except RpcError as exc:

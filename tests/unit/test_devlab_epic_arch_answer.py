@@ -9,7 +9,7 @@ from sa_home_devlab.utils.process import run
 
 CLIENT = "claude"
 EXECUTOR = "worker-node"
-MODEL = "qwen"
+MODEL = "test-model"
 PROJECT = "demo"
 BASE = "base/start"
 NOTE = "правь ветку аккуратно"

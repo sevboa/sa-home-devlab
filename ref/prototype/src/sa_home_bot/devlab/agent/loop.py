@@ -129,6 +129,10 @@ REFUSAL_REPEAT_TURN = (
 REPEAT_REASON = "модель повторяет {call}"
 REFUSAL_REPEAT_REASON = "модель повторяет вызов, на который среда отказала"
 REPEAT_SKIPPED = "не выполнено: стоп-кран на повторах"
+PLAN_FINISHED_ON_REPEAT = (
+    "План в plans/ прошёл проверку стража; модель повторяла вызовы вместо finish(), "
+    "задание завершено средой."
+)
 UNKNOWN_TOOL_LIMIT = 3
 UNKNOWN_TOOL_REASON = "модель шлёт вызовы неизвестных инструментов"
 RECENT_CALLS_WINDOW = 6
@@ -193,6 +197,7 @@ class AgentResult:
 
 ChangeListener = Callable[[str], Awaitable[None]]
 StepListener = Callable[[str], Awaitable[None]]
+DeviationListener = Callable[[str, str], Awaitable[None]]
 SpendMeter = Callable[[], float]
 TokenMeter = Callable[[], int]
 
@@ -220,6 +225,7 @@ class Segment:
     near_count: int = 0
     near_number: int = 0
     near_hit: bool = False
+    near_output: str = ""
     turn_number: int = 0
     turn_message: dict[str, Any] | None = None
     repeat_reason: str | None = None
@@ -303,6 +309,23 @@ def _call_label(name: str, args: dict[str, Any]) -> str:
     return f"{name} {target}".strip()
 
 
+_COUNTER_RE = re.compile(r"\[вызов (\d+) · контекст")
+
+
+def _live_script_calls(messages: list[dict[str, Any]]) -> set[int]:
+    calls: set[int] = set()
+    for message in messages:
+        if message.get("role") != "tool":
+            continue
+        content = str(message.get("content") or "")
+        if content.startswith(FOLDED_OUTPUT_PREFIX):
+            continue
+        match = _COUNTER_RE.search(content)
+        if match:
+            calls.add(int(match.group(1)))
+    return calls
+
+
 class AgentLoop:
     def __init__(
         self,
@@ -312,6 +335,7 @@ class AgentLoop:
         limits: AgentLimits | None = None,
         on_change: ChangeListener | None = None,
         on_step: StepListener | None = None,
+        on_deviation: DeviationListener | None = None,
         spend: SpendMeter | None = None,
         tokens: TokenMeter | None = None,
         trace: TraceSink | None = None,
@@ -328,6 +352,7 @@ class AgentLoop:
         self._limits = limits or AgentLimits()
         self._on_change = on_change
         self._on_step = on_step
+        self._on_deviation = on_deviation
         self._spend = spend
         self._tokens = tokens
         self._trace = trace
@@ -342,6 +367,10 @@ class AgentLoop:
     def _emit(self, **entry: Any) -> None:
         if self._trace is not None:
             self._trace({"t": int(time.time()), **entry})
+
+    async def _emit_deviation(self, kind: str, text: str) -> None:
+        if self._on_deviation is not None:
+            await self._on_deviation(kind, text[:200])
 
     def _emit_step(
         self,
@@ -424,6 +453,8 @@ class AgentLoop:
         await self._tools.open_segment(opening)
         set_notes_block(messages, self._tools.notes_text())
         self._task_steps = [number for number, _ in task_steps(opening)]
+        if resume is not None:
+            self._tools.sync_reads(_live_script_calls(messages))
         self._emit(event="start", resumed=resume is not None)
         tools_tokens = estimate_tokens(self._tools.definitions)
         budget = limits.context_tokens - limits.reply_tokens - tools_tokens
@@ -453,17 +484,20 @@ class AgentLoop:
             )
             if self._on_fold is not None and window < before:
                 self._on_fold()
+            if window < before:
+                self._tools.sync_reads(_live_script_calls(messages))
             if window > budget:
+                reason = OVERFLOW_REASON.format(
+                    pinned=pinned_report(messages),
+                    tools=tools_tokens,
+                    budget=budget,
+                    window=limits.context_tokens,
+                ) + self._overflow_hint
+                await self._emit_deviation("context_overflow", reason)
                 return self._result(
                     AgentStatus.CONTEXT_OVERFLOW,
                     seg,
-                    reason=OVERFLOW_REASON.format(
-                        pinned=pinned_report(messages),
-                        tools=tools_tokens,
-                        budget=budget,
-                        window=limits.context_tokens,
-                    )
-                    + self._overflow_hint,
+                    reason=reason,
                 )
             if (
                 limits.finish_nudge_after
@@ -497,6 +531,7 @@ class AgentLoop:
             except PaidFreeModelError as exc:
                 return self._crane_result(seg, messages, Crane.PAID_FREE, str(exc))
             except ModelError as exc:
+                await self._emit_deviation("model_failed", str(exc))
                 return self._result(AgentStatus.MODEL_FAILED, seg, reason=str(exc))
             model_s = round(self._clock() - asked_at, 2)
             seg.tokens_in += reply.tokens_in
@@ -507,10 +542,12 @@ class AgentLoop:
                 self._emit_step(seg, reply, window, window < before, model_s, quick)
                 seg.idle += 1
                 if seg.idle > limits.max_idle_replies:
+                    reason = f"модель {seg.idle} раз ответила без инструментов"
+                    await self._emit_deviation("stuck", reason)
                     return self._result(
                         AgentStatus.STUCK,
                         seg,
-                        reason=f"модель {seg.idle} раз ответила без инструментов",
+                        reason=reason,
                     )
                 messages.append({"role": "user", "content": self._nudge(reply.content)})
                 continue
@@ -529,6 +566,10 @@ class AgentLoop:
             if finished is not None:
                 return self._result(AgentStatus.FINISHED, seg, summary=finished)
             if seg.repeat_reason is not None:
+                if self._guard.plan_check and not await self._guard.verify():
+                    return self._result(
+                        AgentStatus.FINISHED, seg, summary=PLAN_FINISHED_ON_REPEAT
+                    )
                 if seg.near_hit:
                     template = CODE_REPEAT_TURN if self._tools.code_mode else REPEAT_TURN
                     messages.append(
@@ -634,6 +675,7 @@ class AgentLoop:
             return template.format(number=seg.turn_number), None
         seg.refusal = None
         text, summary = await self._run_tool(call, args, seg)
+        self._note_near_output(text, seg)
         if call.name not in READ_ONLY_TOOLS:
             seg.tree_fingerprint = None
         repeated = self._refusal_repeat(seg, entry)
@@ -655,6 +697,8 @@ class AgentLoop:
 
     def _refusal_repeat(self, seg: Segment, entry: tuple[str, str]) -> str | None:
         if seg.refusal is None:
+            return None
+        if seg.refusal.startswith("Чтение не выполнено"):
             return None
         key = (seg.refusal, entry[1])
         known = seg.refusals.get(key)
@@ -684,6 +728,12 @@ class AgentLoop:
         repeats = seg.recent_calls.count(entry)
         seg.recent_calls = [*seg.recent_calls, entry][-RECENT_CALLS_WINDOW:]
         return repeats, entry
+
+    def _note_near_output(self, text: str, seg: Segment) -> None:
+        output = NUMBERS.sub("", text)
+        if seg.near_count > 1 and output != seg.near_output:
+            seg.near_count = 1
+        seg.near_output = output
 
     def _count_near(self, call: ToolCall, args: dict[str, Any], seg: Segment) -> bool:
         near = _near_key(self._tools.script_code(call.name, args))
@@ -751,7 +801,9 @@ class AgentLoop:
         if failures:
             seg.red_runs += 1
             rejected = CODE_STEP_REJECTED if self._tools.code_mode else STEP_REJECTED
-            return rejected + "\n" + "\n".join(failures)
+            text = rejected + "\n" + "\n".join(failures)
+            await self._emit_deviation("step_rejected", text)
+            return text
         seg.red_runs = 0
         self._closed_steps |= _title_numbers(title)
         self._tools.close_steps(self._closed_steps)
@@ -783,7 +835,9 @@ class AgentLoop:
             if looped is not None:
                 return looped, None
             rejected = CODE_FINISH_REJECTED if self._tools.code_mode else FINISH_REJECTED
-            return rejected + "\n" + "\n".join(failures), None
+            text = rejected + "\n" + "\n".join(failures)
+            await self._emit_deviation("finish_rejected", text)
+            return text, None
         self._finish_signature, self._finish_repeats = "", 0
         await self._close_open_steps(summary.strip())
         final = summary.strip() + red_tests_block(self._guard.red_tests)

@@ -31,7 +31,7 @@ class FakeNodes:
 
 
 PROJECT = "proj"
-MODEL = "qwen"
+MODEL = "test-model"
 BASE = "base/start"
 PARTS = {protocol.TASK_GOAL: "g", protocol.TASK_BOUNDS: "b"}
 TOOL_NAMES = {

@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sa-home-devlab"
-version = "0.1.0"
+version = "0.1.1"
 description = "Мастерская агентов как плагин sa-home-node: хаб заданий, шлюз моделей, исполнитель в Podman"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "PolyForm-Noncommercial-1.0.0" }
 dependencies = [
-    "sa-home-node @ git+https://github.com/sevboa/sa-home-node@v1.7.0",
+    "sa-home-node @ git+https://github.com/sevboa/sa-home-node@v1.7.2",
     "aiohttp>=3.9",
     "aiosqlite>=0.19",
     "pydantic>=2.6",
@@ -21,10 +21,14 @@ devlab = "sa_home_devlab:PLUGIN"
 
 [project.optional-dependencies]
 bot = [
-    "sa-home-telegram @ git+https://github.com/sevboa/sa-home-telegram@v0.1.0",
+    "sa-home-telegram @ git+https://github.com/sevboa/sa-home-telegram@v0.1.1",
+]
+mcp = [
+    "mcp>=2.2,<3",
 ]
 dev = [
-    "sa-home-telegram @ git+https://github.com/sevboa/sa-home-telegram@v0.1.0",
+    "mcp>=2.2,<3",
+    "sa-home-telegram @ git+https://github.com/sevboa/sa-home-telegram@v0.1.1",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "pytest-xdist>=3.5",

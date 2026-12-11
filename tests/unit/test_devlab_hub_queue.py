@@ -13,8 +13,8 @@ from sa_home_devlab.hub.errors import HubError
 CLIENT = "claude-laptop"
 OTHER_CLIENT = "claude-pc"
 EXECUTOR = "worker-node"
-MODEL = "qwen-local"
-OTHER_MODEL = "sonnet-remote"
+MODEL = "test-model"
+OTHER_MODEL = "test-model-b"
 PROJECT = "demo"
 TASK = "# цель\nсделать"
 

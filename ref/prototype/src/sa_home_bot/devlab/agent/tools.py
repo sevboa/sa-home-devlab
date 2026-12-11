@@ -35,6 +35,7 @@ from sa_home_bot.devlab.agent.remote import (
     SCRIPT_OUTPUT_MAX_CHARS_R2,
     SCRIPT_RUN_OUTPUT_CHARS_R2,
 )
+from sa_home_bot.devlab.agent.resources import resources_config
 from sa_home_bot.devlab.agent.sandbox import (
     Sandbox,
     SandboxPathError,
@@ -411,6 +412,10 @@ class ToolBox:
         if self._repeats is not None:
             self._repeats.reset()
 
+    def sync_reads(self, live_calls: set[int]) -> None:
+        if self._repeats is not None:
+            self._repeats.sync(live_calls)
+
     @property
     def code_mode(self) -> bool:
         return self._spec.code_mode
@@ -557,7 +562,10 @@ class ToolBox:
         path = _argument(args, "path", str)
         lines = (await self._read_text(path)).splitlines()
         start = max(1, _argument(args, "start_line", int, 1))
-        end = min(len(lines), _argument(args, "end_line", int, start + self._read_lines - 1))
+        end_raw = _argument(args, "end_line", int, start + self._read_lines - 1)
+        if end_raw < start:
+            raise ToolError(f"ошибка: end_line ({end_raw}) меньше start_line ({start})")
+        end = min(len(lines), end_raw)
         end = min(end, start + self._read_lines - 1)
         if start > len(lines):
             raise ToolError(f"в файле {path} только {len(lines)} строк")
@@ -667,6 +675,8 @@ class ToolBox:
             "locked": list(spec.locked_paths),
             "write_prefixes": list(spec.write_prefixes),
             "draft_after_reads": spec.draft_after_reads if spec.write_prefixes else 0,
+            "free_reads": list(spec.free_reads),
+            "draft_path": spec.draft_path,
             "draft_needs_tests": spec.expect_red,
             "allowed": self._allowed(),
             "test_argv": without_xdist(list(spec.test_argv)),
@@ -678,6 +688,7 @@ class ToolBox:
             "claude_read": self._repeats is not None,
             "expect_red": spec.expect_red,
             "write_new_only": spec.write_new_only,
+            "resources": resources_config(spec.resources),
         }
         if self._remote_r2:
             config.update(
