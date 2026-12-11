@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sa-home-devlab"
-version = "0.1.1"
+version = "0.1.11"
 description = "Мастерская агентов как плагин sa-home-node: хаб заданий, шлюз моделей, исполнитель в Podman"
 readme = "README.md"
 requires-python = ">=3.11"
