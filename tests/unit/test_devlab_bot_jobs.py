@@ -88,12 +88,11 @@ class TestJobsView:
         assert "❓ Ждут ответа" in html
         assert "⏳ Очередь" in html
 
-    def test_page_html_shows_job_id_project_profile(self):
+    def test_page_html_links_job_id_to_card_and_shows_profile(self):
         mod = pytest.importorskip("sa_home_devlab.bot.jobs_view")
-        job = _make_job(job_id="test-job-123", project="test-project", profile="docs")
+        job = _make_job(job_id="test-job-123", profile="docs")
         html = mod.page_html([job], 0, 1, 20, NOW)
-        assert "test-job-123" in html
-        assert "test-project" in html
+        assert 'data="dj:c:test-job-123:0"&gt;test-job-123&lt;/tg-button&gt;'.replace("&gt;", ">").replace("&lt;", "<") in html
         assert "docs" in html
 
     def test_page_html_shows_total_count(self):

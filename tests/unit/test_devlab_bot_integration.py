@@ -160,7 +160,7 @@ class TestJobsHandler:
 
     @pytest.mark.asyncio
     async def test_dj_p_callback_pages(self, sample_jobs, fake_ctx):
-        from sa_home_devlab.bot.handlers import handle_dj_p
+        from sa_home_devlab.bot.handlers import handle_jobs_callback
 
         fake_ctx.node_link.command.return_value = {
             protocol.FIELD_JOBS: sample_jobs,
@@ -173,7 +173,7 @@ class TestJobsHandler:
         callback.message.edit_text = AsyncMock()
         callback.answer = AsyncMock()
 
-        await handle_dj_p(callback, fake_ctx)
+        await handle_jobs_callback(callback, fake_ctx)
 
         callback.answer.assert_called_once()
         callback.message.edit_text.assert_awaited_once()
@@ -181,17 +181,17 @@ class TestJobsHandler:
 
     @pytest.mark.asyncio
     async def test_dj_c_callback_shows_card_with_job_id(self, sample_jobs, fake_ctx):
-        from sa_home_devlab.bot.handlers import handle_dj_c
+        from sa_home_devlab.bot.handlers import handle_jobs_callback
 
         fake_ctx.node_link.command.return_value = sample_jobs[0]
 
         callback = MagicMock()
-        callback.data = "dj:c:job-001"
+        callback.data = "dj:c:job-001:0"
         callback.message = MagicMock()
         callback.message.edit_text = AsyncMock()
         callback.answer = AsyncMock()
 
-        await handle_dj_c(callback, fake_ctx)
+        await handle_jobs_callback(callback, fake_ctx)
 
         callback.answer.assert_called_once()
         callback.message.edit_text.assert_awaited_once()

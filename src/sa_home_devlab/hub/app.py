@@ -9,11 +9,10 @@ from pathlib import Path
 from aiohttp import web
 from sa_home_node.proto.server import ProtoServer
 from sa_home_node.proto.servicelink import ServiceLink
-from sa_home_node.wake.peers import NodeLink  # noqa: F401
+from sa_home_node.wake.peers import MemoryWakeCache
 
 from sa_home_devlab import protocol
 from sa_home_devlab.address import resolve_bind_address
-from sa_home_devlab.db.connection import Database
 from sa_home_devlab.hub import connect_http, executor_api, git_http, mcp_http
 from sa_home_devlab.hub.http import build_app
 from sa_home_devlab.hub.nodes import NodeDirectory, SwarmNodes
@@ -26,7 +25,6 @@ from sa_home_devlab.silence import SilenceService
 log = logging.getLogger(__name__)
 
 PURGE_INTERVAL_S = 24 * 3600.0
-WAKE_DB_NAME = "wake.sqlite"
 
 
 class _ServerEmitter:
@@ -107,8 +105,6 @@ async def run_hub(ctx) -> None:
     store = HubStore(cfg.data_dir, cfg.bench_windows, emitter=emitter)
     await store.open()
     await store.epics.resume_all()
-    wake_db = Database(cfg.data_dir / WAKE_DB_NAME)
-    await wake_db.open()
     node_link = None
     if ctx.node_socket:
         node_link = ServiceLink(
@@ -116,7 +112,7 @@ async def run_hub(ctx) -> None:
         )
         await node_link.start()
     silence = SilenceService(store)
-    waker = ExecutorWaker(store, node_link, None, cfg.executor_node, silence=silence)
+    waker = ExecutorWaker(store, node_link, MemoryWakeCache(), cfg.executor_node, silence=silence)
     nodes = SwarmNodes(node_link.get_state if node_link else dict, ctx.node_id or socket.gethostname(), host)
     server = ProtoServer(cfg.socket, HubService(store, nodes), token=ctx.swarm_token)
     await server.start()
@@ -141,7 +137,6 @@ async def run_hub(ctx) -> None:
                 await task
         if node_link:
             await node_link.stop()
-        await wake_db.close()
         log.info("Останов службы devlab_hub...")
         await runner.cleanup()
         await server.stop()

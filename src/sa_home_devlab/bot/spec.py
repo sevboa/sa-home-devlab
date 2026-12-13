@@ -6,7 +6,8 @@ from sa_home_telegram.commands import Command
 from sa_home_telegram.context import BotContext
 from sa_home_telegram.spec import BotSpec, RouterSpec
 
-from sa_home_devlab.bot.handlers import handle_dj_c, handle_dj_p, handle_dl_callback, handle_jobs
+from sa_home_devlab.bot.handlers import handle_dl_callback, handle_jobs, handle_jobs_callback
+from sa_home_devlab.bot.jobs_view import CB_JOBS
 from sa_home_devlab.bot.notify import CB_PREFIX
 
 
@@ -17,13 +18,9 @@ def build_router(ctx: BotContext) -> Router:
     async def _jobs(message, **kwargs):
         await handle_jobs(message, ctx)
 
-    @router.callback_query(F.data.startswith("dj:p:"))
-    async def _dj_p(callback, **kwargs):
-        await handle_dj_p(callback, ctx)
-
-    @router.callback_query(F.data.startswith("dj:c:"))
-    async def _dj_c(callback, **kwargs):
-        await handle_dj_c(callback, ctx)
+    @router.callback_query(F.data.startswith(f"{CB_JOBS}:"))
+    async def _jobs_callback(callback, **kwargs):
+        await handle_jobs_callback(callback, ctx)
 
     @router.callback_query(F.data.startswith(f"{CB_PREFIX}:"))
     async def _dl(callback, **kwargs):

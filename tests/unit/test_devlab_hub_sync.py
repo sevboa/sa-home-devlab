@@ -126,8 +126,3 @@ def test_app_module_imports_silence_service():
 
     assert hasattr(hub_app, "SilenceService")
 
-
-def test_app_module_imports_node_link():
-    from sa_home_devlab.hub import app as hub_app
-
-    assert hasattr(hub_app, "NodeLink")

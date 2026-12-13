@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from sa_home_devlab import protocol
+from sa_home_devlab.bot.handlers import HUB_DOWN_TEXT
 from sa_home_devlab.bot.notify import CB_PREFIX
 
 JOB_ID = "job-42"
@@ -144,4 +145,4 @@ async def test_hub_error_shown_to_owner(fake_ctx, fake_node_link):
     await handle_dl(cb, fake_ctx)
     cb.answer.assert_called_once()
     call_args = cb.answer.call_args
-    assert "hub down" in str(call_args[0][0])
+    assert call_args[0][0] == HUB_DOWN_TEXT

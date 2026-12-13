@@ -38,6 +38,7 @@ class Context:
     session: str = ""
     tools: tuple[str, ...] = ()
     content_dir: Path | None = None
+    role: str = protocol.ROLE_CLIENT
 
 
 @dataclass(frozen=True)
@@ -348,12 +349,13 @@ async def test_log(ctx: Context, id: str, file: str = protocol.LOG_FILE_OUTPUT) 
     return view
 
 
-async def list_jobs(ctx: Context, statuses: list[str] | None = None) -> Any:
+async def list_jobs(ctx: Context, statuses: list[str] | None = None, client: str | None = None) -> Any:
     if statuses is not None:
         unknown = [s for s in statuses if s not in protocol.STATUSES]
         if unknown:
             raise HubError(f"неизвестные статусы {unknown}, есть: {', '.join(protocol.STATUSES)}")
-    jobs = await ctx.store.queue.list_jobs(ctx.client, statuses)
+    effective_client = ctx.client if ctx.role == protocol.ROLE_CLIENT else client
+    jobs = await ctx.store.queue.list_jobs(effective_client, statuses)
     return [job_view(job, with_task=False) for job in jobs]
 
 
@@ -652,12 +654,19 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         protocol.TOOL_LIST,
-        "Ваши задания (без текста task.md): id, проект, модель, статус, расход.",
+        "Задания (без текста task.md): id, проект, модель, статус, расход."
+        " Клиент видит только свои; не-клиентские роли видят все,"
+        " фильтр по клиенту через параметр client.",
         (
             Param(
                 "statuses",
                 "array",
                 "Только эти статусы: queued, running, waiting_owner, done, failed, stopped.",
+            ),
+            Param(
+                "client",
+                "string",
+                "Фильтр по имени клиента (для не-клиентских ролей).",
             ),
         ),
         list_jobs,

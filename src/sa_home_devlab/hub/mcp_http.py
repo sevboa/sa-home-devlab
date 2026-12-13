@@ -148,6 +148,7 @@ async def mcp_post(request: web.Request) -> web.Response:
         request.headers.get("X-Devlab-Session", ""),
         principal.tools,
         request.app.get(CONTENT_DIR_KEY),
+        principal.role,
     )
     try:
         return web.json_response(reply(body["id"], await dispatch(ctx, body["method"], params)))
