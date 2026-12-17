@@ -39,6 +39,10 @@ class Context:
     tools: tuple[str, ...] = ()
     content_dir: Path | None = None
     role: str = protocol.ROLE_CLIENT
+    all_jobs: bool = False
+
+    def job_owner(self) -> str | None:
+        return None if self.all_jobs else self.client
 
 
 @dataclass(frozen=True)
@@ -270,21 +274,21 @@ async def epic_submit(
 
 
 async def epic(ctx: Context, id: str) -> Any:
-    return await ctx.store.epics.view(ctx.client, id)
+    return await ctx.store.epics.view(ctx.job_owner(), id)
 
 
 async def epic_resume(ctx: Context, id: str) -> Any:
-    await ctx.store.epics.view(ctx.client, id)
+    await ctx.store.epics.view(ctx.job_owner(), id)
     return await ctx.store.epics.resume(id)
 
 
 async def epic_stop(ctx: Context, id: str) -> Any:
-    await ctx.store.epics.view(ctx.client, id)
+    await ctx.store.epics.view(ctx.job_owner(), id)
     return await ctx.store.epics.stop(id)
 
 
 async def epic_delete(ctx: Context, id: str) -> Any:
-    await ctx.store.epics.view(ctx.client, id)
+    await ctx.store.epics.view(ctx.job_owner(), id)
     return await ctx.store.epics.delete(id)
 
 
@@ -327,7 +331,7 @@ async def test(
 
 
 async def test_log(ctx: Context, id: str, file: str = protocol.LOG_FILE_OUTPUT) -> Any:
-    job = await ctx.store.queue.get_job(id, ctx.client)
+    job = await ctx.store.queue.get_job(id, ctx.job_owner())
     allowed = (
         protocol.AGENT_LOG_FILES if job.kind == protocol.JOB_KIND_AGENT else protocol.TEST_LOG_FILES
     )
@@ -349,18 +353,45 @@ async def test_log(ctx: Context, id: str, file: str = protocol.LOG_FILE_OUTPUT) 
     return view
 
 
-async def list_jobs(ctx: Context, statuses: list[str] | None = None, client: str | None = None) -> Any:
+LIST_DEFAULT_LIMIT = 20
+LIST_MAX_LIMIT = 50
+
+
+def list_row(job: Any) -> dict[str, Any]:
+    data = job_view(job, with_task=False)
+    params = data.pop("params")
+    data[protocol.PARAM_PROFILE] = params.get(protocol.PARAM_PROFILE, protocol.DEFAULT_PROFILE)
+    return data
+
+
+async def list_jobs(
+    ctx: Context,
+    statuses: list[str] | None = None,
+    client: str | None = None,
+    limit: int = LIST_DEFAULT_LIMIT,
+    offset: int = 0,
+) -> Any:
     if statuses is not None:
         unknown = [s for s in statuses if s not in protocol.STATUSES]
         if unknown:
             raise HubError(f"неизвестные статусы {unknown}, есть: {', '.join(protocol.STATUSES)}")
-    effective_client = ctx.client if ctx.role == protocol.ROLE_CLIENT else client
-    jobs = await ctx.store.queue.list_jobs(effective_client, statuses)
-    return [job_view(job, with_task=False) for job in jobs]
+    if not 1 <= limit <= LIST_MAX_LIMIT:
+        raise HubError(f"limit: от 1 до {LIST_MAX_LIMIT}")
+    if offset < 0:
+        raise HubError("offset не меньше 0")
+    sees_everyone = ctx.all_jobs or ctx.role != protocol.ROLE_CLIENT
+    effective_client = client if sees_everyone else ctx.client
+    jobs, total = await ctx.store.queue.page_jobs(effective_client, statuses, offset, limit)
+    return {
+        "total": total,
+        protocol.FIELD_OFFSET: offset,
+        protocol.FIELD_LIMIT: limit,
+        "jobs": [list_row(job) for job in jobs],
+    }
 
 
 async def status(ctx: Context, id: str) -> Any:
-    job = await ctx.store.queue.get_job(id, ctx.client)
+    job = await ctx.store.queue.get_job(id, ctx.job_owner())
     view = job_view(job)
     lives = await ctx.store.queue.live_views([job.id])
     view.update(live_fields(job, lives.get(job.id, {})))
@@ -384,8 +415,8 @@ async def ack(ctx: Context, upto: int) -> Any:
 
 
 async def send(ctx: Context, kind: str, job_id: str, payload: dict[str, Any]) -> Any:
-    message = await ctx.store.queue.post_from_client(ctx.client, job_id, kind, payload)
-    job = await ctx.store.queue.get_job(job_id, ctx.client)
+    message = await ctx.store.queue.post_from_client(ctx.job_owner(), job_id, kind, payload)
+    job = await ctx.store.queue.get_job(job_id, ctx.job_owner())
     return {protocol.FIELD_SEQ: message.seq, "status": job.status}
 
 
@@ -654,8 +685,9 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         protocol.TOOL_LIST,
-        "Задания (без текста task.md): id, проект, модель, статус, расход."
-        " Клиент видит только свои; не-клиентские роли видят все,"
+        "Страница заданий, свежие первыми (без task.md): id, проект, клиент, модель, профиль,"
+        " статус, расход; total — сколько всего под фильтром. Клиент видит только свои;"
+        " токены из all_jobs_clients хаба и не-клиентские роли видят все,"
         " фильтр по клиенту через параметр client.",
         (
             Param(
@@ -666,8 +698,14 @@ TOOLS: tuple[Tool, ...] = (
             Param(
                 "client",
                 "string",
-                "Фильтр по имени клиента (для не-клиентских ролей).",
+                "Фильтр по имени клиента (для тех, кто видит все задания).",
             ),
+            Param(
+                "limit",
+                "integer",
+                f"Сколько заданий вернуть, по умолчанию {LIST_DEFAULT_LIMIT}, не больше {LIST_MAX_LIMIT}.",
+            ),
+            Param("offset", "integer", "Сколько свежих заданий пропустить, по умолчанию 0."),
         ),
         list_jobs,
     ),

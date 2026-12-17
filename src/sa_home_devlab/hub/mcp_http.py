@@ -8,7 +8,13 @@ from aiohttp import web
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import mcp_tools
 from sa_home_devlab.hub.errors import HubError
-from sa_home_devlab.hub.http import CONTENT_DIR_KEY, PRINCIPAL_KEY, STORE_KEY, roles
+from sa_home_devlab.hub.http import (
+    ALL_JOBS_CLIENTS_KEY,
+    CONTENT_DIR_KEY,
+    PRINCIPAL_KEY,
+    STORE_KEY,
+    roles,
+)
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -149,6 +155,7 @@ async def mcp_post(request: web.Request) -> web.Response:
         principal.tools,
         request.app.get(CONTENT_DIR_KEY),
         principal.role,
+        principal.name in request.app.get(ALL_JOBS_CLIENTS_KEY, frozenset()),
     )
     try:
         return web.json_response(reply(body["id"], await dispatch(ctx, body["method"], params)))

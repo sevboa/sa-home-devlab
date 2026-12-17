@@ -88,9 +88,10 @@ def build_hub_app(
     swarm_token: str = "",
     silence: SilenceService | None = None,
     content_dir: Path | None = None,
+    all_jobs_clients: frozenset[str] = frozenset(),
 ) -> web.Application:
     silence_service = silence if silence is not None else SilenceService(store)
-    app = build_app(store, nodes, swarm_token, silence_service, content_dir)
+    app = build_app(store, nodes, swarm_token, silence_service, content_dir, all_jobs_clients)
     connect_http.add_routes(app)
     git_http.add_routes(app)
     executor_api.add_routes(app)
@@ -118,7 +119,11 @@ async def run_hub(ctx) -> None:
     await server.start()
     emitter.bind(server)
     content_dir = Path(cfg.content_dir) if cfg.content_dir else None
-    runner = web.AppRunner(build_hub_app(store, nodes, ctx.swarm_token, silence, content_dir))
+    runner = web.AppRunner(
+        build_hub_app(
+            store, nodes, ctx.swarm_token, silence, content_dir, frozenset(cfg.all_jobs_clients)
+        )
+    )
     await runner.setup()
     await web.TCPSite(runner, host, cfg.port).start()
     log.info("Служба devlab_hub запущена: http://%s:%d, данные %s", host, cfg.port, cfg.data_dir)

@@ -89,6 +89,7 @@ class DevlabHubConfig(BaseModel):
     executor_node: str = ""
     hub_node: str = ""
     content_dir: str = ""
+    all_jobs_clients: list[str] = Field(default_factory=list)
     bench_windows: list[str] = Field(default_factory=list)
 
 

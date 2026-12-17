@@ -7,7 +7,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from sa_home_devlab import protocol
-from sa_home_devlab.hub import http, mcp_http
+from sa_home_devlab.hub import http, mcp_http, mcp_tools
 from sa_home_devlab.hub.mcp_tools import TOOLS_BY_NAME
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.hub.task_parts import (
@@ -96,8 +96,8 @@ async def rpc(client, headers, method, params=None):
     return (await resp.json())["result"]
 
 
-async def call(client, headers, tool, **arguments):
-    result = await rpc(client, headers, "tools/call", {"name": tool, "arguments": arguments})
+async def call(http_client, headers, tool, /, **arguments):
+    result = await rpc(http_client, headers, "tools/call", {"name": tool, "arguments": arguments})
     text = result["content"][0]["text"]
     return result["isError"], json.loads(text) if not result["isError"] else text
 
@@ -182,9 +182,11 @@ async def test_job_lifecycle(client, store, alice):
     assert submitted["job"]["base_branch"] == BASE
     assert submitted["warnings"]
 
-    _, jobs = await call(client, alice, protocol.TOOL_LIST, statuses=[protocol.STATUS_QUEUED])
+    _, page = await call(client, alice, protocol.TOOL_LIST, statuses=[protocol.STATUS_QUEUED])
+    jobs = page["jobs"]
     assert [j["id"] for j in jobs] == [job_id]
-    assert "task" not in jobs[0]
+    assert "task" not in jobs[0] and "params" not in jobs[0]
+    assert jobs[0][protocol.PARAM_PROFILE] == protocol.DEFAULT_PROFILE
     _, detail = await call(client, alice, protocol.TOOL_STATUS, id=job_id)
     assert detail["task"] == "## Цель\ng\n\n## Границы\nb\n"
 
@@ -318,8 +320,8 @@ async def test_title_heads_task_and_shows_in_list_and_status(client, store, alic
     _, detail = await call(client, alice, protocol.TOOL_STATUS, id=job_id)
     assert detail["task"] == "# Заголовок задачи\n\n## Цель\ng\n\n## Границы\nb\n"
     assert detail[protocol.FIELD_TITLE] == "Заголовок задачи"
-    _, jobs = await call(client, alice, protocol.TOOL_LIST)
-    assert [job[protocol.FIELD_TITLE] for job in jobs] == ["Заголовок задачи"]
+    _, page = await call(client, alice, protocol.TOOL_LIST)
+    assert [job[protocol.FIELD_TITLE] for job in page["jobs"]] == ["Заголовок задачи"]
 
 
 @pytest.mark.parametrize("title", [None, "", "   "])
@@ -438,7 +440,7 @@ async def test_other_client_sees_nothing(client, store, alice, bob):
     await register(client, store, alice)
     _, submitted = await submit(client, alice)
     job_id = submitted["job"]["id"]
-    assert (await call(client, bob, protocol.TOOL_LIST))[1] == []
+    assert (await call(client, bob, protocol.TOOL_LIST))[1]["jobs"] == []
     assert (await call(client, bob, protocol.TOOL_STATUS, id=job_id))[0]
     assert (await call(client, bob, protocol.TOOL_STOP, id=job_id))[0]
     await store.queue.claim("pc", [MODEL])
@@ -849,3 +851,64 @@ async def test_epic_tools_submit_refuse_and_read(client, store, alice, bob):
     assert seen["tasks"][0]["job_id"]
     foreign, _ = await call(client, bob, protocol.TOOL_EPIC, id=epic_id)
     assert foreign
+
+
+@pytest.mark.parametrize(
+    "arguments", [{"limit": 0}, {"limit": mcp_tools.LIST_MAX_LIMIT + 1}, {"offset": -1}]
+)
+async def test_list_rejects_bad_page(client, store, alice, arguments):
+    is_error, text = await call(client, alice, protocol.TOOL_LIST, **arguments)
+    assert is_error and text
+
+
+async def test_list_pages_newest_first_with_total(client, store, alice):
+    await register(client, store, alice)
+    submitted = [(await submit(client, alice))[1]["job"]["id"] for _ in range(3)]
+    _, first = await call(client, alice, protocol.TOOL_LIST, limit=2)
+    assert first["total"] == 3
+    assert [job["id"] for job in first["jobs"]] == submitted[:0:-1]
+    _, rest = await call(client, alice, protocol.TOOL_LIST, limit=2, offset=2)
+    assert [job["id"] for job in rest["jobs"]] == [submitted[0]]
+
+
+async def all_jobs_app(store, name):
+    app = http.build_app(store, FakeNodes(), all_jobs_clients=frozenset({name}))
+    mcp_http.add_routes(app)
+    return app
+
+
+async def test_all_jobs_client_sees_and_runs_foreign_jobs(store, alice):
+    operator = await headers_for(store, "other")
+    async with TestClient(TestServer(await all_jobs_app(store, "other"))) as client:
+        await register(client, store, alice)
+        _, submitted = await submit(client, alice)
+        job_id = submitted["job"]["id"]
+        _, page = await call(client, operator, protocol.TOOL_LIST)
+        assert [job["id"] for job in page["jobs"]] == [job_id]
+        assert page["jobs"][0]["client"] == "alice"
+        _, mine = await call(client, operator, protocol.TOOL_LIST, client="other")
+        assert mine["jobs"] == []
+        assert not (await call(client, operator, protocol.TOOL_STATUS, id=job_id))[0]
+        _, stopped = await call(client, operator, protocol.TOOL_STOP, id=job_id)
+        assert stopped["status"] == protocol.STATUS_STOPPED
+        _, resumed = await call(client, operator, protocol.TOOL_RESUME, id=job_id, text="ещё")
+        assert resumed["status"] == protocol.STATUS_QUEUED
+        assert (await store.queue.get_job(job_id)).client == "alice"
+        _, own = await submit(client, operator)
+        assert own["job"]["client"] == "other"
+        assert (await call(client, alice, protocol.TOOL_STATUS, id=own["job"]["id"]))[0]
+
+
+async def test_all_jobs_client_reads_foreign_epic(store, alice):
+    operator = await headers_for(store, "other")
+    async with TestClient(TestServer(await all_jobs_app(store, "other"))) as client:
+        await register(client, store, alice)
+        task = {"title": "t", **PARTS, "model": MODEL, "paths": ["src/a.py"]}
+        _, created = await call(
+            client, alice, protocol.TOOL_EPIC_SUBMIT, project=PROJECT, base_branch=BASE, tasks=[task]
+        )
+        epic_id = created["epic"]["id"]
+        is_error, seen = await call(client, operator, protocol.TOOL_EPIC, id=epic_id)
+        assert not is_error and seen["tasks"][0]["job_id"]
+        _, stopped = await call(client, operator, protocol.TOOL_EPIC_STOP, id=epic_id)
+        assert stopped

@@ -226,7 +226,7 @@ async def test_two_chat_clients_do_not_see_each_other(
     assert not is_error
     epic_id = created["epic"]["id"]
     assert (await call(guide_client, other, protocol.TOOL_EPIC, id=epic_id))[0]
-    assert (await call(guide_client, other, protocol.TOOL_LIST))[1] == []
+    assert (await call(guide_client, other, protocol.TOOL_LIST))[1]["jobs"] == []
     assert not (await call(guide_client, chat, protocol.TOOL_LIST))[0]
 
 

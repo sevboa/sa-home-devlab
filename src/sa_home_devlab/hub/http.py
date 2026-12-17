@@ -24,6 +24,7 @@ NODES_KEY = web.AppKey("nodes", NodeDirectory)
 SWARM_TOKEN_KEY = web.AppKey("swarm_token", str)
 SILENCE_KEY = web.AppKey("silence", SilenceSource)
 CONTENT_DIR_KEY = web.AppKey("content_dir", Path)
+ALL_JOBS_CLIENTS_KEY = web.AppKey("all_jobs_clients", frozenset)
 
 
 async def silence_state(app: web.Application) -> SilenceState | None:
@@ -128,6 +129,7 @@ def build_app(
     swarm_token: str = "",
     silence: SilenceSource | None = None,
     content_dir: Path | None = None,
+    all_jobs_clients: frozenset[str] = frozenset(),
 ) -> web.Application:
     app = web.Application(middlewares=[error_middleware, auth_middleware])
     app[STORE_KEY] = store
@@ -137,6 +139,7 @@ def build_app(
         app[SILENCE_KEY] = silence
     if content_dir is not None:
         app[CONTENT_DIR_KEY] = content_dir
+    app[ALL_JOBS_CLIENTS_KEY] = all_jobs_clients
     app.router.add_get(protocol.HTTP_HEALTH_PATH, health)
     app.router.add_get(protocol.HTTP_SILENCE_PATH, show_silence)
     app.router.add_post(protocol.HTTP_SILENCE_PATH, set_silence)

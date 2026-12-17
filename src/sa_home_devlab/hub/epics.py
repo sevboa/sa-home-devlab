@@ -345,9 +345,9 @@ class HubEpics:
         )
         return [_epic_task(row) for row in await cur.fetchall()]
 
-    async def view(self, client: str, epic_id: str) -> dict[str, Any]:
+    async def view(self, client: str | None, epic_id: str) -> dict[str, Any]:
         epic = await self._load(epic_id)
-        if epic.client != client:
+        if client is not None and epic.client != client:
             raise HubError(f"эпика {epic_id!r} нет")
         tasks = await self._tasks(epic_id)
         statuses = await self._queue.job_statuses([t.job_id for t in tasks if t.job_id])

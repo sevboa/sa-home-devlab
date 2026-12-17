@@ -689,6 +689,31 @@ class HubQueue:
         )
         return [_job(row) for row in await cur.fetchall()]
 
+    async def page_jobs(
+        self,
+        client: str | None,
+        statuses: Collection[str] | None,
+        offset: int,
+        limit: int,
+    ) -> tuple[list[Job], int]:
+        where: list[str] = []
+        args: list[Any] = []
+        if client is not None:
+            where.append("client = ?")
+            args.append(client)
+        if statuses is not None:
+            where.append(f"status IN ({_in(statuses)})")
+            args.extend(statuses)
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
+        cur = await self._db.conn.execute(
+            f"SELECT {JOB_COLUMNS} FROM jobs{clause} ORDER BY seq DESC LIMIT ? OFFSET ?",
+            (*args, limit, offset),
+        )
+        jobs = [_job(row) for row in await cur.fetchall()]
+        cur = await self._db.conn.execute(f"SELECT count(*) AS n FROM jobs{clause}", args)
+        row = await cur.fetchone()
+        return jobs, row["n"] if row else 0
+
     async def active_jobs(self, offset: int, limit: int) -> tuple[list[Job], int]:
         where = f"WHERE status IN ({_in(protocol.ACTIVE_STATUSES)}, ?)"
         order = (
@@ -953,7 +978,7 @@ class HubQueue:
 
     async def post_from_client(
         self,
-        client: str,
+        client: str | None,
         job_id: str,
         kind: str,
         payload: dict[str, Any] | None = None,
@@ -966,7 +991,7 @@ class HubQueue:
             )
         async with self._tx() as conn:
             job = await self._load(conn, job_id)
-            if job.client != client:
+            if client is not None and job.client != client:
                 raise HubError(f"задание {job_id} чужое")
             if kind == protocol.MSG_ANSWER:
                 self._check_transition(job, protocol.STATUS_RUNNING)
