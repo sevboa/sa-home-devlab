@@ -227,6 +227,18 @@ async def test_question_after_architect_limit_goes_to_client(store):
     assert len(questions) == 1
 
 
+async def test_escalated_question_stays_with_owner_after_restart(store):
+    view = await submit(store, notes=NOTE)
+    job = await claim(store)
+    await ask_question(store, job.id, QUESTION)
+    await answer_architect(store, "не знаю, пусть решит владелец")
+    assert (await store.epics.view(CLIENT, view["id"]))["status"] == S.EPIC_WAITING_OWNER
+    await store.epics.resume_all()
+    assert len(await architect_jobs(store)) == 1
+    assert (await store.epics.view(CLIENT, view["id"]))["status"] == S.EPIC_WAITING_OWNER
+    assert (await store.queue.get_job(job.id)).status == S.STATUS_WAITING_OWNER
+
+
 async def test_stop_event_goes_to_architect_with_note(store):
     view = await submit(store, notes=NOTE)
     job = await claim(store)

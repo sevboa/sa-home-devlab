@@ -376,3 +376,32 @@ def test_wrapper_client_spawns_real_processes_by_default():
     from sa_home_devlab.executor.wrapper import WrapperClient
 
     assert WrapperClient(DevlabConfig())._spawn is run
+
+
+def _shell_wrapper(script):
+    from sa_home_node.process import run
+
+    from sa_home_devlab.config import DevlabConfig
+    from sa_home_devlab.executor.wrapper import WrapperClient
+
+    async def spawn(argv, **kwargs):
+        return await run(["sh", "-c", script], **kwargs)
+
+    return WrapperClient(DevlabConfig(), spawn=spawn)
+
+
+async def test_build_output_failure_text_comes_from_file():
+    from sa_home_devlab.executor.wrapper import RunnerError
+
+    client = _shell_wrapper("echo boom; exit 3")
+    with pytest.raises(RunnerError, match="сборка образа: код 3\nboom"):
+        await client.checked_output_in_file("сборка образа", "build", input=b"FROM x\n")
+
+
+async def test_cancelled_build_does_not_wait_for_orphaned_grandchild():
+    client = _shell_wrapper("sleep 5 & echo building; wait")
+    build = asyncio.create_task(client.checked_output_in_file("сборка образа", "build"))
+    await asyncio.sleep(0.3)
+    build.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(build, 2)

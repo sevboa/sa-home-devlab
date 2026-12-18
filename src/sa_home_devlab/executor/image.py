@@ -112,7 +112,7 @@ async def ensure_image(
         return tag
     text = containerfile(recipe.image, recipe.setup, files, recipe.env)
     log.info("Сборка образа devlab/%s для задания %s", tag, name)
-    await wrapper.checked(
+    await wrapper.checked_output_in_file(
         "сборка образа", "build", name, tag, input=text.encode(), timeout=build_timeout_s
     )
     return tag

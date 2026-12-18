@@ -31,6 +31,7 @@ from sa_home_devlab.hub.queue import (
     PROJECT_NAME_RE,
     HubQueue,
     Job,
+    Message,
     _valid_base_branch,
 )
 from sa_home_devlab.hub.task_parts import compose_task, part_reasons
@@ -667,6 +668,22 @@ class HubEpics:
                 client, architect_job_id, protocol.MSG_STOP, {}, observe=False
             )
 
+    async def _architect_saw(self, epic_id: str, idx: int, question: Message) -> bool:
+        cur = await self._db.conn.execute(
+            "SELECT 1 FROM jobs WHERE json_extract(params, ?) = ? AND json_extract(params, ?) = ?"
+            " AND json_extract(params, ?) = ? AND created >= ? LIMIT 1",
+            (
+                "$." + protocol.PARAM_PROFILE,
+                protocol.PROFILE_ARCHITECT_ANSWER,
+                "$." + protocol.PARAM_EPIC,
+                epic_id,
+                "$." + protocol.PARAM_EPIC_INDEX,
+                idx,
+                question.created,
+            ),
+        )
+        return await cur.fetchone() is not None
+
     async def _job_tail(self, job: Job) -> str:
         steps = joblogs.read_tail(
             self._queue.logs_root,
@@ -935,6 +952,8 @@ class HubEpics:
                 msg = await self._queue.last_message(job.id, protocol.MSG_QUESTION)
                 text = msg.payload.get(protocol.PAYLOAD_TEXT, "") if msg else ""
                 is_crane = bool(msg and msg.payload.get(protocol.PAYLOAD_CRANE))
+                if msg is not None and await self._architect_saw(epic.id, task.idx, msg):
+                    return
                 if (
                     architect
                     and not is_crane

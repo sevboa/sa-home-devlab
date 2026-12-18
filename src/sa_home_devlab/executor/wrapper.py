@@ -7,6 +7,7 @@ import math
 import re
 import shlex
 import tarfile
+import tempfile
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from pathlib import Path
@@ -121,11 +122,22 @@ class WrapperClient:
         return await self._spawn([*self._prefix, *args], input=input, timeout=timeout, **extra)
 
     async def checked(self, what: str, *args: str, **kwargs) -> ProcResult:
-        result = await self.call(*args, merge_stderr=True, **kwargs)
-        if result.returncode != 0:
-            text = result.stdout_text[-FAILURE_TEXT_CHARS:].strip()
-            raise RunnerError(f"{what}: код {result.returncode}\n{text}")
-        return result
+        return _succeeded(what, await self.call(*args, merge_stderr=True, **kwargs))
+
+    async def checked_output_in_file(
+        self, what: str, *args: str, input: bytes | None = None, timeout: float | None = None
+    ) -> ProcResult:
+        with tempfile.TemporaryFile() as output:
+            result = await self._spawn(
+                [*self._prefix, *args],
+                input=input,
+                timeout=timeout,
+                stdout=output,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            output.seek(max(0, output.seek(0, io.SEEK_END) - FAILURE_TEXT_CHARS * 4))
+            written = output.read()
+        return _succeeded(what, ProcResult(result.returncode, written or result.stdout, b""))
 
     async def push_tree(
         self, command: str, name: str, directory: Path, skip: PackFilter | None = None
@@ -237,3 +249,10 @@ class WrapperClient:
             await self.call("clean", name, merge_stderr=True, timeout=CLEANUP_TIMEOUT_S)
         except Exception as exc:
             log.warning("clean %s: %s", name, exc)
+
+
+def _succeeded(what: str, result: ProcResult) -> ProcResult:
+    if result.returncode != 0:
+        text = result.stdout_text[-FAILURE_TEXT_CHARS:].strip()
+        raise RunnerError(f"{what}: код {result.returncode}\n{text}")
+    return result
