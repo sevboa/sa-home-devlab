@@ -10,6 +10,7 @@ from sa_home_devlab import protocol, task_template
 from sa_home_devlab.hub import git_http, http, mcp_http
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.store import HubStore
+from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG
 from sa_home_devlab.protocol import TASK_BOUNDS, TASK_GOAL
 from sa_home_devlab.utils.process import run
 
@@ -34,7 +35,7 @@ class FakeNodes:
 
 
 def guide_file(content_dir: Path) -> Path:
-    return content_dir / f"{protocol.TOOL_GUIDE}.md"
+    return content_dir / f"{protocol.TOOL_GUIDE}.{DEFAULT_TOOLS_LANG}.md"
 
 
 def chat_tools() -> tuple[str, ...]:
@@ -97,9 +98,7 @@ async def headers_for(store, token: str) -> dict[str, str]:
 @pytest.fixture
 async def chat(store, content_dir):
     guide_file(content_dir).write_text(GUIDE_TEXT, encoding="utf-8")
-    token = await store.issue_token(
-        CHAT_NAME, protocol.ROLE_CLIENT, tools=chat_tools(), node=NODE_NAME
-    )
+    token = await store.issue_token(CHAT_NAME, protocol.ROLE_CLIENT, tools=chat_tools(), node=NODE_NAME)
     return await headers_for(store, token)
 
 
@@ -133,9 +132,7 @@ async def register(client, store, headers):
 
 
 async def test_token_outside_nodes_with_tools_and_node_is_stored(store):
-    token = await store.issue_token(
-        CHAT_NAME, protocol.ROLE_CLIENT, tools=chat_tools(), node=NODE_NAME
-    )
+    token = await store.issue_token(CHAT_NAME, protocol.ROLE_CLIENT, tools=chat_tools(), node=NODE_NAME)
     principal = await store.authenticate(token)
     assert principal is not None
     assert principal.name == CHAT_NAME
@@ -164,9 +161,7 @@ async def test_unknown_tool_in_list_is_refused(store, tool):
 
 @pytest.fixture
 async def foreign_client(store, content_dir):
-    application = http.build_app(
-        store, FakeNodes({NODE_NAME: frozenset({FOREIGN})}), content_dir=content_dir
-    )
+    application = http.build_app(store, FakeNodes({NODE_NAME: frozenset({FOREIGN})}), content_dir=content_dir)
     mcp_http.add_routes(application)
     async with TestClient(TestServer(application)) as test_client:
         yield test_client
@@ -189,7 +184,7 @@ async def test_tools_list_shows_only_allowed(guide_client, chat):
 async def test_call_outside_allowed_list_is_access_error(guide_client, chat):
     is_error, text = await call(guide_client, chat, protocol.TOOL_SUBMIT, **PARTS)
     assert is_error
-    assert "доступ" in text
+    assert "no access" in text
 
 
 @pytest.mark.parametrize(
@@ -209,14 +204,10 @@ async def test_token_without_tools_keeps_api_access(client, plain):
     assert resp.status == 200
 
 
-async def test_two_chat_clients_do_not_see_each_other(
-    guide_client, store, content_dir, chat
-):
+async def test_two_chat_clients_do_not_see_each_other(guide_client, store, content_dir, chat):
     other = await headers_for(
         store,
-        await store.issue_token(
-            "second-client", protocol.ROLE_CLIENT, tools=chat_tools(), node=NODE_NAME
-        ),
+        await store.issue_token("second-client", protocol.ROLE_CLIENT, tools=chat_tools(), node=NODE_NAME),
     )
     await register(guide_client, store, chat)
     task = {"title": "t", **PARTS, "model": MODEL, "paths": ["src/a.py"]}

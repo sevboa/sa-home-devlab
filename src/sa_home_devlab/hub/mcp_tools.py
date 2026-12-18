@@ -1,34 +1,35 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
+from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from sa_home_devlab import protocol, task_template
 from sa_home_devlab.hub import joblogs, repos
 from sa_home_devlab.hub.errors import HubError
-from sa_home_devlab.hub.queue import wire_job
+from sa_home_devlab.hub.queue import BRANCH_TAIL_RE, wire_job
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.hub.task_parts import (
     CHECK_EXIT_HINT,
     CHECK_PROFILES,
-    DESCRIPTIONS,
-    FORBIDDEN_NOTE,
     LEGACY_TASK_HINT,
     LONG_TASK_COUNTED,
-    TITLE_DESCRIPTION,
     check_files_of,
     compose_task,
     part_reasons,
     title_of,
     title_reasons,
 )
+from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG, ToolTexts, load_catalog
 
 RESOURCES_DIR = Path(__file__).parent / "resources"
 MARKDOWN_MIME = "text/markdown"
 JSON_TYPES: dict[str, type] = {"string": str, "integer": int, "array": list, "object": dict}
 ARRAY_OF_STRINGS = {"type": "string"}
+BASE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,8 @@ class Context:
     content_dir: Path | None = None
     role: str = protocol.ROLE_CLIENT
     all_jobs: bool = False
+    upstreams: dict[str, str] = field(default_factory=dict)
+    tools_lang: str = DEFAULT_TOOLS_LANG
 
     def job_owner(self) -> str | None:
         return None if self.all_jobs else self.client
@@ -49,7 +52,6 @@ class Context:
 class Param:
     name: str
     type: str
-    description: str
     required: bool = False
     items: dict[str, Any] | None = None
 
@@ -60,17 +62,22 @@ Handler = Callable[..., Awaitable[Any]]
 @dataclass(frozen=True)
 class Tool:
     name: str
-    description: str
     params: tuple[Param, ...]
     handler: Handler
     retired: dict[str, str] = field(default_factory=dict)
 
-    def schema(self) -> dict[str, Any]:
+    def description(self, texts: ToolTexts) -> str:
+        return texts.render(texts.tool(self.name)["description"])
+
+    def schema(self, texts: ToolTexts) -> dict[str, Any]:
         properties: dict[str, Any] = {}
         for param in self.params:
-            spec: dict[str, Any] = {"type": param.type, "description": param.description}
+            spec: dict[str, Any] = {
+                "type": param.type,
+                "description": texts.param(self.name, param.name),
+            }
             if param.type == "array":
-                spec["items"] = param.items or ARRAY_OF_STRINGS
+                spec["items"] = self.items_schema(param, texts)
             properties[param.name] = spec
         return {
             "type": "object",
@@ -78,27 +85,39 @@ class Tool:
             "required": [p.name for p in self.params if p.required],
         }
 
-    def check(self, arguments: dict[str, Any]) -> dict[str, Any]:
+    def items_schema(self, param: Param, texts: ToolTexts) -> dict[str, Any]:
+        items = dict(param.items or ARRAY_OF_STRINGS)
+        if items["type"] != "object":
+            return items
+        items["properties"] = {
+            name: {**spec, "description": texts.item(self.name, param.name, name)}
+            if spec["type"] != "array"
+            else spec
+            for name, spec in items["properties"].items()
+        }
+        return items
+
+    def check(self, arguments: dict[str, Any], texts: ToolTexts) -> dict[str, Any]:
         known = {param.name: param for param in self.params}
         for name in arguments:
             if name in self.retired:
                 raise HubError(f"{self.name}: {self.retired[name]}")
             if name not in known:
-                raise HubError(f"{self.name}: неизвестный параметр {name!r}")
+                raise HubError(
+                    texts.error("unknown_param", tool=self.name, param=name, known=", ".join(known))
+                )
         for param in self.params:
             if param.required and param.name not in arguments:
-                raise HubError(f"{self.name}: нужен параметр {param.name}")
+                raise HubError(texts.error("missing_param", tool=self.name, param=param.name))
         for name, value in arguments.items():
             param = known[name]
             expected = JSON_TYPES[param.type]
             bad = isinstance(value, bool) or not isinstance(value, expected)
             if param.type == "array":
                 item_type = JSON_TYPES[(param.items or ARRAY_OF_STRINGS)["type"]]
-                bad = not isinstance(value, list) or not all(
-                    isinstance(v, item_type) for v in value
-                )
+                bad = not isinstance(value, list) or not all(isinstance(v, item_type) for v in value)
             if bad:
-                raise HubError(f"{self.name}: параметр {name} — {param.type}")
+                raise HubError(texts.error("param_type", tool=self.name, param=name, type=param.type))
         return arguments
 
 
@@ -112,9 +131,7 @@ def job_view(job: Any, with_task: bool = True) -> dict[str, Any]:
 
 
 def live_fields(job: Any, live: dict[str, Any]) -> dict[str, Any]:
-    fields: dict[str, Any] = {
-        protocol.PAYLOAD_TOKENS: max(job.tokens, live.get(protocol.PAYLOAD_TOKENS, 0))
-    }
+    fields: dict[str, Any] = {protocol.PAYLOAD_TOKENS: max(job.tokens, live.get(protocol.PAYLOAD_TOKENS, 0))}
     for key in protocol.LIVE_VIEW_FIELDS:
         if key in live:
             fields[key] = live[key]
@@ -189,16 +206,20 @@ async def submit(
     if purpose != protocol.PURPOSE_BENCH:
         check_task_length(task)
     if not base_branch and len(depends_on or []) != 1:
-        raise HubError("base_branch: обязателен, если зависимостей не ровно одна")
+        raise HubError(error_text(ctx, "base_required", project=project))
     if (
         base_branch
         and await ctx.store.queue.has_project(project)
         and not await repos.branch_exists(ctx.store.git_root, project, base_branch)
     ):
         raise HubError(
-            f"в хабе нет ветки {base_branch!r}: запушь её, "
-            f"git push {protocol.HTTP_GIT_PREFIX}{project}{protocol.GIT_REPO_SUFFIX} "
-            f"HEAD:{base_branch}"
+            error_text(
+                ctx,
+                "base_missing",
+                project=project,
+                branch=base_branch,
+                git_path=f"{protocol.HTTP_GIT_PREFIX}{project}{protocol.GIT_REPO_SUFFIX}",
+            )
         )
     deps = depends_on or []
     files = check_files_of(bounds) if profile in CHECK_PROFILES else []
@@ -314,13 +335,19 @@ async def test(
 ) -> Any:
     if not 0 <= wait <= protocol.TEST_WAIT_MAX_S:
         raise HubError(f"wait: от 0 до {protocol.TEST_WAIT_MAX_S} секунд")
-    if not depends_on and await ctx.store.queue.has_project(project) and not await repos.ref_exists(
-        ctx.store.git_root, project, ref
+    if (
+        not depends_on
+        and await ctx.store.queue.has_project(project)
+        and not await repos.ref_exists(ctx.store.git_root, project, ref)
     ):
         raise HubError(
-            f"в хабе нет ref {ref!r}: запушь снимок, "
-            f"git push {protocol.HTTP_GIT_PREFIX}{project}{protocol.GIT_REPO_SUFFIX} "
-            f"HEAD:{protocol.TEST_BRANCH_PREFIX}{ctx.client}/<n>"
+            error_text(
+                ctx,
+                "test_ref_missing",
+                ref=ref,
+                git_path=f"{protocol.HTTP_GIT_PREFIX}{project}{protocol.GIT_REPO_SUFFIX}",
+                snapshot=f"{protocol.TEST_BRANCH_PREFIX}{ctx.client}/<n>",
+            )
         )
     job = await ctx.store.queue.submit_test(
         ctx.client, project, ref, cmd, args, depends_on=depends_on or (), fix_model=fix_model
@@ -332,9 +359,7 @@ async def test(
 
 async def test_log(ctx: Context, id: str, file: str = protocol.LOG_FILE_OUTPUT) -> Any:
     job = await ctx.store.queue.get_job(id, ctx.job_owner())
-    allowed = (
-        protocol.AGENT_LOG_FILES if job.kind == protocol.JOB_KIND_AGENT else protocol.TEST_LOG_FILES
-    )
+    allowed = protocol.AGENT_LOG_FILES if job.kind == protocol.JOB_KIND_AGENT else protocol.TEST_LOG_FILES
     if file not in allowed:
         raise HubError(f"у задания {id} ({job.kind}) файлы лога: {', '.join(allowed)}")
     tail = joblogs.read_tail(ctx.store.logs_root, id, file, protocol.LOG_TAIL_MAX_BYTES)
@@ -461,39 +486,160 @@ async def review(
     fix_commit: str = "",
     tests: str = "",
 ) -> Any:
-    return await ctx.store.queue.add_review(
-        ctx.client, id, verdict, issues or [], fix_commit, tests
-    )
+    return await ctx.store.queue.add_review(ctx.client, id, verdict, issues or [], fix_commit, tests)
 
 
 async def reviews(ctx: Context, model: str = "", since: str = "") -> Any:
     return {"reviews": await ctx.store.queue.reviews(model, since)}
 
 
-GUIDE_FILE = f"{protocol.TOOL_GUIDE}.md"
+BRANCHES_LIMIT_DEFAULT = 30
+BRANCHES_LIMIT_MAX = 100
+HIDDEN_BRANCH_PREFIXES = (
+    protocol.WIP_BRANCH_PREFIX,
+    protocol.TEST_BRANCH_PREFIX,
+    protocol.ARCHIVE_BRANCH_PREFIX,
+)
+
+
+async def require_project(ctx: Context, project: str) -> None:
+    if not await ctx.store.queue.has_project(project):
+        raise HubError(error_text(ctx, "project_missing", project=project))
+
+
+def branches_limit(limit: int) -> int:
+    if limit < 1 or limit > BRANCHES_LIMIT_MAX:
+        raise HubError(f"limit: от 1 до {BRANCHES_LIMIT_MAX}")
+    return limit
+
+
+async def branches(ctx: Context, project: str, prefix: str = "", limit: int = BRANCHES_LIMIT_DEFAULT) -> Any:
+    await require_project(ctx, project)
+    limit = branches_limit(limit)
+    hub = [
+        branch
+        for branch in await repos.list_branches(ctx.store.git_root, project)
+        if branch["branch"].startswith(prefix)
+        and (prefix or not branch["branch"].startswith(HIDDEN_BRANCH_PREFIXES))
+    ]
+    result: dict[str, Any] = {"hub_total": len(hub), "hub": hub[:limit]}
+    url = ctx.upstreams.get(project)
+    if url:
+        upstream = [ref for ref in await repos.upstream_refs(url) if ref.startswith(prefix)]
+        result["upstream_total"] = len(upstream)
+        result["upstream"] = upstream[:limit]
+    else:
+        result["upstream"] = None
+    return result
+
+
+async def base(ctx: Context, project: str, name: str, from_ref: str) -> Any:
+    await require_project(ctx, project)
+    if not BASE_NAME_RE.fullmatch(name):
+        raise HubError(error_text(ctx, "base_name"))
+    if from_ref.startswith("-") or not BRANCH_TAIL_RE.fullmatch(from_ref):
+        raise HubError(f"from_ref: недопустимое имя {from_ref!r}")
+    branch = protocol.BASE_BRANCH_PREFIX + name
+    if await repos.branch_exists(ctx.store.git_root, project, from_ref):
+        sha = await repos.rev(ctx.store.git_root, project, from_ref)
+        source = "hub"
+    elif url := ctx.upstreams.get(project):
+        try:
+            sha = await repos.fetch_upstream(ctx.store.git_root, project, url, from_ref)
+        except HubError as exc:
+            raise HubError(error_text(ctx, "from_ref_missing", ref=from_ref)) from exc
+        source = "upstream"
+    else:
+        raise HubError(error_text(ctx, "from_ref_no_upstream", ref=from_ref, project=project))
+    previous = await repos.set_branch(ctx.store.git_root, project, branch, sha)
+    return {"base_branch": branch, "sha": sha, "source": source, "previous_sha": previous}
+
+
+FILE_LINES_DEFAULT = 400
+DIFF_CHARS_DEFAULT = 30000
+DIFF_CHARS_MAX = 60000
+
+
+def check_ref_name(ref: str, what: str) -> None:
+    if ref.startswith("-") or not BRANCH_TAIL_RE.fullmatch(ref):
+        raise HubError(f"{what}: недопустимое имя {ref!r}")
+
+
+async def require_ref(ctx: Context, project: str, ref: str, what: str) -> None:
+    check_ref_name(ref, what)
+    if not await repos.ref_exists(ctx.store.git_root, project, ref):
+        raise HubError(error_text(ctx, "ref_missing", field=what, ref=ref))
+
+
+async def read_file(
+    ctx: Context,
+    project: str,
+    ref: str,
+    path: str,
+    start_line: int = 1,
+    max_lines: int = FILE_LINES_DEFAULT,
+) -> Any:
+    await require_project(ctx, project)
+    await require_ref(ctx, project, ref, "ref")
+    if path.startswith(("-", "/")) or ".." in PurePosixPath(path).parts:
+        raise HubError(f"path: нужен путь от корня репозитория, а не {path!r}")
+    if start_line < 1 or max_lines < 1:
+        raise HubError("start_line и max_lines — от 1")
+    lines = (await repos.show_file(ctx.store.git_root, project, ref, path)).splitlines()
+    chunk = lines[start_line - 1 : start_line - 1 + max_lines]
+    return {
+        "ref": ref,
+        "path": path,
+        "total_lines": len(lines),
+        "start_line": start_line,
+        "text": "\n".join(chunk),
+    }
+
+
+async def show_diff(
+    ctx: Context,
+    project: str,
+    ref: str,
+    base: str,
+    paths: list[str] | None = None,
+    max_chars: int = DIFF_CHARS_DEFAULT,
+) -> Any:
+    await require_project(ctx, project)
+    await require_ref(ctx, project, ref, "ref")
+    await require_ref(ctx, project, base, "base")
+    if max_chars < 1 or max_chars > DIFF_CHARS_MAX:
+        raise HubError(f"max_chars: от 1 до {DIFF_CHARS_MAX}")
+    for path in paths or []:
+        if path.startswith("-"):
+            raise HubError(f"paths: недопустимый путь {path!r}")
+    stat, patch = await repos.diff(ctx.store.git_root, project, base, ref, paths or [])
+    return {
+        "ref": ref,
+        "base": base,
+        "stat": stat,
+        "patch": patch[:max_chars],
+        "truncated": len(patch) > max_chars,
+    }
 
 
 async def guide(ctx: Context) -> str:
-    if ctx.content_dir is not None and (path := ctx.content_dir / GUIDE_FILE).is_file():
+    guide_file = f"{protocol.TOOL_GUIDE}.{ctx.tools_lang}.md"
+    if ctx.content_dir is not None and (path := ctx.content_dir / guide_file).is_file():
         return path.read_text(encoding="utf-8")
     return task_template.architect_section()
 
 
-ID = Param("id", "string", "Номер задания из devlab_submit.", required=True)
+ID = Param("id", "string", required=True)
 TASK_PART_PARAMS = tuple(
-    Param(name, "string", DESCRIPTIONS[name], required=name in protocol.TASK_REQUIRED_PARTS)
-    for name in protocol.TASK_PARTS
+    Param(name, "string", required=name in protocol.TASK_REQUIRED_PARTS) for name in protocol.TASK_PARTS
 )
 EPIC_TASK_ITEM: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "title": {"type": "string", "description": TITLE_DESCRIPTION},
-        **{
-            name: {"type": "string", "description": DESCRIPTIONS[name]}
-            for name in protocol.TASK_PARTS
-        },
-        "model": {"type": "string", "description": "Имя модели из devlab_models."},
-        "profile": {"type": "string", "description": "Профиль роли агента."},
+        "title": {"type": "string"},
+        **{name: {"type": "string"} for name in protocol.TASK_PARTS},
+        "model": {"type": "string"},
+        "profile": {"type": "string"},
         "paths": {"type": "array", "items": {"type": "string"}},
         "depends_on": {"type": "array", "items": {"type": "integer"}},
     },
@@ -503,324 +649,217 @@ EPIC_TASK_ITEM: dict[str, Any] = {
 TOOLS: tuple[Tool, ...] = (
     Tool(
         protocol.TOOL_MODELS,
-        "Каталог живых моделей: имя, шлюз, цена, окно, остаток лимита. Показывает только модели"
-        " шлюзов, приславших heartbeat за последние 2 минуты.",
         (),
         models,
     ),
     Tool(
         protocol.TOOL_PROJECT_ADD,
-        "Зарегистрировать проект и создать для него пустой git-репозиторий на хабе. Путь для"
-        " git-обмена вернётся в git_path.",
-        (
-            Param(
-                "name",
-                "string",
-                "Имя проекта: a-z, 0-9, дефис, подчёркивание, до 64 символов.",
-                required=True,
-            ),
-        ),
+        (Param("name", "string", required=True),),
         project_add,
     ),
-    Tool(protocol.TOOL_PROJECTS, "Список зарегистрированных проектов.", (), projects),
+    Tool(protocol.TOOL_PROJECTS, (), projects),
     Tool(
         protocol.TOOL_SUBMIT,
-        "Поставить задание агенту в очередь. Базу нужно заранее запушить в ветку base/<имя>."
-        " Если модели нет в каталоге, задание всё равно встанет в очередь и будет ждать её;"
-        " ответ предупредит об этом в warnings."
-        " Задача ставится четырьмя полями, хаб собирает из них task.md с разделами «## Цель»,"
-        " «## Образец», «## Источники», «## Границы»; требования к полям — в их описаниях."
-        f" {FORBIDDEN_NOTE}"
-        f" Собранный текст длиннее {protocol.TASK_LONG_CHARS} знаков отклоняется.",
         (
-            Param("project", "string", "Имя зарегистрированного проекта.", required=True),
-            Param("model", "string", "Имя модели из devlab_models.", required=True),
-            Param(protocol.FIELD_TITLE, "string", TITLE_DESCRIPTION),
+            Param("project", "string", required=True),
+            Param("model", "string", required=True),
+            Param(protocol.FIELD_TITLE, "string"),
             *TASK_PART_PARAMS,
-            Param(
-                "base_branch",
-                "string",
-                "Ветка базы в репозитории проекта, уже запушенная: base/<имя>. "
-                "Можно не указывать при ровно одной зависимости: база — её ветка agent/<id>.",
-            ),
-            Param("priority", "integer", "Приоритет, больше — раньше. По умолчанию 0."),
-            Param(
-                "profile",
-                "string",
-                "Профиль роли агента: executor (по умолчанию), executor-xs, tester, docs, devops.",
-            ),
-            Param(
-                "purpose",
-                "string",
-                "Назначение: fix (срочная правка, раньше dev), dev (разработка, по умолчанию) "
-                "или bench (замер на стенде, уступает dev).",
-            ),
-            Param(
-                "depends_on",
-                "array",
-                "Список id заданий, которые должны завершиться (done) до начала этого.",
-            ),
-            Param(
-                "fallback",
-                "string",
-                "Запасная удалённая модель: берётся, если основная занята или недоступна.",
-            ),
+            Param("base_branch", "string"),
+            Param("priority", "integer"),
+            Param("profile", "string"),
+            Param("purpose", "string"),
+            Param("depends_on", "array"),
+            Param("fallback", "string"),
         ),
         submit,
         retired={protocol.FIELD_TASK: LEGACY_TASK_HINT},
     ),
     Tool(
         protocol.TOOL_EPIC_SUBMIT,
-        "Поставить эпик: план из задач, которые идут строго по очереди в ветке epic/<id>"
-        " от base_branch. Каждое done вливается в ветку эпика, следующее берёт её новую голову."
-        " План сначала проверяется кодом (длина задач, граф depends_on, paths, уникальные"
-        " тест-файлы); отказ перечисляет причины. Провал задачи останавливает эпик: он ждёт"
-        " владельца, вопрос приходит в ящик (epic_waiting).",
         (
-            Param("project", "string", "Имя зарегистрированного проекта.", required=True),
-            Param(
-                "base_branch",
-                "string",
-                "Уже запушенная базовая ветка: base/<имя>.",
-                required=True,
-            ),
+            Param("project", "string", required=True),
+            Param("base_branch", "string", required=True),
             Param(
                 "tasks",
                 "array",
-                "Задачи по порядку: объекты {title, goal, example, sources, bounds, model,"
-                " profile, paths, depends_on}; goal, example, sources, bounds — как в"
-                " devlab_submit, хаб собирает из них task.md; paths — непустой список путей,"
-                " depends_on — индексы прежних задач с нуля."
-                f" {FORBIDDEN_NOTE}",
                 required=True,
                 items=EPIC_TASK_ITEM,
             ),
-            Param(
-                "replaces",
-                "string",
-                "Номер своего прежнего эпика: после постановки нового он удаляется"
-                " (как devlab_epic_delete).",
-            ),
-            Param(
-                "notes",
-                "string",
-                "Записка архитектора эпику: видна в devlab_epic, пока эпик идёт, стирается на"
-                " done/stopped; без неё переносится от заменяемого эпика.",
-            ),
-            Param("priority", "integer", "Приоритет, больше — раньше. По умолчанию 0."),
+            Param("replaces", "string"),
+            Param("notes", "string"),
+            Param("priority", "integer"),
         ),
         epic_submit,
     ),
     Tool(
         protocol.TOOL_EPIC,
-        "Состояние своего эпика: статус, вопрос владельцу, текущая задача и отметки по каждой"
-        " (задание, итог, коммит, время).",
-        (Param("id", "string", "Номер эпика.", required=True),),
+        (Param("id", "string", required=True),),
         epic,
     ),
     Tool(
         protocol.TOOL_EPIC_RESUME,
-        "Продолжить свой эпик: вернуть в очередь текущую задачу (провалилась или остановлена)"
-        " и снять ожидание владельца; остановленный эпик снова идёт.",
-        (Param("id", "string", "Номер эпика.", required=True),),
+        (Param("id", "string", required=True),),
         epic_resume,
     ),
     Tool(
         protocol.TOOL_EPIC_STOP,
-        "Остановить свой эпик: текущее задание останавливается, следующие задачи не стартуют.",
-        (Param("id", "string", "Номер эпика.", required=True),),
+        (Param("id", "string", required=True),),
         epic_stop,
     ),
     Tool(
         protocol.TOOL_EPIC_DELETE,
-        "Удалить свой эпик: текущее задание останавливается, эпик и ветка epic/<id> удаляются"
-        " из хаба; задания и их ветки agent/* остаются.",
-        (Param("id", "string", "Номер эпика.", required=True),),
+        (Param("id", "string", required=True),),
         epic_delete,
     ),
     Tool(
         protocol.TOOL_TEST,
-        "Прогнать тесты проекта на исполнителе. Снимок рабочей копии заранее пушится в ветку"
-        " test/<ваше имя>/<n>, её (или ветку, или sha) передайте в ref. Задания test идут раньше"
-        " заданий агентов. Если wait > 0, ждём результат до этого срока, иначе (или если не"
-        " дождались) вернётся задание, а результат test_done придёт в devlab_inbox.",
         (
-            Param("project", "string", "Имя зарегистрированного проекта.", required=True),
-            Param("ref", "string", "Ветка или коммит в репозитории проекта."),
-            Param("cmd", "string", "Команда; пусто: из .devlab.toml проекта."),
-            Param("args", "array", "Аргументы команды: пути, -k, -x."),
-            Param(
-                "wait",
-                "integer",
-                f"Сколько секунд ждать результата, до {protocol.TEST_WAIT_MAX_S}. По умолчанию 0.",
-            ),
-            Param(
-                "depends_on",
-                "array",
-                "Список id заданий, которые должны завершиться (done) до прогона. "
-                "С одной зависимостью и пустым ref гоняется её ветка agent/<id>.",
-            ),
-            Param(
-                "fix_model",
-                "string",
-                "Модель для автоматического fix при красном прогоне.",
-            ),
+            Param("project", "string", required=True),
+            Param("ref", "string"),
+            Param("cmd", "string"),
+            Param("args", "array"),
+            Param("wait", "integer"),
+            Param("depends_on", "array"),
+            Param("fix_model", "string"),
         ),
         test,
     ),
     Tool(
         protocol.TOOL_TEST_LOG,
-        "Хвост полного лога (или junit.xml) своего задания test: последние 64 КиБ, размер файла"
-        " и ref задания. Для задания agent: file=steps.jsonl, журнал шагов агента (по строке на"
-        " шаг: вызовы инструментов, итоги, токены, стоп-краны).",
         (
             ID,
-            Param(
-                "file",
-                "string",
-                "output.log (по умолчанию) или junit.xml; для agent — steps.jsonl.",
-            ),
+            Param("file", "string"),
         ),
         test_log,
     ),
     Tool(
         protocol.TOOL_LIST,
-        "Страница заданий, свежие первыми (без task.md): id, проект, клиент, модель, профиль,"
-        " статус, расход; total — сколько всего под фильтром. Клиент видит только свои;"
-        " токены из all_jobs_clients хаба и не-клиентские роли видят все,"
-        " фильтр по клиенту через параметр client.",
         (
-            Param(
-                "statuses",
-                "array",
-                "Только эти статусы: queued, running, waiting_owner, done, failed, stopped.",
-            ),
-            Param(
-                "client",
-                "string",
-                "Фильтр по имени клиента (для тех, кто видит все задания).",
-            ),
-            Param(
-                "limit",
-                "integer",
-                f"Сколько заданий вернуть, по умолчанию {LIST_DEFAULT_LIMIT}, не больше {LIST_MAX_LIMIT}.",
-            ),
-            Param("offset", "integer", "Сколько свежих заданий пропустить, по умолчанию 0."),
+            Param("statuses", "array"),
+            Param("client", "string"),
+            Param("limit", "integer"),
+            Param("offset", "integer"),
         ),
         list_jobs,
     ),
     Tool(
         protocol.TOOL_STATUS,
-        "Подробности вашего задания, включая task.md. У test-задания поле result: итог теста"
-        " (как у devlab_test), null пока задание не завершено.",
         (ID,),
         status,
     ),
     Tool(
         protocol.TOOL_INBOX,
-        "Новые сообщения агентов по вашим заданиям с номером больше since. Курсор в ответе"
-        " передайте в следующий вызов и в devlab_ack.",
         (
-            Param(
-                "since", "integer", "Курсор: номер последнего виденного сообщения, по умолчанию 0."
-            ),
-            Param("limit", "integer", "Сколько сообщений вернуть, по умолчанию 100."),
+            Param("since", "integer"),
+            Param("limit", "integer"),
         ),
         inbox,
     ),
     Tool(
         protocol.TOOL_ACK,
-        "Отметить сообщения с номерами до upto прочитанными. Непрочитанные хаб хранит без срока.",
-        (Param("upto", "integer", "Номер последнего прочитанного сообщения.", required=True),),
+        (Param("upto", "integer", required=True),),
         ack,
     ),
     Tool(
         protocol.TOOL_ANSWER,
-        "Ответить на вопрос агента. Задание должно быть в статусе waiting_owner; оно вернётся в"
-        " running.",
-        (ID, Param("text", "string", "Текст ответа.", required=True)),
+        (ID, Param("text", "string", required=True)),
         answer,
     ),
     Tool(
         protocol.TOOL_RESUME,
-        "Вернуть завершённое, упавшее, остановленное или ждущее задание в очередь, например с"
-        " замечаниями после ревью. Можно сменить модель: новый агент начнёт с wip/<id>, task.md и"
-        " журнала шагов, диалог старой модели не переносится.",
         (
             ID,
-            Param("text", "string", "Замечания или указания для агента."),
-            Param("model", "string", "Другая модель из devlab_models, если нужно сменить."),
-            Param(
-                "unlock",
-                "array",
-                "Пути тест-файлов тестера, которые следующий круг этого задания может править.",
-                items={"type": "string"},
-            ),
+            Param("text", "string"),
+            Param("model", "string"),
+            Param("unlock", "array", items={"type": "string"}),
         ),
         resume,
     ),
     Tool(
         protocol.TOOL_STOP,
-        "Остановить задание в статусе queued, running или waiting_owner.",
         (ID,),
         stop,
     ),
     Tool(
         protocol.TOOL_RELEASE,
-        "Сказать исполнителю не держать машину бодрой в ожидании вашего ответа. Только для"
-        " задания в статусе waiting_owner; статус не меняется.",
         (ID,),
         release,
     ),
     Tool(
         protocol.TOOL_REVIEW,
-        "Записать оценку принятого задания. Вердикт и метки проблем только из списков протокола.",
         (
             ID,
-            Param(
-                "verdict",
-                "string",
-                "Вердикт: " + ", ".join(protocol.REVIEW_VERDICTS),
-                required=True,
-            ),
+            Param("verdict", "string", required=True),
             Param(
                 "issues",
                 "array",
-                "Список объектов {tag, note}; tag из: " + ", ".join(protocol.REVIEW_ISSUE_TAGS),
                 items={
                     "type": "object",
                     "properties": {
-                        protocol.FIELD_TAG: {"type": "string", "description": "Метка проблемы"},
-                        protocol.FIELD_NOTE: {"type": "string", "description": "Пояснение"},
+                        protocol.FIELD_TAG: {"type": "string"},
+                        protocol.FIELD_NOTE: {"type": "string"},
                     },
                     "required": [protocol.FIELD_TAG, protocol.FIELD_NOTE],
                 },
             ),
-            Param(
-                "fix_commit",
-                "string",
-                "Хеш коммита с правками, если verdict=accepted_with_fixes.",
-            ),
-            Param(
-                "tests", "string", "Идентификатор прогона тестов (job id test-задания)."
-            ),
+            Param("fix_commit", "string"),
+            Param("tests", "string"),
         ),
         review,
     ),
     Tool(
         protocol.TOOL_REVIEWS,
-        "Журнал оценок: свои или по модели/дате. since — дата ISO, «с какого дня».",
         (
-            Param("model", "string", "Фильтр по имени модели."),
-            Param("since", "string", "Начальная дата ISO (с какого дня), включительно."),
+            Param("model", "string"),
+            Param("since", "string"),
         ),
         reviews,
+    ),
+    Tool(
+        protocol.TOOL_BRANCHES,
+        (
+            Param("project", "string", required=True),
+            Param("prefix", "string"),
+            Param("limit", "integer"),
+        ),
+        branches,
+    ),
+    Tool(
+        protocol.TOOL_BASE,
+        (
+            Param("project", "string", required=True),
+            Param("name", "string", required=True),
+            Param("from_ref", "string", required=True),
+        ),
+        base,
+    ),
+    Tool(
+        protocol.TOOL_FILE,
+        (
+            Param("project", "string", required=True),
+            Param("ref", "string", required=True),
+            Param("path", "string", required=True),
+            Param("start_line", "integer"),
+            Param("max_lines", "integer"),
+        ),
+        read_file,
+    ),
+    Tool(
+        protocol.TOOL_DIFF,
+        (
+            Param("project", "string", required=True),
+            Param("ref", "string", required=True),
+            Param("base", "string", required=True),
+            Param("paths", "array"),
+            Param("max_chars", "integer"),
+        ),
+        show_diff,
     ),
 )
 
 GUIDE_TOOL = Tool(
     protocol.TOOL_GUIDE,
-    "Правила постановки задач в мастерскую: что требует goal, bounds, example и sources.",
     (),
     guide,
 )
@@ -834,31 +873,29 @@ def visible_tools(granted: tuple[str, ...] = ()) -> tuple[Tool, ...]:
     return tuple(tool for tool in TOOLS_BY_NAME.values() if tool.name in set(granted))
 
 
-@dataclass(frozen=True)
-class ResourceSpec:
-    uri: str
-    name: str
-    description: str
-    filename: str
+TEXT_VALUES: dict[str, object] = {
+    "test_wait_max": protocol.TEST_WAIT_MAX_S,
+    "list_default": LIST_DEFAULT_LIMIT,
+    "list_max": LIST_MAX_LIMIT,
+    "branches_default": BRANCHES_LIMIT_DEFAULT,
+    "branches_max": BRANCHES_LIMIT_MAX,
+    "file_lines": FILE_LINES_DEFAULT,
+    "diff_chars_default": DIFF_CHARS_DEFAULT,
+    "diff_chars_max": DIFF_CHARS_MAX,
+}
 
 
-RESOURCES: tuple[ResourceSpec, ...] = (
-    ResourceSpec(
-        protocol.RESOURCE_TASK_TEMPLATE,
-        "Шаблон task.md",
-        "Разделы task.md, которые хаб собирает из полей задачи: цель, образец, источники, границы.",
-        "task-template.md",
-    ),
-    ResourceSpec(
-        protocol.RESOURCE_USAGE,
-        "Как пользоваться мастерской",
-        "Цикл: проект, push базы, задание, ящик, ревью, приём.",
-        "usage.md",
-    ),
-)
-
-RESOURCES_BY_URI = {resource.uri: resource for resource in RESOURCES}
+@cache
+def tool_texts(lang: str) -> ToolTexts:
+    return ToolTexts(load_catalog(lang), TEXT_VALUES)
 
 
-def read_resource(spec: ResourceSpec) -> str:
-    return (RESOURCES_DIR / spec.filename).read_text(encoding="utf-8")
+def error_text(ctx: Context, key: str, **values: object) -> str:
+    return tool_texts(ctx.tools_lang).error(key, **values)
+
+
+RESOURCE_URIS: tuple[str, ...] = (protocol.RESOURCE_TASK_TEMPLATE, protocol.RESOURCE_USAGE)
+
+
+def read_resource(uri: str, texts: ToolTexts) -> str:
+    return (RESOURCES_DIR / texts.resource(uri)["file"]).read_text(encoding="utf-8")

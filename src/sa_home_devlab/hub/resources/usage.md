@@ -12,7 +12,10 @@
 2. **Зарегистрируйте проект** (один раз на проект): `devlab_project_add name=<проект>`. Хаб создаст
    пустой репозиторий. Список проектов: `devlab_projects`. В корне проекта должен лежать
    `.devlab.toml` (рецепт окружения, `rules`, `checks`).
-3. **Запушьте базу** задачи в ветку `base/<имя>` с тем же токеном:
+3. **Сделайте базу** задачи — ветку `base/<имя>`, от которой начнёт агент. Без git:
+   `devlab_branches project=<проект>` покажет ветки хаба и ветки/теги основного репозитория, затем
+   `devlab_base project=<проект> name=<имя> from_ref=main` (или другое имя из списка) создаст
+   `base/<имя>`. С git базу можно запушить тем же токеном:
    ```
    git remote add devlab http://<хаб>/git/<проект>.git
    git -c http.extraHeader="Authorization: Bearer <токен>" push devlab HEAD:refs/heads/base/<имя>
@@ -31,7 +34,9 @@
    `devlab_answer id=<id> text=<ответ>` возвращает его в работу. Не хотите ждать:
    `devlab_stop`. `devlab_release` просит исполнителя не держать машину бодрой до вашего ответа.
    Вопрос мог ответить владелец из Telegram: `devlab_status` уже `running`.
-7. **Заберите результат.** Когда пришло `done`:
+7. **Посмотрите результат.** Когда пришло `done`: `devlab_diff project=<проект> ref=agent/<id>
+   base=base/<имя>` — что поменял агент, `devlab_file` — файл целиком из `agent/<id>`,
+   `devlab_test project=<проект> ref=agent/<id>` — полный прогон тестов. С git ветку можно забрать:
    ```
    git -c http.extraHeader="Authorization: Bearer <токен>" fetch http://<хаб>/git/<проект>.git agent/<id>
    ```
@@ -48,7 +53,7 @@
 
 ## Эпик
 Крупная фича идёт эпиком: заданием `profile=architect` (высокий `priority`, `base_branch=base/<имя>`)
-архитектор пишет план в `plans/<имя>.json`; план читает и проверяет управляющий (сам в эпик он не
+архитектор пишет план в `plans/<имя>.json` (прочитать: `devlab_file ref=agent/<id> path=plans/<имя>.json`); план читает и проверяет управляющий (сам в эпик он не
 превращается), потом `devlab_epic_submit(project, base_branch, tasks)`.
 Задача плана: `{title, goal, example, sources, bounds, profile, paths, depends_on}`, поля — как в
 submit (требования в описании полей инструмента); в submit у каждой ещё `model`. Сначала задачи

@@ -16,6 +16,33 @@ all_jobs_clients = ["web"]
 
 Поле `role` добавлено в `mcp_tools.Context` (по умолчанию `ROLE_CLIENT`), передаётся из `mcp_http.py` при создании контекста.
 
+# Задания из чата без git: devlab_branches, devlab_base, devlab_file, devlab_diff
+
+2026-12-18. Клиенту без git (чат) нечем было создать `base/<имя>`, а `devlab_submit` без готовой ветки отказывал советом `git push`. Теперь:
+
+- `devlab_branches project [prefix] [limit]` (`mcp_tools.branches`) — ветки хаба свежими сверху (`wip/`, `test/`, `archive/` скрыты, пока не задан `prefix`) и ветки/теги основного репозитория (`upstream`: `main`/`master`, теги от новых к старым, остальные ветки; `null`, если он не настроен).
+- `devlab_base project name from_ref` (`mcp_tools.base`) — ставит `base/<name>` на коммит `from_ref`: сначала ветка хаба, затем `git fetch` ветки или тега из основного репозитория (`repos.fetch_upstream`). Существующая база передвигается, прежний коммит в `previous_sha`.
+- Отказ `devlab_submit` по отсутствующей ветке называет оба инструмента.
+- Приёмка из чата: `devlab_file project ref path [start_line] [max_lines]` (`mcp_tools.read_file`) читает файл ветки хаба (план архитектора, код агента), `devlab_diff project ref base [paths] [max_chars]` (`mcp_tools.show_diff`) отдаёт `git diff --stat` и дифф `base...ref`, обрезанный по `max_chars` (`truncated`).
+
+Основной репозиторий проекта задаётся в `[devlab_hub]` (путь или URL, который читает `git` на ноде хаба):
+
+```toml
+[devlab_hub.upstreams]
+my-project = "/srv/git/my-project"
+```
+
+Токену с явным списком инструментов новые имена нужно выдать заново (`revoke_token`, `issue_token`).
+
+# Язык описаний инструментов
+
+2026-12-18. Тексты, которые MCP отдаёт модели (`instructions`, описания инструментов и полей, ресурсы), лежат каталогами `hub/resources/tools.en.toml` и `tools.ru.toml` с одинаковыми ключами (`hub/tool_texts.py`, `ToolTexts`); числа пределов подставляются из `mcp_tools.TEXT_VALUES`. Английский — основной: локальные модели надёжнее следуют английским инструкциям; русский — копия для людей и для `tools_lang = "ru"`. Ресурсы: `usage.en.md`, `task-template.en.md` и русские `usage.md`, `task-template.md` (их же читают агенты, `task_template.py`). `devlab_guide` читает `devlab_guide.<язык>.md` из `content_dir`. Заголовки разделов task.md и ошибки хаба остаются русскими.
+
+```toml
+[devlab_hub]
+tools_lang = "en"
+```
+
 # Адрес служб devlab
 
 Службы `devlab_hub` и `devlab_models` слушают адрес, который выбирается при старте:

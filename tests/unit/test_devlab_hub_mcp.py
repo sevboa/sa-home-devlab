@@ -2,20 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import http, mcp_http, mcp_tools
-from sa_home_devlab.hub.mcp_tools import TOOLS_BY_NAME
+from sa_home_devlab.hub.mcp_tools import RESOURCE_URIS, TOOLS_BY_NAME, tool_texts
 from sa_home_devlab.hub.store import HubStore
-from sa_home_devlab.hub.task_parts import (
-    DESCRIPTIONS,
-    FORBIDDEN_NOTE,
-    TITLE_DESCRIPTION,
-    compose_task,
-)
+from sa_home_devlab.hub.task_parts import compose_task
+from sa_home_devlab.hub.tool_texts import TOOLS_LANGS, load_catalog
 from sa_home_devlab.utils.process import run
 
 LOOPBACK = "127.0.0.1"
@@ -56,6 +53,10 @@ TOOL_NAMES = {
     protocol.TOOL_EPIC_RESUME,
     protocol.TOOL_EPIC_STOP,
     protocol.TOOL_EPIC_DELETE,
+    protocol.TOOL_BRANCHES,
+    protocol.TOOL_BASE,
+    protocol.TOOL_FILE,
+    protocol.TOOL_DIFF,
 }
 
 
@@ -233,6 +234,7 @@ async def test_submit_without_base_branch_pushed(client, store, alice):
     await register(client, store, alice)
     is_error, text = await submit(client, alice, base_branch="base/missing")
     assert is_error and "git push" in text and "base/missing" in text
+    assert protocol.TOOL_BASE in text and protocol.TOOL_BRANCHES in text
     assert await store.queue.list_jobs() == []
 
 
@@ -271,24 +273,74 @@ async def test_submit_without_parts_is_refused(client, store, alice, overrides, 
     assert await store.queue.list_jobs() == []
 
 
-def test_submit_schema_describes_each_part():
-    schema = TOOLS_BY_NAME[protocol.TOOL_SUBMIT].schema()
+@pytest.mark.parametrize("lang", TOOLS_LANGS)
+def test_submit_schema_describes_each_part(lang):
+    texts = tool_texts(lang)
+    parts = load_catalog(lang)["task_parts"]
+    schema = TOOLS_BY_NAME[protocol.TOOL_SUBMIT].schema(texts)
     assert "task" not in schema["properties"]
     assert set(protocol.TASK_PARTS) <= set(schema["properties"])
     assert {protocol.TASK_GOAL, protocol.TASK_BOUNDS} <= set(schema["required"])
     assert protocol.FIELD_TITLE in schema["properties"]
     assert protocol.FIELD_TITLE not in schema["required"]
     assert not {protocol.TASK_EXAMPLE, protocol.TASK_SOURCES} & set(schema["required"])
-    for name in protocol.TASK_PARTS:
-        assert schema["properties"][name]["description"] == DESCRIPTIONS[name]
-    assert schema["properties"][protocol.FIELD_TITLE]["description"] == TITLE_DESCRIPTION
-    assert FORBIDDEN_NOTE in TOOLS_BY_NAME[protocol.TOOL_SUBMIT].description
+    for name in (*protocol.TASK_PARTS, protocol.FIELD_TITLE):
+        assert schema["properties"][name]["description"] == parts[name]
+    assert parts["forbidden"] in TOOLS_BY_NAME[protocol.TOOL_SUBMIT].description(texts)
     epic_tool = TOOLS_BY_NAME[protocol.TOOL_EPIC_SUBMIT]
-    epic_item = epic_tool.schema()["properties"]["tasks"]["items"]
+    epic_item = epic_tool.schema(texts)["properties"]["tasks"]["items"]
     assert set(protocol.TASK_PARTS) <= set(epic_item["properties"])
-    for name in protocol.TASK_PARTS:
-        assert epic_item["properties"][name]["description"] == DESCRIPTIONS[name]
-    assert epic_item["properties"]["title"]["description"] == TITLE_DESCRIPTION
+    for name in (*protocol.TASK_PARTS, protocol.FIELD_TITLE):
+        assert epic_item["properties"][name]["description"] == parts[name]
+
+
+def catalog_keys(table, prefix=""):
+    keys = set()
+    for key, value in table.items():
+        keys |= catalog_keys(value, f"{prefix}{key}.") if isinstance(value, dict) else {prefix + key}
+    return keys
+
+
+def test_tool_catalogs_share_keys():
+    english, russian = (catalog_keys(load_catalog(lang)) for lang in TOOLS_LANGS)
+    assert english == russian
+
+
+def test_tool_catalogs_share_placeholders():
+    english, russian = (load_catalog(lang)["errors"] for lang in TOOLS_LANGS)
+    for key, text in english.items():
+        assert set(re.findall(r"\$(\w+)", text)) == set(re.findall(r"\$(\w+)", russian[key])), key
+
+
+@pytest.mark.parametrize("lang", TOOLS_LANGS)
+def test_tool_catalog_covers_every_tool(lang):
+    texts = tool_texts(lang)
+    known = set(TOOLS_BY_NAME)
+    assert set(load_catalog(lang)["tools"]) == known
+    rendered = [texts.instructions()]
+    for tool in TOOLS_BY_NAME.values():
+        rendered.append(tool.description(texts))
+        rendered.append(json.dumps(tool.schema(texts), ensure_ascii=False))
+    for uri in RESOURCE_URIS:
+        rendered.append(mcp_tools.read_resource(uri, texts))
+    mentioned = set(re.findall(r"devlab_[a-z_]+", " ".join(rendered)))
+    assert mentioned - {"devlab_hub"} <= known
+
+
+@pytest.mark.parametrize("lang", TOOLS_LANGS)
+async def test_tools_lang_selects_catalog(store, alice, lang):
+    app = http.build_app(store, FakeNodes(), tools_lang=lang)
+    mcp_http.add_routes(app)
+    texts = tool_texts(lang)
+    async with TestClient(TestServer(app)) as test_client:
+        init = await rpc(test_client, alice, "initialize", {"protocolVersion": "2025-06-18"})
+        listed = await rpc(test_client, alice, "tools/list")
+        resources = await rpc(test_client, alice, "resources/list")
+    assert init["instructions"] == texts.instructions()
+    descriptions = {tool["name"]: tool["description"] for tool in listed["tools"]}
+    assert descriptions[protocol.TOOL_BASE] == TOOLS_BY_NAME[protocol.TOOL_BASE].description(texts)
+    names = {resource["uri"]: resource["name"] for resource in resources["resources"]}
+    assert names[protocol.RESOURCE_USAGE] == texts.resource(protocol.RESOURCE_USAGE)["name"]
 
 
 async def test_task_at_limit_is_queued(client, store, alice):
@@ -853,9 +905,7 @@ async def test_epic_tools_submit_refuse_and_read(client, store, alice, bob):
     assert foreign
 
 
-@pytest.mark.parametrize(
-    "arguments", [{"limit": 0}, {"limit": mcp_tools.LIST_MAX_LIMIT + 1}, {"offset": -1}]
-)
+@pytest.mark.parametrize("arguments", [{"limit": 0}, {"limit": mcp_tools.LIST_MAX_LIMIT + 1}, {"offset": -1}])
 async def test_list_rejects_bad_page(client, store, alice, arguments):
     is_error, text = await call(client, alice, protocol.TOOL_LIST, **arguments)
     assert is_error and text
@@ -912,3 +962,165 @@ async def test_all_jobs_client_reads_foreign_epic(store, alice):
         assert not is_error and seen["tasks"][0]["job_id"]
         _, stopped = await call(client, operator, protocol.TOOL_EPIC_STOP, id=epic_id)
         assert stopped
+
+
+async def commit_in(repo, message, parent=None):
+    tree = await run(["git", "--git-dir", repo, "hash-object", "-t", "tree", "/dev/null"])
+    ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
+    parents = ["-p", parent] if parent else []
+    commit = await run(
+        ["git", *ident, "--git-dir", repo, "commit-tree", tree.stdout_text.strip(), *parents, "-m", message]
+    )
+    return commit.stdout_text.strip()
+
+
+@pytest.fixture
+async def upstream(tmp_path):
+    repo = str(tmp_path / "upstream.git")
+    await run(["git", "init", "--bare", "--initial-branch=main", repo])
+    first = await commit_in(repo, "first")
+    second = await commit_in(repo, "second", first)
+    await run(["git", "--git-dir", repo, "update-ref", "refs/heads/main", second])
+    await run(["git", "--git-dir", repo, "update-ref", "refs/tags/v1.2", first])
+    await run(["git", "--git-dir", repo, "update-ref", "refs/tags/v1.10", second])
+    await run(["git", "--git-dir", repo, "update-ref", "refs/heads/dev/old", first])
+    await run(["git", "--git-dir", repo, "update-ref", "refs/tags/web-v1.3", first])
+    return {"url": repo, "main": second, "v1.2": first, "v1.10": second}
+
+
+@pytest.fixture
+async def upstream_client(store, upstream):
+    app = http.build_app(store, FakeNodes(), upstreams={PROJECT: upstream["url"]})
+    mcp_http.add_routes(app)
+    async with TestClient(TestServer(app)) as test_client:
+        yield test_client
+
+
+async def test_branches_hide_service_prefixes_unless_asked(client, store, alice):
+    await register(client, store, alice)
+    for name in ("wip/x", "test/alice/1", "agent/abc"):
+        await push_ref(store, name)
+    _, listed = await call(client, alice, protocol.TOOL_BRANCHES, project=PROJECT)
+    names = {branch["branch"] for branch in listed["hub"]}
+    assert {BASE, "agent/abc"} <= names
+    assert not names & {"wip/x", "test/alice/1"}
+    assert listed["upstream"] is None
+    _, wip = await call(client, alice, protocol.TOOL_BRANCHES, project=PROJECT, prefix="wip/")
+    assert [branch["branch"] for branch in wip["hub"]] == ["wip/x"]
+
+
+async def test_branches_list_upstream_heads_then_newest_tags(upstream_client, store, alice):
+    await register(upstream_client, store, alice)
+    _, listed = await call(upstream_client, alice, protocol.TOOL_BRANCHES, project=PROJECT)
+    assert listed["upstream"] == ["main", "v1.10", "web-v1.3", "v1.2", "dev/old"]
+    _, limited = await call(upstream_client, alice, protocol.TOOL_BRANCHES, project=PROJECT, limit=1)
+    assert limited["upstream"] == ["main"] and limited["upstream_total"] == 5
+
+
+async def test_base_from_hub_branch_then_submit(client, store, alice):
+    await register(client, store, alice)
+    sha = await push_ref(store, "agent/abc")
+    is_error, made = await call(
+        client, alice, protocol.TOOL_BASE, project=PROJECT, name="next", from_ref="agent/abc"
+    )
+    assert not is_error
+    assert made == {"base_branch": "base/next", "sha": sha, "source": "hub", "previous_sha": ""}
+    is_error, _ = await submit(client, alice, base_branch="base/next")
+    assert not is_error
+
+
+@pytest.mark.parametrize("ref", ["main", "v1.2"])
+async def test_base_from_upstream_ref_moves_existing_base(upstream_client, store, alice, upstream, ref):
+    await register(upstream_client, store, alice)
+    old = await push_ref(store, "base/vpn")
+    is_error, made = await call(
+        upstream_client, alice, protocol.TOOL_BASE, project=PROJECT, name="vpn", from_ref=ref
+    )
+    assert not is_error
+    assert (made["sha"], made["source"], made["previous_sha"]) == (upstream[ref], "upstream", old)
+    repo = str(store.git_root / f"{PROJECT}{protocol.GIT_REPO_SUFFIX}")
+    head = await run(["git", "--git-dir", repo, "rev-parse", "refs/heads/base/vpn"])
+    assert head.stdout_text.strip() == upstream[ref]
+
+
+@pytest.mark.parametrize(
+    "arguments, fragment",
+    [
+        ({"name": "Base/X", "from_ref": BASE}, "name"),
+        ({"name": "ok", "from_ref": "-x"}, "from_ref"),
+        ({"name": "ok", "from_ref": "nope"}, protocol.TOOL_BRANCHES),
+        ({"project": "ghost", "name": "ok", "from_ref": BASE}, protocol.TOOL_PROJECTS),
+    ],
+)
+async def test_base_rejects_bad_arguments(client, store, alice, arguments, fragment):
+    await register(client, store, alice)
+    is_error, text = await call(client, alice, protocol.TOOL_BASE, **{"project": PROJECT, **arguments})
+    assert is_error and fragment in text
+
+
+async def test_base_unknown_upstream_ref_points_to_branches(upstream_client, store, alice):
+    await register(upstream_client, store, alice)
+    is_error, text = await call(
+        upstream_client, alice, protocol.TOOL_BASE, project=PROJECT, name="ok", from_ref="v9"
+    )
+    assert is_error and protocol.TOOL_BRANCHES in text
+
+
+async def commit_file(store, branch, parent_branch, path, content):
+    repo = str(store.git_root / f"{PROJECT}{protocol.GIT_REPO_SUFFIX}")
+    checkout = store.git_root / f"checkout-{branch.replace('/', '-')}"
+    await run(["git", "clone", "--quiet", "--branch", parent_branch, repo, str(checkout)])
+    target = checkout / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    work = ["git", "-C", str(checkout), "-c", "user.name=t", "-c", "user.email=t@t"]
+    await run([*work, "add", path])
+    await run([*work, "commit", "--quiet", "-m", "c"])
+    await run(["git", "--git-dir", repo, "fetch", "--quiet", str(checkout), f"HEAD:refs/heads/{branch}"])
+
+
+async def test_file_reads_lines_from_agent_branch(client, store, alice):
+    await register(client, store, alice)
+    await commit_file(store, "agent/abc", BASE, "plans/x.json", "one\ntwo\nthree\n")
+    is_error, read = await call(
+        client,
+        alice,
+        protocol.TOOL_FILE,
+        project=PROJECT,
+        ref="agent/abc",
+        path="plans/x.json",
+        start_line=2,
+        max_lines=1,
+    )
+    assert not is_error, read
+    assert (read["text"], read["total_lines"]) == ("two", 3)
+
+
+async def test_diff_shows_agent_changes_against_base(client, store, alice):
+    await register(client, store, alice)
+    await commit_file(store, "agent/abc", BASE, "src/new.py", "x = 1\n")
+    is_error, shown = await call(
+        client, alice, protocol.TOOL_DIFF, project=PROJECT, ref="agent/abc", base=BASE
+    )
+    assert not is_error, shown
+    assert "src/new.py" in shown["stat"] and "+x = 1" in shown["patch"] and not shown["truncated"]
+    _, cut = await call(
+        client, alice, protocol.TOOL_DIFF, project=PROJECT, ref="agent/abc", base=BASE, max_chars=5
+    )
+    assert cut["truncated"] and len(cut["patch"]) == 5
+
+
+@pytest.mark.parametrize(
+    "tool, arguments, fragment",
+    [
+        (protocol.TOOL_FILE, {"ref": "agent/none", "path": "a"}, protocol.TOOL_BRANCHES),
+        (protocol.TOOL_FILE, {"ref": BASE, "path": "../etc"}, "path"),
+        (protocol.TOOL_FILE, {"ref": BASE, "path": "missing.txt"}, "missing.txt"),
+        (protocol.TOOL_DIFF, {"ref": "-x", "base": BASE}, "ref"),
+        (protocol.TOOL_DIFF, {"ref": BASE, "base": "base/none"}, "base"),
+    ],
+)
+async def test_file_and_diff_reject_bad_arguments(client, store, alice, tool, arguments, fragment):
+    await register(client, store, alice)
+    is_error, text = await call(client, alice, tool, project=PROJECT, **arguments)
+    assert is_error and fragment in text

@@ -19,6 +19,7 @@ from sa_home_devlab.hub.nodes import NodeDirectory, SwarmNodes
 from sa_home_devlab.hub.queue import HubQueue
 from sa_home_devlab.hub.service import HubService
 from sa_home_devlab.hub.store import HubStore
+from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG
 from sa_home_devlab.hub.waker import WAKE_STEP_INTERVAL_S, ExecutorWaker
 from sa_home_devlab.silence import SilenceService
 
@@ -39,9 +40,7 @@ class _ServerEmitter:
             await self._server.broadcast_event(event_type, data)
 
 
-async def purge_loop(
-    hub_queue: HubQueue, retention_days: int, interval_s: float = PURGE_INTERVAL_S
-) -> None:
+async def purge_loop(hub_queue: HubQueue, retention_days: int, interval_s: float = PURGE_INTERVAL_S) -> None:
     while True:
         try:
             removed = await hub_queue.purge(retention_days)
@@ -89,9 +88,20 @@ def build_hub_app(
     silence: SilenceService | None = None,
     content_dir: Path | None = None,
     all_jobs_clients: frozenset[str] = frozenset(),
+    upstreams: dict[str, str] | None = None,
+    tools_lang: str = DEFAULT_TOOLS_LANG,
 ) -> web.Application:
     silence_service = silence if silence is not None else SilenceService(store)
-    app = build_app(store, nodes, swarm_token, silence_service, content_dir, all_jobs_clients)
+    app = build_app(
+        store,
+        nodes,
+        swarm_token,
+        silence_service,
+        content_dir,
+        all_jobs_clients,
+        upstreams,
+        tools_lang,
+    )
     connect_http.add_routes(app)
     git_http.add_routes(app)
     executor_api.add_routes(app)
@@ -108,9 +118,7 @@ async def run_hub(ctx) -> None:
     await store.epics.resume_all()
     node_link = None
     if ctx.node_socket:
-        node_link = ServiceLink(
-            ctx.node_socket, token=ctx.swarm_token, display_name="нода (devlab_hub)"
-        )
+        node_link = ServiceLink(ctx.node_socket, token=ctx.swarm_token, display_name="нода (devlab_hub)")
         await node_link.start()
     silence = SilenceService(store)
     waker = ExecutorWaker(store, node_link, MemoryWakeCache(), cfg.executor_node, silence=silence)
@@ -121,7 +129,14 @@ async def run_hub(ctx) -> None:
     content_dir = Path(cfg.content_dir) if cfg.content_dir else None
     runner = web.AppRunner(
         build_hub_app(
-            store, nodes, ctx.swarm_token, silence, content_dir, frozenset(cfg.all_jobs_clients)
+            store,
+            nodes,
+            ctx.swarm_token,
+            silence,
+            content_dir,
+            frozenset(cfg.all_jobs_clients),
+            cfg.upstreams,
+            cfg.tools_lang,
         )
     )
     await runner.setup()
@@ -129,9 +144,7 @@ async def run_hub(ctx) -> None:
     log.info("Служба devlab_hub запущена: http://%s:%d, данные %s", host, cfg.port, cfg.data_dir)
     purge_task = asyncio.create_task(purge_loop(store.queue, cfg.mailbox_retention_days))
     wake_task = asyncio.create_task(wake_loop(waker))
-    stall_task = asyncio.create_task(
-        stall_loop(store, cfg.stalled_after_min * 60.0, cfg.stall_check_s)
-    )
+    stall_task = asyncio.create_task(stall_loop(store, cfg.stalled_after_min * 60.0, cfg.stall_check_s))
     try:
         await asyncio.Event().wait()
     finally:

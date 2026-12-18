@@ -1,0 +1,239 @@
+instructions = "How to use the workshop: resource devlab://usage. Rules for writing tasks: tool devlab_guide."
+
+[common]
+priority = "Priority, higher runs earlier. Default 0."
+project = "Name of a registered project (see devlab_projects)."
+
+[task_parts]
+title = "One line: what the result is. For a developer task the title becomes the commit subject."
+goal = '''
+Required. Two lines.
+"Now …" — what is wrong or missing, and how it shows from the outside.
+"Needed: …" — what will be visible from the outside after the task: a function result, a message, a button, an event, an exit code.
+Describe the result, not how to do it. Port: "Now module X is missing in <place>. Needed: it works as in <sample>". Investigation: "Now" holds the symptom — what was observed, when and where.'''
+example = "Optional. One file or module the result should resemble in form: a test file for a tester, a code module for a developer, the sample module for a port. Path only, no retelling."
+sources = "Optional. Where to find knowledge the task does not contain: docs/, data files, specifications. Paths only, no retelling and no line references."
+bounds = '''
+Required. What the agent does not decide on its own:
+- "**Only these may change:** `path`, `path`";
+- what stays as before;
+- decisions stated directly, without saying who made them.
+Tester: one new test file per task; the interface that does not exist yet (names of modules, functions, fields and where new data comes from); the cases the tests cover; paths only under tests/.
+Developer: "Check: <test file>. Do not change the test; if you think it contradicts the intended behaviour, ask"; for a port — "copy as in the sample".
+Architect: the plan file plans/<name>.json.'''
+forbidden = "Never in any field: history and reasons; references to who decided; slicing, order of edits and new names (except the interface for a tester); retelling code and line references; project rules, pytest/ruff commands, \"make the test green\". The assembled text should stay under 1000 characters; the hub rejects more than 1500."
+
+[errors]
+unknown_param = "$tool: unknown parameter '$param'; parameters: $known"
+missing_param = "$tool: parameter $param is required"
+param_type = "$tool: parameter $param must be $type"
+base_required = "base_branch is required unless depends_on has exactly one id. Create a base: devlab_base project=$project name=<short-name> from_ref=main (or a branch/tag from devlab_branches), then pass base_branch=base/<short-name>"
+base_missing = "the hub has no branch '$branch'. Create it: devlab_base project=$project name=<short-name> from_ref=<branch or tag from devlab_branches>, then pass base_branch=base/<short-name>; from a working copy: git push $git_path HEAD:$branch"
+test_ref_missing = "the hub has no ref '$ref'. Pass a hub branch (agent/<id>, epic/<id>, base/<name> from devlab_branches) or push a snapshot: git push $git_path HEAD:$snapshot"
+project_missing = "no project '$project'; see devlab_projects"
+ref_missing = "$field: the hub has no '$ref'; see devlab_branches"
+from_ref_missing = "from_ref '$ref' is neither on the hub nor in the main repository; see devlab_branches"
+from_ref_no_upstream = "from_ref '$ref': no such hub branch, and no main repository is configured for '$project'; see devlab_branches"
+base_name = "name: a-z, 0-9, dot, hyphen, underscore, up to 64 characters, without base/"
+no_tool = "no tool '$tool'"
+no_access = "$tool: token '$client' has no access to this tool"
+
+[tools.devlab_models]
+description = "Catalog of live models: name, gateway, price, context window, remaining quota. Lists only models of gateways that sent a heartbeat within the last 2 minutes."
+
+[tools.devlab_project_add]
+description = "Register a project and create an empty git repository for it on the hub. The git exchange path is returned in git_path."
+
+[tools.devlab_project_add.params]
+name = "Project name: a-z, 0-9, hyphen, underscore, up to 64 characters."
+
+[tools.devlab_projects]
+description = "List of registered projects."
+
+[tools.devlab_submit]
+description = "Queue a task for an agent. The agent starts from the hub branch base_branch: base/<name> created with devlab_base (from main, a tag or a hub branch), or agent/<id>, epic/<id> of earlier work. If the model is not in the catalog, the task is still queued and waits for it; the reply warns about this in warnings. The task is given in four fields; the hub assembles task.md from them with sections «## Цель» (goal), «## Образец» (example), «## Источники» (sources), «## Границы» (bounds); the requirements for each field are in its description. $forbidden"
+
+[tools.devlab_submit.params]
+model = "Model name from devlab_models."
+base_branch = "Hub branch the agent starts from: base/<name> from devlab_base, agent/<id> or epic/<id>. Required, except with exactly one dependency in depends_on: then the base is that dependency's branch agent/<id>."
+profile = "Agent role profile: executor (default), executor-code, executor-xs, tester, architect (epic plan), reviewer, docs, devops."
+purpose = "Purpose: fix (urgent fix, runs before dev), dev (development, default) or bench (benchmark on the stand, yields to dev)."
+depends_on = "Ids of tasks that must finish (done) before this one starts."
+fallback = "Fallback remote model: used when the main one is busy or unavailable."
+
+[tools.devlab_epic_submit]
+description = "Submit an epic: a plan of tasks that run strictly one after another in the branch epic/<id> started from base_branch. Each done task is merged into the epic branch, the next one starts from its new head. The plan is first checked by code (task length, depends_on graph, paths, unique test files); a rejection lists the reasons. A failed task stops the epic: it waits for the owner, the question arrives in the inbox (epic_waiting)."
+
+[tools.devlab_epic_submit.params]
+base_branch = "Hub branch the epic starts from: base/<name> from devlab_base."
+tasks = "Tasks in order: objects {title, goal, example, sources, bounds, model, profile, paths, depends_on}; goal, example, sources, bounds — as in devlab_submit, the hub assembles task.md from them; paths — a non-empty list of paths, depends_on — zero-based indexes of earlier tasks. $forbidden"
+replaces = "Number of your earlier epic: it is deleted once the new one is submitted (as devlab_epic_delete)."
+notes = "Architect's note to the epic: shown in devlab_epic while the epic runs, erased on done/stopped; without it, the note of the replaced epic is carried over."
+
+[tools.devlab_epic_submit.items.tasks]
+model = "Model name from devlab_models."
+profile = "Agent role profile."
+
+[tools.devlab_epic]
+description = "State of your epic: status, question to the owner, current task and marks for each task (job, outcome, commit, time)."
+
+[tools.devlab_epic.params]
+id = "Epic number."
+
+[tools.devlab_epic_resume]
+description = "Continue your epic: put the current task (failed or stopped) back in the queue and clear the wait for the owner; a stopped epic runs again."
+
+[tools.devlab_epic_resume.params]
+id = "Epic number."
+
+[tools.devlab_epic_stop]
+description = "Stop your epic: the current job stops, the following tasks do not start."
+
+[tools.devlab_epic_stop.params]
+id = "Epic number."
+
+[tools.devlab_epic_delete]
+description = "Delete your epic: the current job stops, the epic and its branch epic/<id> are removed from the hub; the jobs and their agent/* branches stay."
+
+[tools.devlab_epic_delete.params]
+id = "Epic number."
+
+[tools.devlab_test]
+description = "Run the project tests on the executor. Pass in ref a hub branch (for example agent/<id> or epic/<id>), a working-copy snapshot pushed to test/<your name>/<n>, or a sha. Test jobs run before agent jobs. With wait > 0 the call waits for the result up to that many seconds; otherwise (or on timeout) it returns the job, and the test_done result arrives in devlab_inbox."
+
+[tools.devlab_test.params]
+ref = "Branch or commit in the project repository."
+cmd = "Command; empty: the one from the project's .devlab.toml."
+args = "Command arguments: paths, -k, -x."
+wait = "Seconds to wait for the result, up to $test_wait_max. Default 0."
+depends_on = "Ids of tasks that must finish (done) before the run. With one dependency and an empty ref, its branch agent/<id> is tested."
+fix_model = "Model for an automatic fix when the run is red."
+
+[tools.devlab_test_log]
+description = "Tail of the full log (or junit.xml) of your test job: the last 64 KiB, the file size and the job's ref. For an agent job: file=steps.jsonl, the agent's step journal (one line per step: tool calls, outcomes, tokens, stop valves)."
+
+[tools.devlab_test_log.params]
+id = "Job number from devlab_submit or devlab_test."
+file = "output.log (default) or junit.xml; for an agent job — steps.jsonl."
+
+[tools.devlab_list]
+description = "A page of jobs, newest first (without task.md): id, project, client, model, profile, status, spend; total — how many match the filter. A client sees only its own jobs; tokens listed in the hub's all_jobs_clients and non-client roles see all, filtered by the client parameter."
+
+[tools.devlab_list.params]
+statuses = "Only these statuses: queued, running, waiting_owner, done, failed, stopped."
+client = "Filter by client name (for those who see all jobs)."
+limit = "How many jobs to return, default $list_default, at most $list_max."
+offset = "How many newest jobs to skip, default 0."
+
+[tools.devlab_status]
+description = "Details of your job, including task.md. A test job has the result field: the test outcome (as from devlab_test), null until the job finishes."
+
+[tools.devlab_status.params]
+id = "Job number from devlab_submit or devlab_test."
+
+[tools.devlab_inbox]
+description = "New agent messages about your jobs with a number greater than since. Pass the cursor from the reply to the next call and to devlab_ack."
+
+[tools.devlab_inbox.params]
+since = "Cursor: number of the last message seen, default 0."
+limit = "How many messages to return, default 100."
+
+[tools.devlab_ack]
+description = "Mark messages up to number upto as read. The hub keeps unread messages indefinitely."
+
+[tools.devlab_ack.params]
+upto = "Number of the last message read."
+
+[tools.devlab_answer]
+description = "Answer an agent's question. The job must be in status waiting_owner; it goes back to running."
+
+[tools.devlab_answer.params]
+id = "Job number from devlab_submit."
+text = "Answer text."
+
+[tools.devlab_resume]
+description = "Put a finished, failed, stopped or waiting job back in the queue, for example with review remarks. The model can be changed: the new agent starts from wip/<id>, task.md and the step journal; the old model's dialog is not carried over."
+
+[tools.devlab_resume.params]
+id = "Job number from devlab_submit."
+text = "Remarks or instructions for the agent."
+model = "Another model from devlab_models, if it should change."
+unlock = "Paths of the tester's test files that the next round of this job may edit."
+
+[tools.devlab_stop]
+description = "Stop a job in status queued, running or waiting_owner."
+
+[tools.devlab_stop.params]
+id = "Job number from devlab_submit."
+
+[tools.devlab_release]
+description = "Tell the executor not to keep the machine awake while waiting for your answer. Only for a job in status waiting_owner; the status does not change."
+
+[tools.devlab_release.params]
+id = "Job number from devlab_submit."
+
+[tools.devlab_review]
+description = "Record a review of an accepted job. The verdict and issue tags come only from the protocol lists."
+
+[tools.devlab_review.params]
+id = "Job number from devlab_submit."
+verdict = "Verdict: accepted, accepted_with_fixes, resumed_with_step_list, redone, abandoned"
+issues = "List of objects {tag, note}; tag is one of: loop, missed_case, unhandled_error, debug_leftover, comments, rules, scope, task_spec, env"
+fix_commit = "Hash of the commit with fixes, if verdict=accepted_with_fixes."
+tests = "Id of the test run (job id of the test job)."
+
+[tools.devlab_review.items.issues]
+tag = "Issue tag"
+note = "Explanation"
+
+[tools.devlab_reviews]
+description = "Review journal: your own, or by model/date. since — an ISO date, \"from which day\"."
+
+[tools.devlab_reviews.params]
+model = "Filter by model name."
+since = "Start ISO date (from which day), inclusive."
+
+[tools.devlab_branches]
+description = "Branches of the project that work can start from. hub — hub branches (newest first, without wip/, test/, archive/ unless prefix is given): base/*, agent/<id>, epic/<id>. upstream — branches and tags of the main repository (main first, then version tags newest first, then other branches), null if it is not configured. Any name from here works as from_ref for devlab_base."
+
+[tools.devlab_branches.params]
+prefix = "Only names starting with this, for example epic/ or v0.5."
+limit = "How many names in each list, default $branches_default, at most $branches_max."
+
+[tools.devlab_base]
+description = "Create or move the base base/<name> to the commit from_ref: a hub branch is looked up first, then a branch or tag of the main repository (main, v1.2.3). Reply: base_branch for devlab_submit and devlab_epic_submit, sha, source (hub or upstream), previous_sha (empty if the base did not exist)."
+
+[tools.devlab_base.params]
+name = "Base name without base/: a-z, 0-9, dot, hyphen, underscore."
+from_ref = "A hub branch, or a branch/tag of the main repository, from devlab_branches."
+
+[tools.devlab_file]
+description = "Read a file from a hub branch: the architect's plan (plans/<name>.json in agent/<id>), the agent's code, a test. Lines come in chunks: start_line and max_lines; the total is total_lines."
+
+[tools.devlab_file.params]
+ref = "Hub branch: agent/<id>, epic/<id>, base/<name>."
+path = "Path from the repository root."
+start_line = "First line to return, default 1."
+max_lines = "How many lines, default $file_lines."
+
+[tools.devlab_diff]
+description = "What an agent or epic changed: the diff of branch ref against base (from their common ancestor, as base...ref). stat — the list of files, patch — the diff itself, cut at max_chars (truncated); view a large diff in parts with paths."
+
+[tools.devlab_diff.params]
+ref = "Branch with the work: agent/<id> or epic/<id>."
+base = "The job's base branch: base/<name>."
+paths = "Only these paths or directories."
+max_chars = "Limit for patch, default $diff_chars_default, at most $diff_chars_max."
+
+[tools.devlab_guide]
+description = "How to set tasks in the workshop: base branch, models, what goal, bounds, example and sources need, epics, review of results. Read it before the first devlab_submit."
+
+[resources."devlab://task-template"]
+name = "task.md template"
+description = "Sections of task.md that the hub assembles from the task fields: goal, example, sources, bounds."
+file = "task-template.en.md"
+
+[resources."devlab://usage"]
+name = "How to use the workshop"
+description = "The cycle: project, base, task, inbox, review, acceptance."
+file = "usage.en.md"

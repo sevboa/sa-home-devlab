@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import stat
 import sys
@@ -15,6 +16,8 @@ GIT_TIMEOUT_S = 60.0
 HOOK_NAME = "pre-receive"
 HOOK_MODULE = "sa_home_devlab.hub.refpolicy"
 DEFAULT_BRANCH = "master"
+TAGS_REF_PREFIX = "refs/tags/"
+MAIN_BRANCHES = ("main", "master")
 COMMITTER = "devlab-hub"
 COMMITTER_EMAIL = "devlab-hub@localhost"
 REPO_CONFIG = {
@@ -114,6 +117,13 @@ async def _out(argv: list[str], what: str, env: dict[str, str] | None = None) ->
     return result.stdout_text.strip()
 
 
+async def _out_raw(argv: list[str], what: str) -> str:
+    result = await run(argv, timeout=GIT_TIMEOUT_S)
+    if result.returncode != 0:
+        raise HubError(f"git {what}: {result.stderr_text.strip() or result.returncode}")
+    return result.stdout_text
+
+
 async def rev(git_root: Path, project: str, branch: str) -> str:
     return await _out(
         [*_git_dir(git_root, project), "rev-parse", "--verify", _ref(branch)],
@@ -128,6 +138,81 @@ async def create_branch(git_root: Path, project: str, branch: str, start: str) -
         "update-ref",
     )
     return sha
+
+
+async def set_branch(git_root: Path, project: str, branch: str, sha: str) -> str:
+    old = ""
+    if await branch_exists(git_root, project, branch):
+        old = await rev(git_root, project, branch)
+    await _out([*_git_dir(git_root, project), "update-ref", _ref(branch), sha], "update-ref")
+    return old
+
+
+async def list_branches(git_root: Path, project: str) -> list[dict[str, str]]:
+    repo = repo_path(git_root, project)
+    if not repo.is_dir():
+        return []
+    out = await _out(
+        [
+            *_git_dir(git_root, project),
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:short)%09%(committerdate:short)%09%(objectname:short)%09%(subject)",
+            protocol.HEADS_REF_PREFIX,
+        ],
+        "for-each-ref",
+    )
+    branches = []
+    for line in out.splitlines():
+        name, date, sha, subject = (line.split("\t", 3) + ["", "", ""])[:4]
+        branches.append({"branch": name, "date": date, "sha": sha, "subject": subject})
+    return branches
+
+
+def _version_key(name: str) -> tuple[tuple[int, ...], str]:
+    return tuple(int(number) for number in re.findall(r"\d+", name)), name
+
+
+async def upstream_refs(url: str) -> list[str]:
+    out = await _out(["git", "ls-remote", "--heads", "--tags", url], "ls-remote")
+    heads, tags = [], []
+    for line in out.splitlines():
+        ref = line.split("\t", 1)[-1]
+        if ref.endswith("^{}"):
+            continue
+        if ref.startswith(protocol.HEADS_REF_PREFIX):
+            heads.append(ref[len(protocol.HEADS_REF_PREFIX) :])
+        elif ref.startswith(TAGS_REF_PREFIX):
+            tags.append(ref[len(TAGS_REF_PREFIX) :])
+    main_heads = [head for head in MAIN_BRANCHES if head in heads]
+    other_heads = sorted(head for head in heads if head not in MAIN_BRANCHES)
+    return main_heads + sorted(tags, key=_version_key, reverse=True) + other_heads
+
+
+async def show_file(git_root: Path, project: str, ref: str, path: str) -> str:
+    return await _out_raw(
+        [*_git_dir(git_root, project), "show", f"{ref}:{path}"],
+        f"show {ref}:{path}",
+    )
+
+
+async def diff(git_root: Path, project: str, base: str, ref: str, paths: list[str]) -> tuple[str, str]:
+    span = f"{base}...{ref}"
+    tail = ["--", *paths] if paths else []
+    stat = await _out_raw([*_git_dir(git_root, project), "diff", "--stat", span, *tail], "diff")
+    patch = await _out_raw([*_git_dir(git_root, project), "diff", span, *tail], "diff")
+    return stat, patch
+
+
+async def fetch_upstream(git_root: Path, project: str, url: str, ref: str) -> str:
+    await _out(
+        [*_git_dir(git_root, project), "fetch", "--no-tags", "--quiet", url, ref],
+        "fetch",
+    )
+    return await _out(
+        [*_git_dir(git_root, project), "rev-parse", "--verify", "FETCH_HEAD^{commit}"],
+        "rev-parse",
+    )
 
 
 async def delete_branch(git_root: Path, project: str, branch: str) -> None:

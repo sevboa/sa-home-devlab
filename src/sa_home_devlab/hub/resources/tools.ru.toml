@@ -1,0 +1,239 @@
+instructions = "Как пользоваться мастерской: ресурс devlab://usage."
+
+[common]
+priority = "Приоритет, больше — раньше. По умолчанию 0."
+project = "Имя зарегистрированного проекта."
+
+[task_parts]
+title = "Одна строка: что получится в итоге. У разработчика заголовок уходит в коммит."
+goal = '''
+Обязательно. Две строки.
+«Сейчас …» — что не так или чего нет и как это видно снаружи.
+«Нужно, чтобы …» — что будет видно снаружи после задачи: ответ функции, сообщение, кнопка, событие, код возврата.
+Что получится, а не как делать. Перенос: «Сейчас модуля X нет в <место>. Нужно, чтобы он работал как в <образец>». Расследование: в «Сейчас» симптом — что, когда и где наблюдали.'''
+example = "По желанию. Один файл или модуль, на который результат похож по форме: тестеру тест-файл, разработчику модуль кода, при переносе модуль образца. Только путь, без пересказа."
+sources = "По желанию. Где взять знание, которого нет в задаче: docs/, файлы данных, спецификации. Только пути, без пересказа и ссылок на строки."
+bounds = '''
+Обязательно. То, что исполнитель не выбирает сам:
+- «**Менять можно только** `путь`, `путь`»;
+- что остаётся как раньше;
+- решения, названные прямо, без ссылки на того, кто решил.
+Тестер: новый тест-файл, один на задачу; интерфейс, которого ещё нет (имена модулей, функций, полей и откуда приходят новые данные); случаи, которые покрывают тесты; пути только в tests/.
+Разработчик: «Проверка: <тест-файл>. Тест не меняй; если считаешь, что он расходится с поведением, спроси»; при переносе — «скопируй, как в образце».
+Архитектор: файл плана plans/<имя>.json.'''
+forbidden = "Ни в одном поле: история и причины; ссылки на того, кто решил; нарезка, порядок правок и новые имена (кроме интерфейса для тестера); пересказ кода и ссылки на строки; правила проекта, команды pytest/ruff, «сделай тест зелёным». Собранный текст до 1000 знаков, больше 1500 хаб не примет."
+
+[errors]
+unknown_param = "$tool: неизвестный параметр '$param'; параметры: $known"
+missing_param = "$tool: нужен параметр $param"
+param_type = "$tool: параметр $param — $type"
+base_required = "base_branch обязателен, если в depends_on не ровно один id. Создай базу: devlab_base project=$project name=<короткое-имя> from_ref=main (или ветка/тег из devlab_branches) и передай base_branch=base/<короткое-имя>"
+base_missing = "в хабе нет ветки '$branch'. Создай её: devlab_base project=$project name=<короткое-имя> from_ref=<ветка или тег из devlab_branches> и передай base_branch=base/<короткое-имя>; с рабочей копии — git push $git_path HEAD:$branch"
+test_ref_missing = "в хабе нет ref '$ref'. Передай ветку хаба (agent/<id>, epic/<id>, base/<имя> из devlab_branches) или запушь снимок: git push $git_path HEAD:$snapshot"
+project_missing = "проекта '$project' нет; список — devlab_projects"
+ref_missing = "$field: в хабе нет '$ref'; ветки — devlab_branches"
+from_ref_missing = "from_ref '$ref' нет ни в хабе, ни в основном репозитории; список — devlab_branches"
+from_ref_no_upstream = "from_ref '$ref': в хабе такой ветки нет, а основной репозиторий для '$project' не настроен; список — devlab_branches"
+base_name = "name: a-z, 0-9, точка, дефис, подчёркивание, до 64 знаков, без base/"
+no_tool = "нет инструмента '$tool'"
+no_access = "$tool: у токена '$client' нет доступа к этому инструменту"
+
+[tools.devlab_models]
+description = "Каталог живых моделей: имя, шлюз, цена, окно, остаток лимита. Показывает только модели шлюзов, приславших heartbeat за последние 2 минуты."
+
+[tools.devlab_project_add]
+description = "Зарегистрировать проект и создать для него пустой git-репозиторий на хабе. Путь для git-обмена вернётся в git_path."
+
+[tools.devlab_project_add.params]
+name = "Имя проекта: a-z, 0-9, дефис, подчёркивание, до 64 символов."
+
+[tools.devlab_projects]
+description = "Список зарегистрированных проектов."
+
+[tools.devlab_submit]
+description = "Поставить задание агенту в очередь. Агент начинает с ветки хаба base_branch: base/<имя> из devlab_base (от main, тега или ветки хаба) либо agent/<id>, epic/<id> прошлой работы. Если модели нет в каталоге, задание всё равно встанет в очередь и будет ждать её; ответ предупредит об этом в warnings. Задача ставится четырьмя полями, хаб собирает из них task.md с разделами «## Цель», «## Образец», «## Источники», «## Границы»; требования к полям — в их описаниях. $forbidden"
+
+[tools.devlab_submit.params]
+model = "Имя модели из devlab_models."
+base_branch = "Ветка хаба, от которой агент начинает: base/<имя> из devlab_base, agent/<id> или epic/<id>. Обязательна, кроме случая ровно одной зависимости в depends_on: тогда база — её ветка agent/<id>."
+profile = "Профиль роли агента: executor (по умолчанию), executor-code, executor-xs, tester, architect (план эпика), reviewer, docs, devops."
+purpose = "Назначение: fix (срочная правка, раньше dev), dev (разработка, по умолчанию) или bench (замер на стенде, уступает dev)."
+depends_on = "Список id заданий, которые должны завершиться (done) до начала этого."
+fallback = "Запасная удалённая модель: берётся, если основная занята или недоступна."
+
+[tools.devlab_epic_submit]
+description = "Поставить эпик: план из задач, которые идут строго по очереди в ветке epic/<id> от base_branch. Каждое done вливается в ветку эпика, следующее берёт её новую голову. План сначала проверяется кодом (длина задач, граф depends_on, paths, уникальные тест-файлы); отказ перечисляет причины. Провал задачи останавливает эпик: он ждёт владельца, вопрос приходит в ящик (epic_waiting)."
+
+[tools.devlab_epic_submit.params]
+base_branch = "Ветка хаба, от которой идёт эпик: base/<имя> из devlab_base."
+tasks = "Задачи по порядку: объекты {title, goal, example, sources, bounds, model, profile, paths, depends_on}; goal, example, sources, bounds — как в devlab_submit, хаб собирает из них task.md; paths — непустой список путей, depends_on — индексы прежних задач с нуля. $forbidden"
+replaces = "Номер своего прежнего эпика: после постановки нового он удаляется (как devlab_epic_delete)."
+notes = "Записка архитектора эпику: видна в devlab_epic, пока эпик идёт, стирается на done/stopped; без неё переносится от заменяемого эпика."
+
+[tools.devlab_epic_submit.items.tasks]
+model = "Имя модели из devlab_models."
+profile = "Профиль роли агента."
+
+[tools.devlab_epic]
+description = "Состояние своего эпика: статус, вопрос владельцу, текущая задача и отметки по каждой (задание, итог, коммит, время)."
+
+[tools.devlab_epic.params]
+id = "Номер эпика."
+
+[tools.devlab_epic_resume]
+description = "Продолжить свой эпик: вернуть в очередь текущую задачу (провалилась или остановлена) и снять ожидание владельца; остановленный эпик снова идёт."
+
+[tools.devlab_epic_resume.params]
+id = "Номер эпика."
+
+[tools.devlab_epic_stop]
+description = "Остановить свой эпик: текущее задание останавливается, следующие задачи не стартуют."
+
+[tools.devlab_epic_stop.params]
+id = "Номер эпика."
+
+[tools.devlab_epic_delete]
+description = "Удалить свой эпик: текущее задание останавливается, эпик и ветка epic/<id> удаляются из хаба; задания и их ветки agent/* остаются."
+
+[tools.devlab_epic_delete.params]
+id = "Номер эпика."
+
+[tools.devlab_test]
+description = "Прогнать тесты проекта на исполнителе. В ref передайте ветку хаба (например agent/<id> или epic/<id>), снимок рабочей копии из test/<ваше имя>/<n> или sha. Задания test идут раньше заданий агентов. Если wait > 0, ждём результат до этого срока, иначе (или если не дождались) вернётся задание, а результат test_done придёт в devlab_inbox."
+
+[tools.devlab_test.params]
+ref = "Ветка или коммит в репозитории проекта."
+cmd = "Команда; пусто: из .devlab.toml проекта."
+args = "Аргументы команды: пути, -k, -x."
+wait = "Сколько секунд ждать результата, до $test_wait_max. По умолчанию 0."
+depends_on = "Список id заданий, которые должны завершиться (done) до прогона. С одной зависимостью и пустым ref гоняется её ветка agent/<id>."
+fix_model = "Модель для автоматического fix при красном прогоне."
+
+[tools.devlab_test_log]
+description = "Хвост полного лога (или junit.xml) своего задания test: последние 64 КиБ, размер файла и ref задания. Для задания agent: file=steps.jsonl, журнал шагов агента (по строке на шаг: вызовы инструментов, итоги, токены, стоп-краны)."
+
+[tools.devlab_test_log.params]
+id = "Номер задания из devlab_submit или devlab_test."
+file = "output.log (по умолчанию) или junit.xml; для agent — steps.jsonl."
+
+[tools.devlab_list]
+description = "Страница заданий, свежие первыми (без task.md): id, проект, клиент, модель, профиль, статус, расход; total — сколько всего под фильтром. Клиент видит только свои; токены из all_jobs_clients хаба и не-клиентские роли видят все, фильтр по клиенту через параметр client."
+
+[tools.devlab_list.params]
+statuses = "Только эти статусы: queued, running, waiting_owner, done, failed, stopped."
+client = "Фильтр по имени клиента (для тех, кто видит все задания)."
+limit = "Сколько заданий вернуть, по умолчанию $list_default, не больше $list_max."
+offset = "Сколько свежих заданий пропустить, по умолчанию 0."
+
+[tools.devlab_status]
+description = "Подробности вашего задания, включая task.md. У test-задания поле result: итог теста (как у devlab_test), null пока задание не завершено."
+
+[tools.devlab_status.params]
+id = "Номер задания из devlab_submit или devlab_test."
+
+[tools.devlab_inbox]
+description = "Новые сообщения агентов по вашим заданиям с номером больше since. Курсор в ответе передайте в следующий вызов и в devlab_ack."
+
+[tools.devlab_inbox.params]
+since = "Курсор: номер последнего виденного сообщения, по умолчанию 0."
+limit = "Сколько сообщений вернуть, по умолчанию 100."
+
+[tools.devlab_ack]
+description = "Отметить сообщения с номерами до upto прочитанными. Непрочитанные хаб хранит без срока."
+
+[tools.devlab_ack.params]
+upto = "Номер последнего прочитанного сообщения."
+
+[tools.devlab_answer]
+description = "Ответить на вопрос агента. Задание должно быть в статусе waiting_owner; оно вернётся в running."
+
+[tools.devlab_answer.params]
+id = "Номер задания из devlab_submit."
+text = "Текст ответа."
+
+[tools.devlab_resume]
+description = "Вернуть завершённое, упавшее, остановленное или ждущее задание в очередь, например с замечаниями после ревью. Можно сменить модель: новый агент начнёт с wip/<id>, task.md и журнала шагов, диалог старой модели не переносится."
+
+[tools.devlab_resume.params]
+id = "Номер задания из devlab_submit."
+text = "Замечания или указания для агента."
+model = "Другая модель из devlab_models, если нужно сменить."
+unlock = "Пути тест-файлов тестера, которые следующий круг этого задания может править."
+
+[tools.devlab_stop]
+description = "Остановить задание в статусе queued, running или waiting_owner."
+
+[tools.devlab_stop.params]
+id = "Номер задания из devlab_submit."
+
+[tools.devlab_release]
+description = "Сказать исполнителю не держать машину бодрой в ожидании вашего ответа. Только для задания в статусе waiting_owner; статус не меняется."
+
+[tools.devlab_release.params]
+id = "Номер задания из devlab_submit."
+
+[tools.devlab_review]
+description = "Записать оценку принятого задания. Вердикт и метки проблем только из списков протокола."
+
+[tools.devlab_review.params]
+id = "Номер задания из devlab_submit."
+verdict = "Вердикт: accepted, accepted_with_fixes, resumed_with_step_list, redone, abandoned"
+issues = "Список объектов {tag, note}; tag из: loop, missed_case, unhandled_error, debug_leftover, comments, rules, scope, task_spec, env"
+fix_commit = "Хеш коммита с правками, если verdict=accepted_with_fixes."
+tests = "Идентификатор прогона тестов (job id test-задания)."
+
+[tools.devlab_review.items.issues]
+tag = "Метка проблемы"
+note = "Пояснение"
+
+[tools.devlab_reviews]
+description = "Журнал оценок: свои или по модели/дате. since — дата ISO, «с какого дня»."
+
+[tools.devlab_reviews.params]
+model = "Фильтр по имени модели."
+since = "Начальная дата ISO (с какого дня), включительно."
+
+[tools.devlab_branches]
+description = "Ветки проекта, от которых можно начать работу. hub — ветки хаба (свежие сверху, без wip/, test/, archive/, если не задан prefix): base/*, agent/<id>, epic/<id>. upstream — ветки и теги основного репозитория (сначала main, затем теги версий от свежих, затем прочие ветки), null, если он не настроен. Любое имя отсюда годится как from_ref для devlab_base."
+
+[tools.devlab_branches.params]
+prefix = "Только имена с этим началом, например epic/ или v0.5."
+limit = "Сколько имён в каждом списке, по умолчанию $branches_default, не больше $branches_max."
+
+[tools.devlab_base]
+description = "Создать или передвинуть базу base/<name> на коммит from_ref: сначала ищется ветка хаба, затем ветка или тег основного репозитория (main, v1.2.3). Ответ: base_branch для devlab_submit и devlab_epic_submit, sha, source (hub или upstream), previous_sha (пусто, если базы не было)."
+
+[tools.devlab_base.params]
+name = "Имя базы без base/: a-z, 0-9, точка, дефис, подчёркивание."
+from_ref = "Ветка хаба или ветка/тег основного репозитория из devlab_branches."
+
+[tools.devlab_file]
+description = "Прочитать файл из ветки хаба: план архитектора (plans/<имя>.json в agent/<id>), код агента, тест. Строки кусками: start_line и max_lines, всего — total_lines."
+
+[tools.devlab_file.params]
+ref = "Ветка хаба: agent/<id>, epic/<id>, base/<имя>."
+path = "Путь от корня репозитория."
+start_line = "С какой строки, по умолчанию 1."
+max_lines = "Сколько строк, по умолчанию $file_lines."
+
+[tools.devlab_diff]
+description = "Что поменял агент или эпик: дифф ветки ref против base (от их общего предка, как base...ref). stat — список файлов, patch — сам дифф, обрезается по max_chars (truncated); большой дифф смотри по частям через paths."
+
+[tools.devlab_diff.params]
+ref = "Ветка с работой: agent/<id> или epic/<id>."
+base = "Ветка базы задания: base/<имя>."
+paths = "Только эти пути или каталоги."
+max_chars = "Предел patch, по умолчанию $diff_chars_default, не больше $diff_chars_max."
+
+[tools.devlab_guide]
+description = "Как ставить задачи в мастерскую: ветка базы, модели, что требуют goal, bounds, example и sources, эпики, проверка результата. Прочитай перед первым devlab_submit."
+
+[resources."devlab://task-template"]
+name = "Шаблон task.md"
+description = "Разделы task.md, которые хаб собирает из полей задачи: цель, образец, источники, границы."
+file = "task-template.md"
+
+[resources."devlab://usage"]
+name = "Как пользоваться мастерской"
+description = "Цикл: проект, база, задание, ящик, ревью, приём."
+file = "usage.md"

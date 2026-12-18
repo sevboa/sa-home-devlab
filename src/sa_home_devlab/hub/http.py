@@ -11,6 +11,7 @@ from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.nodes import NodeDirectory
 from sa_home_devlab.hub.queue import TransitionRefused
 from sa_home_devlab.hub.store import HubStore, Principal
+from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG
 from sa_home_devlab.silence import SilenceSource, SilenceState, silence_period, silence_view
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -25,6 +26,8 @@ SWARM_TOKEN_KEY = web.AppKey("swarm_token", str)
 SILENCE_KEY = web.AppKey("silence", SilenceSource)
 CONTENT_DIR_KEY = web.AppKey("content_dir", Path)
 ALL_JOBS_CLIENTS_KEY = web.AppKey("all_jobs_clients", frozenset)
+UPSTREAMS_KEY = web.AppKey("upstreams", dict)
+TOOLS_LANG_KEY = web.AppKey("tools_lang", str)
 
 
 async def silence_state(app: web.Application) -> SilenceState | None:
@@ -65,9 +68,7 @@ async def auth_middleware(request: web.Request, handler: Handler) -> web.StreamR
     node_ips = (await request.app[NODES_KEY].addresses()).get(source, frozenset())
     if request.remote not in node_ips:
         raise web.HTTPForbidden()
-    if principal.tools and request.url.path.startswith(
-        (protocol.HTTP_API_PREFIX, protocol.HTTP_GIT_PREFIX)
-    ):
+    if principal.tools and request.url.path.startswith((protocol.HTTP_API_PREFIX, protocol.HTTP_GIT_PREFIX)):
         raise web.HTTPForbidden()
     allowed = getattr(handler, ROLES_ATTR, None)
     if allowed is not None and principal.role not in allowed:
@@ -130,6 +131,8 @@ def build_app(
     silence: SilenceSource | None = None,
     content_dir: Path | None = None,
     all_jobs_clients: frozenset[str] = frozenset(),
+    upstreams: dict[str, str] | None = None,
+    tools_lang: str = DEFAULT_TOOLS_LANG,
 ) -> web.Application:
     app = web.Application(middlewares=[error_middleware, auth_middleware])
     app[STORE_KEY] = store
@@ -140,6 +143,8 @@ def build_app(
     if content_dir is not None:
         app[CONTENT_DIR_KEY] = content_dir
     app[ALL_JOBS_CLIENTS_KEY] = all_jobs_clients
+    app[UPSTREAMS_KEY] = dict(upstreams or {})
+    app[TOOLS_LANG_KEY] = tools_lang
     app.router.add_get(protocol.HTTP_HEALTH_PATH, health)
     app.router.add_get(protocol.HTTP_SILENCE_PATH, show_silence)
     app.router.add_post(protocol.HTTP_SILENCE_PATH, set_silence)

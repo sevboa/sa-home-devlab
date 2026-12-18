@@ -90,6 +90,8 @@ class DevlabHubConfig(BaseModel):
     hub_node: str = ""
     content_dir: str = ""
     all_jobs_clients: list[str] = Field(default_factory=list)
+    upstreams: dict[str, str] = Field(default_factory=dict)
+    tools_lang: Literal["en", "ru"] = "en"
     bench_windows: list[str] = Field(default_factory=list)
 
 
