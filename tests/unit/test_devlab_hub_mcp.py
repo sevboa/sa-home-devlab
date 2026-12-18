@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from pathlib import Path
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -70,10 +71,18 @@ async def store(tmp_path):
 
 @pytest.fixture
 async def client(store):
-    app = http.build_app(store, FakeNodes())
+    app = http.build_app(store, FakeNodes(), tools_lang="ru")
     mcp_http.add_routes(app)
     async with TestClient(TestServer(app)) as test_client:
         yield test_client
+
+
+@pytest.fixture(params=TOOLS_LANGS)
+async def language_client(store, request):
+    app = http.build_app(store, FakeNodes(), tools_lang=request.param)
+    mcp_http.add_routes(app)
+    async with TestClient(TestServer(app)) as test_client:
+        yield test_client, request.param
 
 
 async def headers_for(store, name, role=protocol.ROLE_CLIENT):
@@ -198,16 +207,19 @@ async def test_job_lifecycle(client, store, alice):
         job_id, protocol.MSG_QUESTION, {protocol.PAYLOAD_TEXT: "как?"}, executor="pc"
     )
 
+    _, waiting = await call(client, alice, protocol.TOOL_STATUS, id=job_id)
+    assert waiting["question"] == "как?"
+    _, page = await call(client, alice, protocol.TOOL_LIST, statuses=[protocol.STATUS_WAITING_OWNER])
+    assert page["jobs"][0]["question"] == "как?"
+
     _, first = await call(client, alice, protocol.TOOL_INBOX)
-    assert [m["kind"] for m in first["messages"]] == [protocol.MSG_STARTED, protocol.MSG_QUESTION]
-    cursor = first["cursor"]
+    assert [m["kind"] for m in first["messages"]] == [protocol.MSG_QUESTION]
+    _, again = await call(client, alice, protocol.TOOL_INBOX)
+    assert again["messages"] == []
+    _, history = await call(client, alice, protocol.TOOL_INBOX, unread=False, job_id=job_id)
+    assert [(m["kind"], m["read"]) for m in history["messages"]] == [(protocol.MSG_QUESTION, True)]
     _, answered = await call(client, alice, protocol.TOOL_ANSWER, id=job_id, text="так")
     assert answered["status"] == protocol.STATUS_RUNNING
-
-    _, acked = await call(client, alice, protocol.TOOL_ACK, upto=cursor)
-    assert acked["acked"] == 2
-    _, empty = await call(client, alice, protocol.TOOL_INBOX, since=cursor)
-    assert empty == {"messages": [], "cursor": cursor}
 
     _, stopped = await call(client, alice, protocol.TOOL_STOP, id=job_id)
     assert stopped["status"] == protocol.STATUS_STOPPED
@@ -310,6 +322,20 @@ def test_tool_catalogs_share_placeholders():
     english, russian = (load_catalog(lang)["errors"] for lang in TOOLS_LANGS)
     for key, text in english.items():
         assert set(re.findall(r"\$(\w+)", text)) == set(re.findall(r"\$(\w+)", russian[key])), key
+
+
+def test_every_error_key_used_in_code_is_in_the_catalog():
+    sources = Path(mcp_tools.__file__).parent.parent.rglob("*.py")
+    used = {
+        key
+        for source in sources
+        for key in re.findall(
+            r'(?:HubError|Phrase|texts\.error|error_text)\(\s*(?:ctx,\s*)?"([a-z][a-z0-9_]*)"',
+            source.read_text(),
+        )
+    }
+    assert used
+    assert used <= set(load_catalog("en")["errors"])
 
 
 @pytest.mark.parametrize("lang", TOOLS_LANGS)
@@ -697,6 +723,24 @@ async def test_devlab_test_wait_timeout_returns_id_and_result_goes_to_inbox(
     assert [m["kind"] for m in inbox["messages"]] == [protocol.MSG_TEST_DONE]
 
 
+async def test_inbox_drops_test_log_and_filters_by_date(client, store, alice):
+    await register(client, store, alice)
+    _, queued = await call(client, alice, protocol.TOOL_TEST, project=PROJECT, ref=BASE)
+    job = await claim_test(store)
+    long_log = "." * 5000
+    await store.queue.post_from_executor(
+        job.id, protocol.MSG_TEST_DONE, {**DONE, protocol.PAYLOAD_TAIL: long_log}, executor="pc"
+    )
+    _, later = await call(client, alice, protocol.TOOL_INBOX, after="2999-01-01")
+    assert later["messages"] == []
+    _, found = await call(client, alice, protocol.TOOL_INBOX, job_id=queued["job"]["id"], before="2999-01-01")
+    [message] = found["messages"]
+    assert message["kind"] == protocol.MSG_TEST_DONE
+    assert protocol.PAYLOAD_TAIL not in message["payload"]
+    is_error, text = await call(client, alice, protocol.TOOL_INBOX, after="вчера")
+    assert is_error and "вчера" in text
+
+
 async def test_devlab_test_wait_does_not_block_other_requests(client, store, alice, bob):
     await register(client, store, alice)
     waiting = asyncio.create_task(call(client, alice, protocol.TOOL_TEST, project=PROJECT, ref=BASE, wait=30))
@@ -905,6 +949,33 @@ async def test_epic_tools_submit_refuse_and_read(client, store, alice, bob):
     assert foreign
 
 
+CYRILLIC = re.compile("[а-яА-ЯёЁ]")
+
+
+async def test_tool_errors_follow_tools_lang(language_client, store, alice):
+    client, lang = language_client
+    await register(client, store, alice)
+    broken_task = {"title": "t", **PARTS, "model": MODEL, "paths": [], "depends_on": [5]}
+    failures = {
+        protocol.TOOL_STATUS: await call(client, alice, protocol.TOOL_STATUS, id="ghost"),
+        protocol.TOOL_LIST: await call(client, alice, protocol.TOOL_LIST, statuses=["bogus"]),
+        protocol.TOOL_EPIC_SUBMIT: await call(
+            client,
+            alice,
+            protocol.TOOL_EPIC_SUBMIT,
+            project=PROJECT,
+            base_branch=BASE,
+            tasks=[broken_task],
+        ),
+        protocol.TOOL_SUBMIT: await submit(client, alice, goal=goal_for_length(protocol.TASK_LONG_CHARS + 1)),
+    }
+    for tool, (is_error, text) in failures.items():
+        assert is_error, tool
+        assert bool(CYRILLIC.search(text)) is (lang == "ru"), (tool, text)
+    plan_lines = failures[protocol.TOOL_EPIC_SUBMIT][1].splitlines()
+    assert len(plan_lines) == 3 and all(line.startswith("- ") for line in plan_lines[1:])
+
+
 @pytest.mark.parametrize("arguments", [{"limit": 0}, {"limit": mcp_tools.LIST_MAX_LIMIT + 1}, {"offset": -1}])
 async def test_list_rejects_bad_page(client, store, alice, arguments):
     is_error, text = await call(client, alice, protocol.TOOL_LIST, **arguments)
@@ -922,7 +993,7 @@ async def test_list_pages_newest_first_with_total(client, store, alice):
 
 
 async def all_jobs_app(store, name):
-    app = http.build_app(store, FakeNodes(), all_jobs_clients=frozenset({name}))
+    app = http.build_app(store, FakeNodes(), all_jobs_clients=frozenset({name}), tools_lang="ru")
     mcp_http.add_routes(app)
     return app
 
@@ -990,7 +1061,7 @@ async def upstream(tmp_path):
 
 @pytest.fixture
 async def upstream_client(store, upstream):
-    app = http.build_app(store, FakeNodes(), upstreams={PROJECT: upstream["url"]})
+    app = http.build_app(store, FakeNodes(), upstreams={PROJECT: upstream["url"]}, tools_lang="ru")
     mcp_http.add_routes(app)
     async with TestClient(TestServer(app)) as test_client:
         yield test_client

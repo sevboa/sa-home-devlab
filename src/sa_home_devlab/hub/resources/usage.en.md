@@ -28,9 +28,10 @@ only to you. In the examples `<hub>` is the hub address and port, `<token>` is y
    without `goal` or `bounds` the job is not created, the `task` field is rejected. The reply holds
    the `id` and, if the model is not in the catalog, a warning; assembled text over 1500 characters is
    rejected with an error.
-5. **Read the inbox:** `devlab_inbox since=<cursor>`, then `devlab_ack upto=<cursor>`. Messages:
-   `started`, `step_done`, `question`, `done`, `failed`, `stopped`. Job state:
-   `devlab_status id=<id>`, all your jobs: `devlab_list`.
+5. **Follow the job:** `devlab_list` and `devlab_status id=<id>` show the status, the agent's question
+   (`question`) and the failure reason (`reason`). `devlab_inbox` returns unread messages
+   (`question`, `done`, `failed`, `test_done`, `stopped` and others) and marks them read;
+   one job: `job_id=<id>`, history: `unread=false` with `after`/`before`.
 6. **Answer the agent's questions:** `question` moves the job to `waiting_owner`;
    `devlab_answer id=<id> text=<answer>` returns it to work. Do not want to wait: `devlab_stop`.
    `devlab_release` asks the executor not to keep the machine awake until you answer.

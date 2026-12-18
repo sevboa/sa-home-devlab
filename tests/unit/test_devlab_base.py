@@ -59,7 +59,7 @@ def test_each_check_plan_reason(plan_factory, existing, fragment):
 
     plan = plan_factory()
     reasons = check_plan(plan, existing)
-    assert any(fragment in reason for reason in reasons), reasons
+    assert any(fragment in str(reason) for reason in reasons), reasons
 
 
 def test_reasons_number_tasks_like_depends_on():
@@ -67,7 +67,7 @@ def test_reasons_number_tasks_like_depends_on():
 
     reasons = check_plan([_task("a"), _task("b", depends_on=[1])])
     expected = "задача 1 (b): цикл через задачу 1"
-    assert any(expected in reason for reason in reasons), reasons
+    assert any(expected in str(reason) for reason in reasons), reasons
 
 
 def test_existing_test_path_may_be_edited():

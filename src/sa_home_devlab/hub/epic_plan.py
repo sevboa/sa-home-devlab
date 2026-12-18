@@ -8,6 +8,7 @@ from typing import Protocol
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub.task_parts import LONG_TASK_COUNTED, goal_of
+from sa_home_devlab.hub.tool_texts import Phrase
 
 TESTS_DIR = "tests"
 TEST_FILE_PATTERN = "test_*.py"
@@ -111,45 +112,52 @@ def red_tests_note(tests: Sequence[str]) -> str:
     )
 
 
-def _label(index: int, task: PlanTask) -> str:
-    return f"задача {index} ({task.title or 'без названия'})"
+def _label(index: int, task: PlanTask) -> Phrase:
+    if task.title:
+        return Phrase("task_label", index=index, title=task.title)
+    return Phrase("task_label_untitled", index=index)
 
 
-def _length_reasons(tasks: Sequence[PlanTask]) -> list[str]:
+def _length_reasons(tasks: Sequence[PlanTask]) -> list[Phrase]:
     return [
-        f"{_label(i, t)}: собранный текст {len(t.task)} знаков, предел"
-        f" {protocol.TASK_LONG_CHARS}; {LONG_TASK_COUNTED}"
+        Phrase(
+            "plan_task_too_long",
+            label=_label(i, t),
+            length=len(t.task),
+            limit=protocol.TASK_LONG_CHARS,
+            counted=LONG_TASK_COUNTED,
+        )
         for i, t in enumerate(tasks)
         if len(t.task) > protocol.TASK_LONG_CHARS
     ]
 
 
-def _path_reasons(tasks: Sequence[PlanTask]) -> list[str]:
+def _path_reasons(tasks: Sequence[PlanTask]) -> list[Phrase]:
     reasons = []
     for i, t in enumerate(tasks):
         if not t.paths:
-            reasons.append(f"{_label(i, t)}: paths пуст")
+            reasons.append(Phrase("plan_paths_empty", label=_label(i, t)))
             continue
         for path in t.paths:
             pure = PurePosixPath(path)
             if not path.strip() or pure.is_absolute() or ".." in pure.parts:
-                reasons.append(f"{_label(i, t)}: путь {path!r} пуст, абсолютный или с ..")
+                reasons.append(Phrase("plan_path_invalid", label=_label(i, t), path=path))
     return reasons
 
 
-def _graph_reasons(tasks: Sequence[PlanTask]) -> list[str]:
+def _graph_reasons(tasks: Sequence[PlanTask]) -> list[Phrase]:
     reasons = []
     valid: dict[int, list[int]] = {}
     for i, t in enumerate(tasks):
         valid[i] = []
         for dep in t.depends_on:
             if not 0 <= dep < len(tasks):
-                reasons.append(f"{_label(i, t)}: зависимости {dep} нет в плане")
+                reasons.append(Phrase("plan_dependency_missing", label=_label(i, t), dependency=dep))
             else:
                 valid[i].append(dep)
                 if dep > i:
-                    reasons.append(f"{_label(i, t)}: ссылка вперёд на задачу {dep}")
-    reasons.extend(f"{_label(i, tasks[i])}: цикл через задачу {i}" for i in _in_cycle(valid))
+                    reasons.append(Phrase("plan_forward_reference", label=_label(i, t), dependency=dep))
+    reasons.extend(Phrase("plan_cycle", label=_label(i, tasks[i]), index=i) for i in _in_cycle(valid))
     return reasons
 
 
@@ -169,7 +177,7 @@ def _in_cycle(graph: dict[int, list[int]]) -> list[int]:
     return cyclic
 
 
-def _test_reasons(tasks: Sequence[PlanTask], existing: Collection[str]) -> list[str]:
+def _test_reasons(tasks: Sequence[PlanTask], existing: Collection[str]) -> list[Phrase]:
     reasons = []
     owner: dict[str, tuple[int, str]] = {}
     existing_by_name: dict[str, set[str]] = {}
@@ -180,14 +188,25 @@ def _test_reasons(tasks: Sequence[PlanTask], existing: Collection[str]) -> list[
             name = PurePosixPath(path).name
             if name in owner and owner[name][0] != i:
                 reasons.append(
-                    f"тест-файл {name}: в задаче {owner[name][0]} ({owner[name][1]}) и в "
-                    f"задаче {i} ({path})"
+                    Phrase(
+                        "plan_test_file_twice",
+                        name=name,
+                        first_index=owner[name][0],
+                        first_path=owner[name][1],
+                        index=i,
+                        path=path,
+                    )
                 )
             owner.setdefault(name, (i, path))
             clash = existing_by_name.get(name, set()) - {path}
             if clash and path not in existing:
                 reasons.append(
-                    f"{_label(i, t)}: тест-файл {name} уже есть в базе: {', '.join(sorted(clash))}"
+                    Phrase(
+                        "plan_test_file_exists",
+                        label=_label(i, t),
+                        name=name,
+                        existing=", ".join(sorted(clash)),
+                    )
                 )
     return reasons
 
@@ -203,7 +222,7 @@ def neighbors_note(tasks: Sequence[PlanTask], index: int) -> str:
     return "\n\n" + "\n".join(lines) + "\n"
 
 
-def check_plan(tasks: Sequence[PlanTask], existing_tests: Collection[str] = ()) -> list[str]:
+def check_plan(tasks: Sequence[PlanTask], existing_tests: Collection[str] = ()) -> list[Phrase]:
     return [
         *_length_reasons(tasks),
         *_graph_reasons(tasks),

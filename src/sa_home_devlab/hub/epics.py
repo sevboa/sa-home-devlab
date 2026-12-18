@@ -34,6 +34,7 @@ from sa_home_devlab.hub.queue import (
     _valid_base_branch,
 )
 from sa_home_devlab.hub.task_parts import compose_task, part_reasons
+from sa_home_devlab.hub.tool_texts import Phrase, Phrases
 from sa_home_devlab.utils.clock import utc_now
 
 log = logging.getLogger(__name__)
@@ -168,40 +169,40 @@ def _str_list(value: Any) -> bool:
 
 
 def parse_tasks(raw: Sequence[Any]) -> list[PlanTask]:
-    reasons: list[str] = []
+    reasons: list[Phrase] = []
     tasks: list[PlanTask] = []
     if not raw:
-        raise HubError("эпик без задач")
+        raise HubError("epic_no_tasks")
     if len(raw) > protocol.EPIC_MAX_TASKS:
-        raise HubError(f"в эпике больше {protocol.EPIC_MAX_TASKS} задач")
+        raise HubError("epic_too_many_tasks", limit=protocol.EPIC_MAX_TASKS)
     for i, item in enumerate(raw):
         if not isinstance(item, dict):
-            reasons.append(f"задача {i}: ожидался объект")
+            reasons.append(Phrase("task_not_object", index=i))
             continue
         unknown = sorted(set(item) - {*protocol.EPIC_TASK_KEYS, protocol.FIELD_TASK})
         if unknown:
-            reasons.append(f"задача {i}: неизвестные поля {', '.join(unknown)}")
+            reasons.append(Phrase("task_unknown_fields", index=i, fields=", ".join(unknown)))
         parts = part_reasons(item)
-        reasons.extend(f"задача {i}: {reason}" for reason in parts)
+        reasons.extend(Phrase("task_reason", index=i, reason=reason) for reason in parts)
         title, model = item.get("title", ""), item.get("model", "")
         profile = item.get("profile", protocol.DEFAULT_PROFILE)
         paths, deps = item.get("paths", []), item.get("depends_on", [])
         if not all(isinstance(v, str) for v in (title, model, profile)):
-            reasons.append(f"задача {i}: title, model, profile — строки")
+            reasons.append(Phrase("task_strings", index=i))
             continue
         if not model.strip() or not title.strip():
-            reasons.append(f"задача {i}: нужны title и model")
+            reasons.append(Phrase("task_title_model_required", index=i))
         if parts:
             continue
         if not PROJECT_NAME_RE.match(profile.strip()):
-            reasons.append(f"задача {i}: профиль {profile!r} недопустим")
+            reasons.append(Phrase("task_profile_invalid", index=i, profile=profile))
         if not _str_list(paths):
-            reasons.append(f"задача {i}: paths — список строк")
+            reasons.append(Phrase("task_paths_list", index=i))
             continue
         if not isinstance(deps, list) or not all(
             isinstance(d, int) and not isinstance(d, bool) for d in deps
         ):
-            reasons.append(f"задача {i}: depends_on — список целых индексов")
+            reasons.append(Phrase("task_depends_list", index=i))
             continue
         tasks.append(
             PlanTask(
@@ -214,7 +215,7 @@ def parse_tasks(raw: Sequence[Any]) -> list[PlanTask]:
             )
         )
     if reasons:
-        raise HubError("план отклонён:\n- " + "\n- ".join(reasons))
+        raise HubError("plan_rejected", reasons=Phrases(reasons, "\n- "))
     return tasks
 
 
@@ -264,21 +265,23 @@ class HubEpics:
         carried_red: list[str] | None = None,
     ) -> dict[str, Any]:
         if isinstance(priority, bool) or not isinstance(priority, int):
-            raise HubError("priority: целое число")
+            raise HubError("epic_priority_integer")
         tasks = parse_tasks(raw_tasks)
         if not await self._queue.has_project(project):
-            raise HubError(f"проекта {project!r} нет")
+            raise HubError("project_unknown", project=project)
         if not _valid_base_branch(base_branch):
             raise HubError(
-                f"базовая ветка: {protocol.BASE_BRANCH_PREFIX}<имя>, "
-                f"{protocol.AGENT_BRANCH_PREFIX}<id> или {protocol.EPIC_BRANCH_PREFIX}<id>"
+                "epic_base_branch_invalid",
+                base_prefix=protocol.BASE_BRANCH_PREFIX,
+                agent_prefix=protocol.AGENT_BRANCH_PREFIX,
+                epic_prefix=protocol.EPIC_BRANCH_PREFIX,
             )
         if not await repos.branch_exists(self._git_root, project, base_branch):
-            raise HubError(f"в хабе нет ветки {base_branch!r}")
+            raise HubError("hub_branch_missing", branch=base_branch)
         existing = await repos.tests_listing(self._git_root, project, base_branch)
         reasons = check_plan(tasks, existing)
         if reasons:
-            raise HubError("план отклонён:\n- " + "\n- ".join(reasons))
+            raise HubError("plan_rejected", reasons=Phrases(reasons, "\n- "))
         async with self._lock:
             epic_id = await self._free_id()
             branch = protocol.EPIC_BRANCH_PREFIX + epic_id
@@ -330,13 +333,13 @@ class HubEpics:
             cur = await self._db.conn.execute("SELECT 1 FROM epics WHERE id = ?", (epic_id,))
             if not await cur.fetchone():
                 return epic_id
-        raise HubError("не удалось подобрать свободный id эпика")
+        raise HubError("epic_id_exhausted")
 
     async def _load(self, epic_id: str) -> Epic:
         cur = await self._db.conn.execute("SELECT * FROM epics WHERE id = ?", (epic_id,))
         row = await cur.fetchone()
         if row is None:
-            raise HubError(f"эпика {epic_id!r} нет")
+            raise HubError("epic_missing", epic_id=epic_id)
         return _epic(row)
 
     async def _tasks(self, epic_id: str) -> list[EpicTask]:
@@ -348,7 +351,7 @@ class HubEpics:
     async def view(self, client: str | None, epic_id: str) -> dict[str, Any]:
         epic = await self._load(epic_id)
         if client is not None and epic.client != client:
-            raise HubError(f"эпика {epic_id!r} нет")
+            raise HubError("epic_missing", epic_id=epic_id)
         tasks = await self._tasks(epic_id)
         statuses = await self._queue.job_statuses([t.job_id for t in tasks if t.job_id])
         current = next((t.idx for t in tasks if t.outcome != OUTCOME_DONE), None)
@@ -434,7 +437,7 @@ class HubEpics:
         async with self._lock:
             epic = await self._load(epic_id)
             if epic.status == protocol.EPIC_DONE:
-                raise HubError(f"эпик {epic_id!r} уже завершён")
+                raise HubError("epic_already_done", epic_id=epic_id)
             tasks = await self._tasks(epic_id)
             current = next((t for t in tasks if t.outcome != OUTCOME_DONE), None)
             if current is not None and current.job_id is not None:
@@ -466,7 +469,7 @@ class HubEpics:
         async with self._lock:
             epic = await self._load(epic_id)
             if epic.status == protocol.EPIC_DONE:
-                raise HubError(f"эпик {epic_id!r} уже завершён")
+                raise HubError("epic_already_done", epic_id=epic_id)
             await self._set_epic(epic_id, protocol.EPIC_STOPPED)
             await self._stop_current(epic_id)
             return {protocol.FIELD_ID: epic_id, protocol.FIELD_STATUS: protocol.EPIC_STOPPED}

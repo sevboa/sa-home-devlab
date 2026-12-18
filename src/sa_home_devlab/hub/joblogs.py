@@ -21,7 +21,7 @@ def job_dir(root: Path, job_id: str) -> Path:
 
 def check_name(name: str) -> str:
     if name not in protocol.LOG_FILES:
-        raise HubError(f"файл лога: {', '.join(protocol.LOG_FILES)}")
+        raise HubError("log_file_invalid", known=", ".join(protocol.LOG_FILES))
     return name
 
 
@@ -43,7 +43,7 @@ async def save(
             async for chunk in chunks:
                 size += len(chunk)
                 if size > limit:
-                    raise LogTooLarge(f"лог больше {limit} байт")
+                    raise LogTooLarge("log_too_large", limit=limit)
                 out.write(chunk)
         os.replace(partial, target)
     finally:

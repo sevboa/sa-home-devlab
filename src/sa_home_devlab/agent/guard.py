@@ -66,7 +66,7 @@ def _plan_tasks(name: str, raw: bytes) -> tuple[list[PlanTask], str]:
             return [], f"{name}: в элементе {index} нет полей {', '.join(missing)}"
         parts = part_reasons(item)
         if parts:
-            return [], f"{name}: элемент {index}: {'; '.join(parts)}"
+            return [], f"{name}: элемент {index}: {'; '.join(map(str, parts))}"
         paths, deps = item["paths"], item.get("depends_on", [])
         if not isinstance(item["title"], str):
             return [], f"{name}: в элементе {index} title должен быть строкой"

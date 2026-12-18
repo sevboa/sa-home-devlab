@@ -79,11 +79,11 @@ async def tools_call(ctx: mcp_tools.Context, params: dict[str, Any], texts: Tool
         return text_result(texts.error("no_access", tool=tool.name, client=ctx.client), True)
     arguments = params.get("arguments") or {}
     if not isinstance(arguments, dict):
-        raise RpcError(INVALID_PARAMS, "arguments — объект")
+        raise RpcError(INVALID_PARAMS, texts.error("arguments_not_object"))
     try:
-        result = await tool.handler(ctx, **tool.check(arguments, texts))
+        result = await tool.handler(ctx, **tool.check(arguments))
     except HubError as exc:
-        return text_result(str(exc), True)
+        return text_result(texts.phrase(exc.phrase), True)
     return text_result(json.dumps(result, ensure_ascii=False, indent=2), False)
 
 
@@ -104,7 +104,7 @@ def resources_list(texts: ToolTexts) -> dict[str, Any]:
 def resources_read(params: dict[str, Any], texts: ToolTexts) -> dict[str, Any]:
     uri = params.get("uri", "")
     if uri not in mcp_tools.RESOURCE_URIS:
-        raise RpcError(INVALID_PARAMS, f"нет ресурса {uri!r}")
+        raise RpcError(INVALID_PARAMS, texts.error("resource_missing", uri=uri))
     return {
         "contents": [
             {
@@ -130,22 +130,26 @@ async def dispatch(ctx: mcp_tools.Context, method: str, params: dict[str, Any]) 
         return resources_list(texts)
     if method == protocol.MCP_METHOD_RESOURCES_READ:
         return resources_read(params, texts)
-    raise RpcError(METHOD_NOT_FOUND, f"метод {method!r} не поддерживается")
+    raise RpcError(METHOD_NOT_FOUND, texts.error("method_unsupported", method=method))
 
 
 @roles(protocol.ROLE_CLIENT)
 async def mcp_post(request: web.Request) -> web.Response:
+    tools_lang = request.app.get(TOOLS_LANG_KEY, DEFAULT_TOOLS_LANG)
+    texts = mcp_tools.tool_texts(tools_lang)
     try:
         body = json.loads(await request.read())
     except (json.JSONDecodeError, UnicodeDecodeError):
-        return web.json_response(failure(None, PARSE_ERROR, "тело — не JSON"), status=400)
+        return web.json_response(failure(None, PARSE_ERROR, texts.error("body_not_json")), status=400)
     if not isinstance(body, dict) or not isinstance(body.get("method"), str):
-        return web.json_response(failure(None, INVALID_REQUEST, "ожидается один JSON-RPC запрос"), status=400)
+        return web.json_response(
+            failure(None, INVALID_REQUEST, texts.error("request_not_single")), status=400
+        )
     if "id" not in body:
         return web.Response(status=202)
     params = body.get("params") or {}
     if not isinstance(params, dict):
-        return web.json_response(failure(body["id"], INVALID_PARAMS, "params — объект"))
+        return web.json_response(failure(body["id"], INVALID_PARAMS, texts.error("params_not_object")))
     principal = request[PRINCIPAL_KEY]
     ctx = mcp_tools.Context(
         request.app[STORE_KEY],
@@ -156,7 +160,7 @@ async def mcp_post(request: web.Request) -> web.Response:
         principal.role,
         principal.name in request.app.get(ALL_JOBS_CLIENTS_KEY, frozenset()),
         request.app.get(UPSTREAMS_KEY, {}),
-        request.app.get(TOOLS_LANG_KEY, DEFAULT_TOOLS_LANG),
+        tools_lang,
     )
     try:
         return web.json_response(reply(body["id"], await dispatch(ctx, body["method"], params)))

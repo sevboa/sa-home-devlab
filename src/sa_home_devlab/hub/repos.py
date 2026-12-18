@@ -44,13 +44,13 @@ def install_hook(repo: Path, python: str = sys.executable) -> None:
 async def _git(*argv: str) -> None:
     result = await run(["git", *argv], timeout=GIT_TIMEOUT_S)
     if result.returncode != 0:
-        raise HubError(f"git {argv[0]}: {result.stderr_text or result.returncode}")
+        raise HubError("git_failed", command=argv[0], detail=result.stderr_text or result.returncode)
 
 
 async def init_bare(git_root: Path, name: str) -> Path:
     repo = repo_path(git_root, name)
     if repo.exists():
-        raise HubError(f"репозиторий {repo.name} уже существует")
+        raise HubError("repository_exists", name=repo.name)
     git_root.mkdir(parents=True, exist_ok=True)
     await _git("init", "--bare", f"--initial-branch={DEFAULT_BRANCH}", str(repo))
     for key, value in REPO_CONFIG.items():
@@ -113,14 +113,14 @@ def _ref(branch: str) -> str:
 async def _out(argv: list[str], what: str, env: dict[str, str] | None = None) -> str:
     result = await run(argv, timeout=GIT_TIMEOUT_S, env=env)
     if result.returncode != 0:
-        raise HubError(f"git {what}: {result.stderr_text or result.stdout_text.strip()}")
+        raise HubError("git_failed", command=what, detail=result.stderr_text or result.stdout_text.strip())
     return result.stdout_text.strip()
 
 
 async def _out_raw(argv: list[str], what: str) -> str:
     result = await run(argv, timeout=GIT_TIMEOUT_S)
     if result.returncode != 0:
-        raise HubError(f"git {what}: {result.stderr_text.strip() or result.returncode}")
+        raise HubError("git_failed", command=what, detail=result.stderr_text.strip() or result.returncode)
     return result.stdout_text
 
 
@@ -251,7 +251,7 @@ async def merge_branch(
             timeout=GIT_TIMEOUT_S,
         )
         if tree_run.returncode != 0:
-            raise HubError(f"слияние {source} в {target}: конфликт")
+            raise HubError("merge_conflict", source=source, target=target)
         tree = tree_run.stdout_text.splitlines()[0]
         env = {
             **os.environ,

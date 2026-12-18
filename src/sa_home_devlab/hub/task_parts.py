@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from sa_home_devlab import protocol
-from sa_home_devlab.hub.tool_texts import load_catalog
+from sa_home_devlab.hub.tool_texts import Phrase, load_catalog
 
 TITLE_PREFIX = "# "
 HEADINGS = {
@@ -17,12 +17,9 @@ TASK_TEXTS = load_catalog("ru")["task_parts"]
 TITLE_DESCRIPTION = TASK_TEXTS["title"]
 DESCRIPTIONS = {name: TASK_TEXTS[name] for name in protocol.TASK_PARTS}
 FORBIDDEN_NOTE = TASK_TEXTS["forbidden"]
-LEGACY_TASK_HINT = (
-    "поле task больше не принимается: задача ставится полями goal и bounds (обязательны),"
-    " example и sources (по желанию); хаб соберёт из них task.md"
-)
+LEGACY_TASK_HINT = Phrase("legacy_task_hint")
 
-LONG_TASK_COUNTED = "считается собранный текст goal, example, sources и bounds вместе"
+LONG_TASK_COUNTED = Phrase("long_task_counted")
 
 
 def requirements_text() -> str:
@@ -34,16 +31,16 @@ def requirements_text() -> str:
     return "\n\n".join(blocks)
 
 
-def part_reasons(item: Mapping[str, Any]) -> list[str]:
+def part_reasons(item: Mapping[str, Any]) -> list[Phrase]:
     reasons = []
     if protocol.FIELD_TASK in item:
         reasons.append(LEGACY_TASK_HINT)
     for name in protocol.TASK_PARTS:
         value = item.get(name, "")
         if not isinstance(value, str):
-            reasons.append(f"{name} — строка")
+            reasons.append(Phrase("part_not_string", name=name))
         elif name in protocol.TASK_REQUIRED_PARTS and not value.strip():
-            reasons.append(f"нужно поле {name}")
+            reasons.append(Phrase("part_required", name=name))
     return reasons
 
 
@@ -54,11 +51,11 @@ def goal_of(task: str) -> str:
     return task[len(head) :].split("\n\n## ", 1)[0].strip()
 
 
-def title_reasons(title: Any) -> list[str]:
+def title_reasons(title: Any) -> list[Phrase]:
     if not isinstance(title, str):
-        return ["title — строка"]
+        return [Phrase("title_not_string")]
     if "\n" in title.strip():
-        return ["title — одна строка"]
+        return [Phrase("title_single_line")]
     return []
 
 
@@ -86,7 +83,7 @@ CHECK_PROFILES = (
     "executor-code",
     "executor-code-free",
 )
-CHECK_EXIT_HINT = "тестер в depends_on или эпик через архитектора"
+CHECK_EXIT_HINT = Phrase("check_exit_hint")
 
 
 def check_files_of(bounds: str) -> list[str]:

@@ -126,10 +126,11 @@ async def test_job_lifecycle_through_hub(hub, tmp_path):
     )
     status = await mcp.call(protocol.TOOL_STATUS, id=job_id)
     assert status["status"] == protocol.STATUS_WAITING_OWNER
+    assert status["question"] == "как назвать?"
 
     inbox = await mcp.call(protocol.TOOL_INBOX)
     kinds = [m["kind"] for m in inbox[protocol.FIELD_MESSAGES]]
-    assert kinds == [protocol.MSG_STEP_DONE, protocol.MSG_QUESTION]
+    assert kinds == [protocol.MSG_QUESTION]
     answered = await mcp.call(protocol.TOOL_ANSWER, id=job_id, text="назови two")
     assert answered["status"] == protocol.STATUS_RUNNING
 
@@ -160,8 +161,8 @@ async def test_job_lifecycle_through_hub(hub, tmp_path):
     status = await mcp.call(protocol.TOOL_STATUS, id=job_id)
     assert status["status"] == protocol.STATUS_DONE
     assert status["tokens"] == 10
-    acked = await mcp.call(protocol.TOOL_ACK, upto=inbox[protocol.FIELD_CURSOR])
-    assert acked["acked"] == 3
+    drained = await mcp.call(protocol.TOOL_INBOX)
+    assert drained[protocol.FIELD_MESSAGES] == []
 
     review = tmp_path / "review"
     fetched = await arun_git(tmp_path, *client_auth, "clone", "-q", "-b", agent, url, str(review))

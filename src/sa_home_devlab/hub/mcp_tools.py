@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -23,11 +24,11 @@ from sa_home_devlab.hub.task_parts import (
     title_of,
     title_reasons,
 )
-from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG, ToolTexts, load_catalog
+from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG, Phrase, Phrases, ToolTexts, load_catalog
 
 RESOURCES_DIR = Path(__file__).parent / "resources"
 MARKDOWN_MIME = "text/markdown"
-JSON_TYPES: dict[str, type] = {"string": str, "integer": int, "array": list, "object": dict}
+JSON_TYPES: dict[str, type] = {"string": str, "integer": int, "boolean": bool, "array": list, "object": dict}
 ARRAY_OF_STRINGS = {"type": "string"}
 BASE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 
@@ -64,7 +65,7 @@ class Tool:
     name: str
     params: tuple[Param, ...]
     handler: Handler
-    retired: dict[str, str] = field(default_factory=dict)
+    retired: dict[str, Phrase] = field(default_factory=dict)
 
     def description(self, texts: ToolTexts) -> str:
         return texts.render(texts.tool(self.name)["description"])
@@ -97,27 +98,25 @@ class Tool:
         }
         return items
 
-    def check(self, arguments: dict[str, Any], texts: ToolTexts) -> dict[str, Any]:
+    def check(self, arguments: dict[str, Any]) -> dict[str, Any]:
         known = {param.name: param for param in self.params}
         for name in arguments:
             if name in self.retired:
-                raise HubError(f"{self.name}: {self.retired[name]}")
+                raise HubError("retired_param", tool=self.name, hint=self.retired[name])
             if name not in known:
-                raise HubError(
-                    texts.error("unknown_param", tool=self.name, param=name, known=", ".join(known))
-                )
+                raise HubError("unknown_param", tool=self.name, param=name, known=", ".join(known))
         for param in self.params:
             if param.required and param.name not in arguments:
-                raise HubError(texts.error("missing_param", tool=self.name, param=param.name))
+                raise HubError("missing_param", tool=self.name, param=param.name)
         for name, value in arguments.items():
             param = known[name]
             expected = JSON_TYPES[param.type]
-            bad = isinstance(value, bool) or not isinstance(value, expected)
+            bad = not isinstance(value, expected) or (param.type != "boolean" and isinstance(value, bool))
             if param.type == "array":
                 item_type = JSON_TYPES[(param.items or ARRAY_OF_STRINGS)["type"]]
                 bad = not isinstance(value, list) or not all(isinstance(v, item_type) for v in value)
             if bad:
-                raise HubError(texts.error("param_type", tool=self.name, param=name, type=param.type))
+                raise HubError("param_type", tool=self.name, param=name, type=param.type)
         return arguments
 
 
@@ -146,20 +145,13 @@ async def model_warnings(ctx: Context, model: str) -> list[str]:
     names = {entry[protocol.MODEL_NAME] for entry in await ctx.store.models()}
     if model.strip() in names:
         return []
-    return [
-        (
-            f"Модели {model.strip()!r} сейчас нет в каталоге devlab_models:"
-            " задание будет ждать в очереди,"
-            " пока шлюз с этой моделью не станет онлайн."
-        )
-    ]
+    return [error_text(ctx, "model_not_in_catalog", model=model.strip())]
 
 
 def check_task_length(task: str) -> None:
     if len(task) > protocol.TASK_LONG_CHARS:
         raise HubError(
-            f"Задача не поставлена: собранный текст {len(task)} знаков, предел"
-            f" {protocol.TASK_LONG_CHARS}; {LONG_TASK_COUNTED}."
+            "task_too_long", length=len(task), limit=protocol.TASK_LONG_CHARS, counted=LONG_TASK_COUNTED
         )
 
 
@@ -201,25 +193,22 @@ async def submit(
     }
     reasons = [*title_reasons(title), *part_reasons(parts)]
     if reasons:
-        raise HubError(f"{protocol.TOOL_SUBMIT}: " + "; ".join(reasons))
+        raise HubError("submit_rejected", tool=protocol.TOOL_SUBMIT, reasons=Phrases(reasons, "; "))
     task = compose_task(parts, title)
     if purpose != protocol.PURPOSE_BENCH:
         check_task_length(task)
     if not base_branch and len(depends_on or []) != 1:
-        raise HubError(error_text(ctx, "base_required", project=project))
+        raise HubError("base_required", project=project)
     if (
         base_branch
         and await ctx.store.queue.has_project(project)
         and not await repos.branch_exists(ctx.store.git_root, project, base_branch)
     ):
         raise HubError(
-            error_text(
-                ctx,
-                "base_missing",
-                project=project,
-                branch=base_branch,
-                git_path=f"{protocol.HTTP_GIT_PREFIX}{project}{protocol.GIT_REPO_SUFFIX}",
-            )
+            "base_missing",
+            project=project,
+            branch=base_branch,
+            git_path=f"{protocol.HTTP_GIT_PREFIX}{project}{protocol.GIT_REPO_SUFFIX}",
         )
     deps = depends_on or []
     files = check_files_of(bounds) if profile in CHECK_PROFILES else []
@@ -241,10 +230,7 @@ async def submit(
                     ready = True
                     break
         if not ready:
-            raise HubError(
-                f"Проверка: {file}: файла нет в базе ветки {base!r} и в задачах тестера из "
-                f"depends_on; выход: {CHECK_EXIT_HINT}"
-            )
+            raise HubError("check_file_missing", file=file, base=base, hint=CHECK_EXIT_HINT)
     job = await ctx.store.queue.submit(
         ctx.client,
         project,
@@ -334,20 +320,17 @@ async def test(
     fix_model: str = "",
 ) -> Any:
     if not 0 <= wait <= protocol.TEST_WAIT_MAX_S:
-        raise HubError(f"wait: от 0 до {protocol.TEST_WAIT_MAX_S} секунд")
+        raise HubError("wait_range", limit=protocol.TEST_WAIT_MAX_S)
     if (
         not depends_on
         and await ctx.store.queue.has_project(project)
         and not await repos.ref_exists(ctx.store.git_root, project, ref)
     ):
         raise HubError(
-            error_text(
-                ctx,
-                "test_ref_missing",
-                ref=ref,
-                git_path=f"{protocol.HTTP_GIT_PREFIX}{project}{protocol.GIT_REPO_SUFFIX}",
-                snapshot=f"{protocol.TEST_BRANCH_PREFIX}{ctx.client}/<n>",
-            )
+            "test_ref_missing",
+            ref=ref,
+            git_path=f"{protocol.HTTP_GIT_PREFIX}{project}{protocol.GIT_REPO_SUFFIX}",
+            snapshot=f"{protocol.TEST_BRANCH_PREFIX}{ctx.client}/<n>",
         )
     job = await ctx.store.queue.submit_test(
         ctx.client, project, ref, cmd, args, depends_on=depends_on or (), fix_model=fix_model
@@ -361,10 +344,10 @@ async def test_log(ctx: Context, id: str, file: str = protocol.LOG_FILE_OUTPUT) 
     job = await ctx.store.queue.get_job(id, ctx.job_owner())
     allowed = protocol.AGENT_LOG_FILES if job.kind == protocol.JOB_KIND_AGENT else protocol.TEST_LOG_FILES
     if file not in allowed:
-        raise HubError(f"у задания {id} ({job.kind}) файлы лога: {', '.join(allowed)}")
+        raise HubError("log_file_not_for_job", job_id=id, job_kind=job.kind, allowed=", ".join(allowed))
     tail = joblogs.read_tail(ctx.store.logs_root, id, file, protocol.LOG_TAIL_MAX_BYTES)
     if tail is None:
-        raise HubError(f"у задания {id} (статус {job.status}) нет файла {file}")
+        raise HubError("log_file_absent", job_id=id, job_status=job.status, file=file)
     text, size = tail
     view = {
         "id": id,
@@ -399,11 +382,11 @@ async def list_jobs(
     if statuses is not None:
         unknown = [s for s in statuses if s not in protocol.STATUSES]
         if unknown:
-            raise HubError(f"неизвестные статусы {unknown}, есть: {', '.join(protocol.STATUSES)}")
+            raise HubError("statuses_unknown", unknown=unknown, known=", ".join(protocol.STATUSES))
     if not 1 <= limit <= LIST_MAX_LIMIT:
-        raise HubError(f"limit: от 1 до {LIST_MAX_LIMIT}")
+        raise HubError("limit_range", limit_max=LIST_MAX_LIMIT)
     if offset < 0:
-        raise HubError("offset не меньше 0")
+        raise HubError("offset_negative")
     sees_everyone = ctx.all_jobs or ctx.role != protocol.ROLE_CLIENT
     effective_client = client if sees_everyone else ctx.client
     jobs, total = await ctx.store.queue.page_jobs(effective_client, statuses, offset, limit)
@@ -411,7 +394,7 @@ async def list_jobs(
         "total": total,
         protocol.FIELD_OFFSET: offset,
         protocol.FIELD_LIMIT: limit,
-        "jobs": [list_row(job) for job in jobs],
+        "jobs": [list_row(job) | await status_message(ctx, job, LIST_REASON_CHARS) for job in jobs],
     }
 
 
@@ -422,17 +405,118 @@ async def status(ctx: Context, id: str) -> Any:
     view.update(live_fields(job, lives.get(job.id, {})))
     if job.kind == protocol.JOB_KIND_TEST:
         view["result"] = await test_outcome(ctx, job)
+    view.update(await status_message(ctx, job))
     return view
 
 
-async def inbox(ctx: Context, since: int = 0, limit: int = 100) -> Any:
-    if since < 0 or limit < 1:
-        raise HubError("inbox: since не меньше 0, limit не меньше 1")
-    messages = await ctx.store.queue.inbox(ctx.client, since, limit)
+INBOX_DEFAULT_LIMIT = 20
+INBOX_MAX_LIMIT = 100
+INBOX_TEXT_CHARS = 1500
+INBOX_FAILURES_SHOWN = 10
+INBOX_KINDS: tuple[str, ...] = (
+    protocol.MSG_QUESTION,
+    protocol.MSG_DONE,
+    protocol.MSG_FAILED,
+    protocol.MSG_STOPPED,
+    protocol.MSG_TEST_DONE,
+    protocol.MSG_STALLED,
+    protocol.MSG_DEPENDENCY_FAILED,
+    protocol.MSG_FIX_EXHAUSTED,
+    protocol.MSG_EPIC_WAITING,
+)
+JOB_STATUS_MESSAGE: dict[str, tuple[str, str]] = {
+    protocol.STATUS_WAITING_OWNER: (protocol.MSG_QUESTION, "question"),
+    protocol.STATUS_FAILED: (protocol.MSG_FAILED, "reason"),
+}
+LIST_REASON_CHARS = 300
+
+
+def shortened(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def inbox_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    compact: dict[str, Any] = {}
+    for key, value in payload.items():
+        if key == protocol.PAYLOAD_TAIL:
+            continue
+        if isinstance(value, str):
+            value = shortened(value, INBOX_TEXT_CHARS)
+        elif key == "failures" and isinstance(value, list):
+            value = value[:INBOX_FAILURES_SHOWN]
+        compact[key] = value
+    return compact
+
+
+def inbox_row(message: Any) -> dict[str, Any]:
     return {
-        protocol.FIELD_MESSAGES: [asdict(m) for m in messages],
+        protocol.FIELD_SEQ: message.seq,
+        "job_id": message.job_id,
+        "kind": message.kind,
+        "created": message.created,
+        "read": message.read,
+        "payload": inbox_payload(message.payload),
+    }
+
+
+def utc_moment(field_name: str, value: str | None) -> str | None:
+    if value is None or not value.strip():
+        return None
+    try:
+        moment = datetime.fromisoformat(value.strip())
+    except ValueError:
+        raise HubError("bad_date", field=field_name, value=value) from None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).isoformat()
+
+
+async def inbox(
+    ctx: Context,
+    job_id: str | None = None,
+    unread: bool = True,
+    since: int = 0,
+    after: str | None = None,
+    before: str | None = None,
+    kinds: list[str] | None = None,
+    limit: int = INBOX_DEFAULT_LIMIT,
+) -> Any:
+    if since < 0 or not 1 <= limit <= INBOX_MAX_LIMIT:
+        raise HubError("inbox_range", limit_max=INBOX_MAX_LIMIT)
+    created_after = utc_moment("after", after)
+    created_before = utc_moment("before", before)
+    owner = ctx.client
+    if job_id:
+        job = await ctx.store.queue.get_job(job_id, ctx.job_owner())
+        owner = job.client
+    messages = await ctx.store.queue.client_messages(
+        owner,
+        kinds or INBOX_KINDS,
+        job_id=job_id or None,
+        unread_only=unread,
+        since=since,
+        created_after=created_after,
+        created_before=created_before,
+        limit=limit,
+    )
+    if unread:
+        await ctx.store.queue.mark_read([m.seq for m in messages])
+    return {
+        protocol.FIELD_MESSAGES: [inbox_row(m) for m in messages],
         protocol.FIELD_CURSOR: messages[-1].seq if messages else since,
     }
+
+
+async def status_message(ctx: Context, job: Any, chars: int | None = None) -> dict[str, str]:
+    wanted = JOB_STATUS_MESSAGE.get(job.status)
+    if wanted is None:
+        return {}
+    kind, field_name = wanted
+    message = await ctx.store.queue.last_message(job.id, kind)
+    text = message.payload.get(protocol.PAYLOAD_TEXT) if message else None
+    if not text:
+        return {}
+    return {field_name: shortened(text, chars) if chars else text}
 
 
 async def ack(ctx: Context, upto: int) -> Any:
@@ -447,7 +531,7 @@ async def send(ctx: Context, kind: str, job_id: str, payload: dict[str, Any]) ->
 
 async def answer(ctx: Context, id: str, text: str) -> Any:
     if not text.strip():
-        raise HubError("ответ не должен быть пустым")
+        raise HubError("answer_empty")
     return await send(ctx, protocol.MSG_ANSWER, id, {protocol.PAYLOAD_TEXT: text})
 
 
@@ -504,12 +588,12 @@ HIDDEN_BRANCH_PREFIXES = (
 
 async def require_project(ctx: Context, project: str) -> None:
     if not await ctx.store.queue.has_project(project):
-        raise HubError(error_text(ctx, "project_missing", project=project))
+        raise HubError("project_missing", project=project)
 
 
 def branches_limit(limit: int) -> int:
     if limit < 1 or limit > BRANCHES_LIMIT_MAX:
-        raise HubError(f"limit: от 1 до {BRANCHES_LIMIT_MAX}")
+        raise HubError("limit_range", limit_max=BRANCHES_LIMIT_MAX)
     return limit
 
 
@@ -536,9 +620,9 @@ async def branches(ctx: Context, project: str, prefix: str = "", limit: int = BR
 async def base(ctx: Context, project: str, name: str, from_ref: str) -> Any:
     await require_project(ctx, project)
     if not BASE_NAME_RE.fullmatch(name):
-        raise HubError(error_text(ctx, "base_name"))
+        raise HubError("base_name")
     if from_ref.startswith("-") or not BRANCH_TAIL_RE.fullmatch(from_ref):
-        raise HubError(f"from_ref: недопустимое имя {from_ref!r}")
+        raise HubError("ref_name_invalid", field="from_ref", ref=from_ref)
     branch = protocol.BASE_BRANCH_PREFIX + name
     if await repos.branch_exists(ctx.store.git_root, project, from_ref):
         sha = await repos.rev(ctx.store.git_root, project, from_ref)
@@ -547,10 +631,10 @@ async def base(ctx: Context, project: str, name: str, from_ref: str) -> Any:
         try:
             sha = await repos.fetch_upstream(ctx.store.git_root, project, url, from_ref)
         except HubError as exc:
-            raise HubError(error_text(ctx, "from_ref_missing", ref=from_ref)) from exc
+            raise HubError("from_ref_missing", ref=from_ref) from exc
         source = "upstream"
     else:
-        raise HubError(error_text(ctx, "from_ref_no_upstream", ref=from_ref, project=project))
+        raise HubError("from_ref_no_upstream", ref=from_ref, project=project)
     previous = await repos.set_branch(ctx.store.git_root, project, branch, sha)
     return {"base_branch": branch, "sha": sha, "source": source, "previous_sha": previous}
 
@@ -562,13 +646,13 @@ DIFF_CHARS_MAX = 60000
 
 def check_ref_name(ref: str, what: str) -> None:
     if ref.startswith("-") or not BRANCH_TAIL_RE.fullmatch(ref):
-        raise HubError(f"{what}: недопустимое имя {ref!r}")
+        raise HubError("ref_name_invalid", field=what, ref=ref)
 
 
 async def require_ref(ctx: Context, project: str, ref: str, what: str) -> None:
     check_ref_name(ref, what)
     if not await repos.ref_exists(ctx.store.git_root, project, ref):
-        raise HubError(error_text(ctx, "ref_missing", field=what, ref=ref))
+        raise HubError("ref_missing", field=what, ref=ref)
 
 
 async def read_file(
@@ -582,9 +666,9 @@ async def read_file(
     await require_project(ctx, project)
     await require_ref(ctx, project, ref, "ref")
     if path.startswith(("-", "/")) or ".." in PurePosixPath(path).parts:
-        raise HubError(f"path: нужен путь от корня репозитория, а не {path!r}")
+        raise HubError("path_not_relative", path=path)
     if start_line < 1 or max_lines < 1:
-        raise HubError("start_line и max_lines — от 1")
+        raise HubError("lines_range")
     lines = (await repos.show_file(ctx.store.git_root, project, ref, path)).splitlines()
     chunk = lines[start_line - 1 : start_line - 1 + max_lines]
     return {
@@ -608,10 +692,10 @@ async def show_diff(
     await require_ref(ctx, project, ref, "ref")
     await require_ref(ctx, project, base, "base")
     if max_chars < 1 or max_chars > DIFF_CHARS_MAX:
-        raise HubError(f"max_chars: от 1 до {DIFF_CHARS_MAX}")
+        raise HubError("diff_chars_range", limit=DIFF_CHARS_MAX)
     for path in paths or []:
         if path.startswith("-"):
-            raise HubError(f"paths: недопустимый путь {path!r}")
+            raise HubError("diff_path_invalid", path=path)
     stat, patch = await repos.diff(ctx.store.git_root, project, base, ref, paths or [])
     return {
         "ref": ref,
@@ -751,7 +835,12 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         protocol.TOOL_INBOX,
         (
+            Param("job_id", "string"),
+            Param("unread", "boolean"),
             Param("since", "integer"),
+            Param("after", "string"),
+            Param("before", "string"),
+            Param("kinds", "array", items={"type": "string"}),
             Param("limit", "integer"),
         ),
         inbox,
@@ -877,6 +966,9 @@ TEXT_VALUES: dict[str, object] = {
     "test_wait_max": protocol.TEST_WAIT_MAX_S,
     "list_default": LIST_DEFAULT_LIMIT,
     "list_max": LIST_MAX_LIMIT,
+    "inbox_default": INBOX_DEFAULT_LIMIT,
+    "inbox_max": INBOX_MAX_LIMIT,
+    "inbox_kinds": ", ".join(INBOX_KINDS),
     "branches_default": BRANCHES_LIMIT_DEFAULT,
     "branches_max": BRANCHES_LIMIT_MAX,
     "file_lines": FILE_LINES_DEFAULT,

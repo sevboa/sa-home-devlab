@@ -652,7 +652,7 @@ def test_check_plan_valid():
 def test_check_plan_empty_paths():
     tasks = [PlanTask(title="a", task="x", model="m", paths=())]
     reasons = check_plan(tasks)
-    assert any("paths пуст" in r for r in reasons)
+    assert any("paths пуст" in str(r) for r in reasons)
 
 
 def test_check_plan_cycle():
@@ -661,7 +661,7 @@ def test_check_plan_cycle():
         PlanTask(title="b", task="y", model="m", paths=("b.py",), depends_on=(0,)),
     ]
     reasons = check_plan(tasks)
-    assert any("цикл" in r for r in reasons)
+    assert any("цикл" in str(r) for r in reasons)
 
 
 def test_check_plan_forward_ref():
@@ -670,19 +670,19 @@ def test_check_plan_forward_ref():
         PlanTask(title="b", task="y", model="m", paths=("b.py",)),
     ]
     reasons = check_plan(tasks)
-    assert any("вперёд" in r for r in reasons)
+    assert any("вперёд" in str(r) for r in reasons)
 
 
 def test_check_plan_missing_dep():
     tasks = [PlanTask(title="a", task="x", model="m", paths=("a.py",), depends_on=(5,))]
     reasons = check_plan(tasks)
-    assert any("нет в плане" in r for r in reasons)
+    assert any("нет в плане" in str(r) for r in reasons)
 
 
 def test_check_plan_too_long():
     tasks = [PlanTask(title="a", task="x" * 2000, model="m", paths=("a.py",))]
     reasons = check_plan(tasks)
-    assert any("знаков" in r for r in reasons)
+    assert any("знаков" in str(r) for r in reasons)
 
 
 def test_later_test_files_basic():
@@ -782,13 +782,13 @@ def test_part_reasons_valid():
 def test_part_reasons_missing_goal():
     item = {"bounds": "границы"}
     reasons = part_reasons(item)
-    assert any("goal" in r for r in reasons)
+    assert any("goal" in str(r) for r in reasons)
 
 
 def test_part_reasons_legacy_task():
     item = {"task": "старый", "goal": "цель", "bounds": "границы"}
     reasons = part_reasons(item)
-    assert any("task больше не" in r for r in reasons)
+    assert any("task больше не" in str(r) for r in reasons)
 
 
 def test_title_of_with_prefix():
@@ -805,12 +805,12 @@ def test_title_reasons_valid():
 
 def test_title_reasons_non_string():
     reasons = title_reasons(123)
-    assert any("строка" in r for r in reasons)
+    assert any("строка" in str(r) for r in reasons)
 
 
 def test_title_reasons_multiline():
     reasons = title_reasons("первая\nвторая")
-    assert any("одна строка" in r for r in reasons)
+    assert any("одна строка" in str(r) for r in reasons)
 
 
 def test_check_files_of_basic():

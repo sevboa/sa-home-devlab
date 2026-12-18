@@ -78,16 +78,16 @@ def token_scope(name: str, tools: Sequence[str], node: str) -> tuple[tuple[str, 
 
     if not tools:
         if node and name != node:
-            raise HubError(f"токен ноды должен называться как нода {node!r}, а не {name!r}")
+            raise HubError("token_node_name", node=node, name=name)
         return (), ""
     granted = tuple(dict.fromkeys(tool.strip() for tool in tools))
     unknown = [tool for tool in granted if tool not in mcp_tools.TOOLS_BY_NAME]
     if unknown:
-        raise HubError(f"неизвестный инструмент: {', '.join(repr(tool) for tool in unknown)}")
+        raise HubError("tool_unknown", tools=", ".join(repr(tool) for tool in unknown))
     if not node:
-        raise HubError(f"токен с инструментами {', '.join(granted)} требует ноду-источник")
+        raise HubError("token_needs_node", tools=", ".join(granted))
     if name == node:
-        raise HubError(f"имя токена {name!r} должно отличаться от имени ноды-источника {node!r}")
+        raise HubError("token_name_equals_node", name=name, node=node)
     return granted, node
 
 
@@ -187,9 +187,9 @@ class HubStore:
     ) -> str:
         name = name.strip()
         if not name or len(name) > NAME_MAX_CHARS:
-            raise HubError(f"имя токена: от 1 до {NAME_MAX_CHARS} символов")
+            raise HubError("token_name_length", limit=NAME_MAX_CHARS)
         if role not in protocol.ROLES:
-            raise HubError(f"неизвестная роль {role!r}, есть: {', '.join(protocol.ROLES)}")
+            raise HubError("role_unknown", role=role, known=", ".join(protocol.ROLES))
         granted, source = token_scope(name, tools, node.strip())
         token = new_token()
         async with self._db.transaction() as conn:
@@ -198,7 +198,7 @@ class HubStore:
             )
             row = await cur.fetchone()
             if row is not None and row["revoked"] is None and not replace:
-                raise HubError(f"токен {name!r} уже выпущен: сначала revoke_token")
+                raise HubError("token_exists", name=name)
             await conn.execute("DELETE FROM tokens WHERE name = ? AND role = ?", (name, role))
             await conn.execute(
                 "INSERT INTO tokens (name, role, hash, created, tools, node) VALUES (?, ?, ?, ?, ?, ?)",
@@ -221,14 +221,12 @@ class HubStore:
             )
             active = [row["role"] for row in await cur.fetchall()]
             if not active:
-                raise HubError(f"активного токена {name!r} нет")
+                raise HubError("token_not_active", name=name)
             if not role and len(active) > 1:
-                raise HubError(
-                    f"у {name!r} активны роли {', '.join(sorted(active))}: укажи role"
-                )
+                raise HubError("token_roles_ambiguous", name=name, roles=", ".join(sorted(active)))
             target = role or active[0]
             if target not in active:
-                raise HubError(f"активного токена {name!r} роли {target!r} нет")
+                raise HubError("token_role_not_active", name=name, role=target)
             await conn.execute(
                 "UPDATE tokens SET revoked = ? WHERE name = ? AND role = ?",
                 (utc_now().isoformat(), name, target),
@@ -260,9 +258,9 @@ class HubStore:
             if not isinstance(models, list) or not all(
                 isinstance(m, dict) and m.get(protocol.MODEL_NAME) for m in models
             ):
-                raise HubError("heartbeat шлюза: models — список объектов с непустым name")
+                raise HubError("heartbeat_models")
             if not isinstance(data.get(protocol.FIELD_URL, ""), str):
-                raise HubError("heartbeat шлюза: url — строка")
+                raise HubError("heartbeat_url")
         async with self._db.transaction() as conn:
             await conn.execute(
                 "INSERT INTO heartbeats (name, role, data, seen) VALUES (?, ?, ?, ?)"

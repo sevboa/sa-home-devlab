@@ -26,6 +26,7 @@ WAIT_REQUEST_TIMEOUT_S = 15
 WAIT_MAX_HUB_FAILURES = 3
 WATCH_PAGE = 100
 WATCH_PAYLOAD_CHARS = 300
+WATCH_PAGE = 100
 WATCH_INTERVAL_S = 10.0
 WATCH_DEFAULT_SKIP = (protocol.MSG_STARTED, protocol.MSG_STEP_DONE)
 EXIT_TIMEOUT = 124
@@ -426,6 +427,13 @@ def watch_line(message: dict[str, Any]) -> str:
     )
 
 
+def watch_query(cursor: int, kinds: Collection[str] | None) -> dict[str, Any]:
+    query: dict[str, Any] = {"since": cursor, "unread": False, "limit": WATCH_PAGE}
+    if kinds is not None:
+        query["kinds"] = list(kinds)
+    return query
+
+
 def watch_wants(kind: str, kinds: Collection[str] | None) -> bool:
     return kind in kinds if kinds is not None else kind not in WATCH_DEFAULT_SKIP
 
@@ -456,7 +464,7 @@ def watch_command(
     printed_upto = 0
     while True:
         try:
-            reply = call(url, token, protocol.TOOL_INBOX, {"since": cursor})
+            reply = call(url, token, protocol.TOOL_INBOX, watch_query(cursor, kinds))
         except HubUnavailable as exc:
             failures += 1
             if failures >= WAIT_MAX_HUB_FAILURES:
@@ -488,7 +496,7 @@ def watch_command(
             pass
     while True:
         try:
-            reply = call(url, token, protocol.TOOL_INBOX, {"since": cursor})
+            reply = call(url, token, protocol.TOOL_INBOX, watch_query(cursor, kinds))
             messages = reply.get(protocol.FIELD_MESSAGES) or []
             fresh = reply.get(protocol.FIELD_CURSOR, cursor)
             if messages:

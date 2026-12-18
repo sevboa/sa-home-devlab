@@ -100,8 +100,7 @@ class HubEnv:
         return (await self.store.queue.get_job(job_id)).status
 
     async def inbox_kinds(self) -> list[str]:
-        inbox = await self.mcp.call(protocol.TOOL_INBOX)
-        return [message["kind"] for message in inbox[protocol.FIELD_MESSAGES]]
+        return [message.kind for message in await self.store.queue.inbox(CLIENT)]
 
     def worker_hub(self) -> ExecutorHub:
         hub = ExecutorHub(self.hub_url, self.executor_token)

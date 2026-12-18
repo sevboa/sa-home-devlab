@@ -132,8 +132,8 @@ LIVE_KEYS = (
 
 
 class TransitionRefused(HubError):
-    def __init__(self, message: str, status: str) -> None:
-        super().__init__(message)
+    def __init__(self, status: str, **values: object) -> None:
+        super().__init__("job_transition_refused", **values)
         self.status = status
 
 
@@ -211,7 +211,7 @@ def _spend(payload: dict[str, Any]) -> tuple[int, float]:
     tokens = payload.get(protocol.PAYLOAD_TOKENS, 0)
     cost = payload.get(protocol.PAYLOAD_COST_USD, 0)
     if any(isinstance(n, bool) or not isinstance(n, int | float) or n < 0 for n in (tokens, cost)):
-        raise HubError("расход: tokens и cost_usd — неотрицательные числа")
+        raise HubError("spend_not_number")
     return int(tokens), float(cost)
 
 
@@ -247,21 +247,21 @@ def _test_result(payload: dict[str, Any]) -> None:
     duration = payload.get(protocol.PAYLOAD_DURATION_S)
     summary = payload.get(protocol.PAYLOAD_SUMMARY)
     if isinstance(exit_code, bool) or not isinstance(exit_code, int):
-        raise HubError("test_done: exit_code — целое")
+        raise HubError("test_done_exit_code")
     if isinstance(duration, bool) or not isinstance(duration, int | float) or duration < 0:
-        raise HubError("test_done: duration_s — неотрицательное число")
+        raise HubError("test_done_duration")
     if not isinstance(summary, dict) or any(
         isinstance(summary.get(key), bool)
         or not isinstance(summary.get(key), int)
         or summary[key] < 0
         for key in protocol.SUMMARY_KEYS
     ):
-        raise HubError(f"test_done: summary — неотрицательные целые {protocol.SUMMARY_KEYS}")
+        raise HubError("test_done_summary", keys=protocol.SUMMARY_KEYS)
     failures = payload.get(protocol.PAYLOAD_FAILURES, [])
     if not isinstance(failures, list) or not all(isinstance(f, dict) for f in failures):
-        raise HubError("test_done: failures — список объектов")
+        raise HubError("test_done_failures")
     if not isinstance(payload.get(protocol.PAYLOAD_TAIL, ""), str):
-        raise HubError("test_done: tail — строка")
+        raise HubError("test_done_tail")
 
 
 def _in(values: Collection[Any]) -> str:
@@ -312,11 +312,11 @@ class HubQueue:
     async def add_project(self, name: str) -> str:
         name = name.strip()
         if not PROJECT_NAME_RE.match(name):
-            raise HubError("имя проекта: a-z, 0-9, дефис, подчёркивание, до 64 символов")
+            raise HubError("project_name_invalid")
         async with self._tx() as conn:
             cur = await conn.execute("SELECT 1 FROM projects WHERE name = ?", (name,))
             if await cur.fetchone():
-                raise HubError(f"проект {name!r} уже есть")
+                raise HubError("project_exists", name=name)
             await conn.execute(
                 "INSERT INTO projects (name, created) VALUES (?, ?)", (name, utc_now().isoformat())
             )
@@ -341,7 +341,7 @@ class HubQueue:
                 "SELECT 1 FROM jobs WHERE id = ? AND client = ?", (dep, client)
             )
             if not await cur.fetchone():
-                raise HubError(f"зависимость {dep!r}: задания нет")
+                raise HubError("dependency_missing", dependency=dep)
 
     @staticmethod
     async def _insert_agent_job(
@@ -462,32 +462,33 @@ class HubQueue:
         session: str = "",
     ) -> Job:
         if not model.strip() or not task.strip():
-            raise HubError("у задания должны быть модель и task.md")
+            raise HubError("job_model_task_required")
         if isinstance(priority, bool) or not isinstance(priority, int):
-            raise HubError("приоритет — целое число")
+            raise HubError("priority_integer")
         if base_branch is not None and not _valid_base_branch(base_branch):
             raise HubError(
-                f"базовая ветка: {protocol.BASE_BRANCH_PREFIX}<имя> или "
-                f"{protocol.AGENT_BRANCH_PREFIX}<id>, без пробелов и .."
+                "base_branch_invalid",
+                base_prefix=protocol.BASE_BRANCH_PREFIX,
+                agent_prefix=protocol.AGENT_BRANCH_PREFIX,
             )
         profile = profile.strip()
         if not PROJECT_NAME_RE.match(profile):
-            raise HubError("профиль: латиница, цифры, дефис, подчёркивание")
+            raise HubError("profile_invalid")
         if purpose not in protocol.PURPOSES:
-            raise HubError(f"назначение: {', '.join(protocol.PURPOSES)}")
+            raise HubError("purpose_invalid", known=", ".join(protocol.PURPOSES))
         deps = list(dict.fromkeys(depends_on))
         if base_branch is None:
             if len(deps) == 1:
                 base_branch = protocol.AGENT_BRANCH_PREFIX + deps[0]
             elif len(deps) > 1:
-                raise HubError("несколько зависимостей: укажи base_branch")
+                raise HubError("dependencies_need_base_branch")
         fallback = fallback.strip()
         if fallback and fallback == model.strip():
-            raise HubError("запасная модель совпадает с основной")
+            raise HubError("fallback_same_as_model")
         async with self._tx() as conn:
             cur = await conn.execute("SELECT 1 FROM projects WHERE name = ?", (project,))
             if not await cur.fetchone():
-                raise HubError(f"проекта {project!r} нет")
+                raise HubError("project_unknown", project=project)
             await self._check_deps(conn, client, deps)
             extra: dict[str, Any] = {}
             if session:
@@ -523,12 +524,10 @@ class HubQueue:
         if not ref.strip() and len(deps) == 1:
             ref = protocol.AGENT_BRANCH_PREFIX + deps[0]
         if not ref.strip() or ref.startswith("-") or any(c.isspace() for c in ref):
-            raise HubError("ref: ветка или коммит без пробелов, не с «-»")
+            raise HubError("test_ref_invalid")
         fix_model = fix_model.strip()
         if fix_model and not _valid_base_branch(ref):
-            raise HubError(
-                "fix_model: ref прогона должен быть веткой base/<имя> или agent/<id>"
-            )
+            raise HubError("fix_model_ref_invalid")
         params = {
             protocol.FIELD_REF: ref,
             protocol.FIELD_CMD: cmd.strip(),
@@ -541,7 +540,7 @@ class HubQueue:
         async with self._tx() as conn:
             cur = await conn.execute("SELECT 1 FROM projects WHERE name = ?", (project,))
             if not await cur.fetchone():
-                raise HubError(f"проекта {project!r} нет")
+                raise HubError("project_unknown", project=project)
             await self._check_deps(conn, client, deps)
             if deps:
                 params[protocol.PARAM_DEPENDS_ON] = deps
@@ -669,7 +668,7 @@ class HubQueue:
     async def get_job(self, job_id: str, client: str | None = None) -> Job:
         job = await self._load(self._db.conn, job_id)
         if client is not None and job.client != client:
-            raise HubError(f"задания {job_id!r} нет")
+            raise HubError("job_missing", job_id=job_id)
         return job
 
     async def list_jobs(
@@ -752,7 +751,7 @@ class HubQueue:
     ) -> Job | None:
         unknown = [k for k in kinds if k not in protocol.JOB_KINDS]
         if unknown:
-            raise HubError(f"виды {unknown} неизвестны, есть: {', '.join(protocol.JOB_KINDS)}")
+            raise HubError("job_kinds_unknown", unknown=unknown, known=", ".join(protocol.JOB_KINDS))
         fits: list[str] = []
         args: list[Any] = [protocol.STATUS_QUEUED]
         if protocol.JOB_KIND_TEST in kinds:
@@ -828,7 +827,7 @@ class HubQueue:
         payload = payload or {}
         if kind not in protocol.EXECUTOR_MESSAGES:
             raise HubError(
-                f"вид {kind!r} не от исполнителя, есть: {', '.join(protocol.EXECUTOR_MESSAGES)}"
+                "message_not_from_executor", kind=kind, known=", ".join(protocol.EXECUTOR_MESSAGES)
             )
         tokens, cost = _spend(payload)
         if kind == protocol.MSG_TEST_DONE:
@@ -836,16 +835,20 @@ class HubQueue:
         async with self._tx() as conn:
             job = await self._load(conn, job_id)
             if executor is not None and job.executor != executor:
-                raise HubError(f"задание {job_id} ведёт не {executor!r}")
+                raise HubError("job_not_led_by_executor", job_id=job_id, executor=executor)
             is_test = job.kind == protocol.JOB_KIND_TEST
             if (kind == protocol.MSG_TEST_DONE and not is_test) or (
                 kind == protocol.MSG_QUESTION and is_test
             ):
-                raise HubError(f"задание {job_id} ({job.kind}): {kind} недопустим")
+                raise HubError("message_not_allowed", job_id=job_id, job_kind=job.kind, kind=kind)
             if kind == protocol.MSG_REQUEUE:
                 if job.status != protocol.STATUS_RUNNING:
                     raise HubError(
-                        f"задание {job_id} ({job.kind}, {job.status}): {kind} недопустим"
+                        "message_not_allowed_in_status",
+                        job_id=job_id,
+                        job_kind=job.kind,
+                        job_status=job.status,
+                        kind=kind,
                     )
                 kind, payload = await self._requeue(conn, job, payload)
             elif not (
@@ -859,7 +862,7 @@ class HubQueue:
                 if target is None:
                     if job.status != protocol.STATUS_RUNNING:
                         raise HubError(
-                            f"задание {job_id}: {kind} в статусе {job.status} невозможен"
+                            "message_impossible_in_status", job_id=job_id, kind=kind, job_status=job.status
                         )
                 else:
                     self._check_transition(job, target)
@@ -986,13 +989,11 @@ class HubQueue:
     ) -> Message:
         payload = payload or {}
         if kind not in protocol.CLIENT_MESSAGES:
-            raise HubError(
-                f"вид {kind!r} не от клиента, есть: {', '.join(protocol.CLIENT_MESSAGES)}"
-            )
+            raise HubError("message_not_from_client", kind=kind, known=", ".join(protocol.CLIENT_MESSAGES))
         async with self._tx() as conn:
             job = await self._load(conn, job_id)
             if client is not None and job.client != client:
-                raise HubError(f"задание {job_id} чужое")
+                raise HubError("job_foreign", job_id=job_id)
             if kind == protocol.MSG_ANSWER:
                 self._check_transition(job, protocol.STATUS_RUNNING)
                 await self._set_status(conn, job, protocol.STATUS_RUNNING)
@@ -1001,12 +1002,10 @@ class HubQueue:
                     self._check_transition(job, protocol.STATUS_QUEUED)
                 model = payload.get(protocol.PAYLOAD_MODEL)
                 if model is not None and (not isinstance(model, str) or not model.strip()):
-                    raise HubError("model: непустая строка")
+                    raise HubError("model_non_empty")
                 unlock = payload.get(protocol.PAYLOAD_UNLOCK) or []
-                if not isinstance(unlock, list) or not all(
-                    isinstance(p, str) and p.strip() for p in unlock
-                ):
-                    raise HubError("unlock: список путей")
+                if not isinstance(unlock, list) or not all(isinstance(p, str) and p.strip() for p in unlock):
+                    raise HubError("unlock_paths")
                 if job.status != protocol.STATUS_QUEUED:
                     await self._set_status(conn, job, protocol.STATUS_QUEUED)
                 text = payload.get(protocol.PAYLOAD_TEXT)
@@ -1040,7 +1039,7 @@ class HubQueue:
                     )
                     await self._emit_job(job, protocol.MSG_STOPPED)
             elif job.status != protocol.STATUS_WAITING_OWNER:
-                raise HubError(f"release только для задания, ждущего ответа, сейчас {job.status}")
+                raise HubError("release_status", job_status=job.status)
             message = await self._post(conn, job_id, protocol.DIRECTION_TO_EXECUTOR, kind, payload)
         self._wake_waiters(job_id)
         if observe:
@@ -1057,27 +1056,23 @@ class HubQueue:
         tests: str = "",
     ) -> dict[str, Any]:
         if verdict not in protocol.REVIEW_VERDICTS:
-            raise HubError(
-                f"вердикт: {', '.join(protocol.REVIEW_VERDICTS)}"
-            )
+            raise HubError("verdict_invalid", known=", ".join(protocol.REVIEW_VERDICTS))
         if not isinstance(issues, list):
-            raise HubError("issues: список объектов с tag и note")
+            raise HubError("issues_shape")
         for issue in issues:
             if not isinstance(issue, dict):
-                raise HubError("issues: список объектов с tag и note")
+                raise HubError("issues_shape")
             tag = issue.get(protocol.FIELD_TAG)
             note = issue.get(protocol.FIELD_NOTE)
             if tag not in protocol.REVIEW_ISSUE_TAGS:
-                raise HubError(
-                    f"метка: {', '.join(protocol.REVIEW_ISSUE_TAGS)}"
-                )
+                raise HubError("issue_tag_invalid", known=", ".join(protocol.REVIEW_ISSUE_TAGS))
             if not isinstance(note, str):
-                raise HubError("issues: список объектов с tag и note")
+                raise HubError("issues_shape")
         issues_json = json.dumps(issues, ensure_ascii=False)
         async with self._tx() as conn:
             cur = await conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,))
             if not await cur.fetchone():
-                raise HubError(f"задания {job_id!r} нет")
+                raise HubError("job_missing", job_id=job_id)
             await conn.execute(
                 "INSERT INTO reviews (job_id, verdict, issues, fix_commit, tests, client, created)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?)"
@@ -1088,7 +1083,7 @@ class HubQueue:
             )
             row = await self._select_reviews(conn, "WHERE r.job_id = ?", (job_id,))
             if not row:
-                raise HubError(f"оценка {job_id!r} не записалась")
+                raise HubError("review_not_saved", job_id=job_id)
             return self._review_view(row[0])
 
     @staticmethod
@@ -1176,6 +1171,51 @@ class HubQueue:
         )
         return [_message(row) for row in await cur.fetchall()]
 
+    async def client_messages(
+        self,
+        client: str | None,
+        kinds: Collection[str],
+        *,
+        job_id: str | None = None,
+        unread_only: bool = True,
+        since: int = 0,
+        created_after: str | None = None,
+        created_before: str | None = None,
+        limit: int = DEFAULT_PAGE,
+    ) -> list[Message]:
+        where = ["m.direction = ?", f"m.kind IN ({_in(kinds)})", "m.seq > ?"]
+        args: list[Any] = [protocol.DIRECTION_TO_CLIENT, *kinds, since]
+        if client is not None:
+            where.append("j.client = ?")
+            args.append(client)
+        if job_id is not None:
+            where.append("m.job_id = ?")
+            args.append(job_id)
+        if unread_only:
+            where.append("m.read_at IS NULL")
+        if created_after is not None:
+            where.append("m.created >= ?")
+            args.append(created_after)
+        if created_before is not None:
+            where.append("m.created < ?")
+            args.append(created_before)
+        cur = await self._db.conn.execute(
+            "SELECT m.* FROM messages m JOIN jobs j ON j.id = m.job_id"
+            f" WHERE {' AND '.join(where)} ORDER BY m.seq LIMIT ?",
+            (*args, limit),
+        )
+        return [_message(row) for row in await cur.fetchall()]
+
+    async def mark_read(self, seqs: Collection[int]) -> int:
+        if not seqs:
+            return 0
+        async with self._tx() as conn:
+            cur = await conn.execute(
+                f"UPDATE messages SET read_at = ? WHERE read_at IS NULL AND seq IN ({_in(seqs)})",
+                (utc_now().isoformat(), *seqs),
+            )
+            return cur.rowcount
+
     async def max_seq(self) -> int:
         cur = await self._db.conn.execute("SELECT COALESCE(MAX(seq), 0) AS n FROM messages")
         row = await cur.fetchone()
@@ -1213,7 +1253,7 @@ class HubQueue:
         limit: int = DEFAULT_PAGE,
     ) -> list[Message]:
         if job_id is None and executor is None:
-            raise HubError("poll: нужен job_id или executor")
+            raise HubError("poll_target_required")
         where: list[str] = []
         args: list[Any] = []
         if job_id is not None:
@@ -1512,9 +1552,7 @@ class HubQueue:
     @staticmethod
     def _check_transition(job: Job, target: str) -> None:
         if target not in protocol.TRANSITIONS[job.status]:
-            raise TransitionRefused(
-                f"задание {job.id}: переход {job.status} → {target} недопустим", job.status
-            )
+            raise TransitionRefused(job.status, job_id=job.id, source=job.status, target=target)
 
     @staticmethod
     async def _set_status(conn: aiosqlite.Connection, job: Job, target: str) -> None:
@@ -1575,7 +1613,7 @@ class HubQueue:
         cur = await conn.execute(f"SELECT {JOB_COLUMNS} FROM jobs WHERE id = ?", (job_id,))
         row = await cur.fetchone()
         if row is None:
-            raise HubError(f"задания {job_id!r} нет")
+            raise HubError("job_missing", job_id=job_id)
         return _job(row)
 
     @staticmethod
@@ -1585,4 +1623,4 @@ class HubQueue:
             cur = await conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,))
             if not await cur.fetchone():
                 return job_id
-        raise HubError("не удалось подобрать свободный id задания")
+        raise HubError("job_id_exhausted")

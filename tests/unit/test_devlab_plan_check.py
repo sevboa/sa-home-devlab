@@ -52,13 +52,13 @@ async def test_long_task_rejected_with_reason(tmp_path):
     failures = await make_guard(tmp_path, plan).verify()
     assert len(failures) == 1
     assert f"предел {TASK_LONG_CHARS}" in failures[0]
-    assert failures[0].endswith(LONG_TASK_COUNTED)
+    assert failures[0].endswith(str(LONG_TASK_COUNTED))
 
 
 @pytest.mark.parametrize(
     "change, fragment",
     [
-        ({"task": "Сделать X."}, LEGACY_TASK_HINT),
+        ({"task": "Сделать X."}, str(LEGACY_TASK_HINT)),
         ({"goal": " "}, "нужно поле goal"),
         ({"bounds": ""}, "нужно поле bounds"),
     ],
