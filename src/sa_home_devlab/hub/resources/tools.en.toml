@@ -264,7 +264,7 @@ description = "Mark messages up to number upto as read. Usually not needed: devl
 upto = "Number of the last message read."
 
 [tools.devlab_answer]
-description = "Answer an agent's question. The job must be in status waiting_owner; it goes back to running."
+description = "Answer an agent's question, including a stop-crane question (limits ran out: continue or stop). The job must be in status waiting_owner; it goes back to running. Answer the question itself in a few sentences. The agent works in a sandbox without git: never tell it to commit, add or switch branches. Do not give it shell or pytest commands, limits on test runs or a step-by-step implementation: it checks its work with the tests of the task's «Проверка» block, and finish() runs those plus the tests that import the modules it changed. On a stop crane say continue or stop, plus one or two sentences on what to change in its approach."
 
 [tools.devlab_answer.params]
 id = "Job number from devlab_submit."
