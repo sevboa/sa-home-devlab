@@ -23,7 +23,6 @@ def test_parse_reply_valid_payload():
         "output": "hello\n",
         "failed": False,
         "green": True,
-        "blocked": None,
         "control": None,
         "tests": None,
     }).encode()
@@ -32,7 +31,7 @@ def test_parse_reply_valid_payload():
     assert run.output == "hello"
     assert run.green is True
     assert run.control is None
-    assert run.blocked is None
+    assert run.denial is None
     assert run.tests is None
 
 
@@ -43,7 +42,6 @@ def test_parse_reply_with_control():
         "output": "",
         "failed": False,
         "green": None,
-        "blocked": None,
         "control": {"tool": "finish", "args": {"summary": "done"}},
         "tests": None,
     }).encode()
@@ -54,20 +52,20 @@ def test_parse_reply_with_control():
     assert run.control.args == {"summary": "done"}
 
 
-def test_parse_reply_with_blocked():
+def test_parse_reply_with_denial():
     from sa_home_devlab.agent.script import parse_reply
 
     payload = json.dumps({
         "output": "ошибка",
         "failed": False,
         "green": None,
-        "blocked": "путь закрыт",
+        "denial": "путь закрыт",
         "control": None,
         "tests": None,
     }).encode()
     run = parse_reply(payload)
     assert not run.failed
-    assert run.blocked == "путь закрыт"
+    assert run.denial == "путь закрыт"
 
 
 def test_parse_reply_with_tests():
@@ -77,7 +75,6 @@ def test_parse_reply_with_tests():
         "output": "1 passed",
         "failed": False,
         "green": True,
-        "blocked": None,
         "control": None,
         "tests": ["tests/test_a.py", 0, 1],
     }).encode()
@@ -95,7 +92,6 @@ def test_parse_reply_failed_script():
         "output": "Traceback...",
         "failed": True,
         "green": None,
-        "blocked": None,
         "control": None,
         "tests": None,
     }).encode()
@@ -111,12 +107,11 @@ def test_parse_reply_output_stripped():
         "output": "  hello  \n\n",
         "failed": False,
         "green": None,
-        "blocked": None,
         "control": None,
         "tests": None,
     }).encode()
     run = parse_reply(payload)
-    assert run.output == "hello"
+    assert run.output == "  hello"
 
 
 def test_script_api_functions_returns_set():
@@ -206,60 +201,63 @@ def test_sandbox_exec_result_summary_timeout():
     assert "таймаут" in text
 
 
-def test_sandbox_read_write_file(tmp_path):
-    from sa_home_devlab.agent.sandbox import Sandbox
+def test_sandbox_read_write_bytes(tmp_path):
+    from sa_home_devlab.agent.sandbox import LocalSandbox
 
-    sandbox = Sandbox(tmp_path)
-    sandbox.write_file("src/a.py", b"hello\n")
-    data = sandbox.read_file("src/a.py")
-    assert data == b"hello\n"
-
-
-def test_sandbox_forbidden_path_raises(tmp_path):
-    from sa_home_devlab.agent.sandbox import Sandbox, SandboxPathError
-
-    sandbox = Sandbox(tmp_path, forbidden_paths=("tests/",))
-    (tmp_path / "tests").mkdir()
-    with pytest.raises(SandboxPathError):
-        sandbox.write_file("tests/a.py", b"x")
+    sandbox = LocalSandbox(tmp_path)
+    asyncio.run(sandbox.write_bytes("src/a.py", b"hello\n"))
+    assert asyncio.run(sandbox.read_bytes("src/a.py")) == b"hello\n"
+    assert asyncio.run(sandbox.read_bytes("src/missing.py")) is None
 
 
-def test_sandbox_secret_path_raises(tmp_path):
-    from sa_home_devlab.agent.sandbox import Sandbox, SandboxPathError
+def test_toolbox_forbidden_path_raises(tmp_path):
+    from sa_home_devlab.agent.sandbox import LocalSandbox
+    from sa_home_devlab.agent.spec import AgentSpec
+    from sa_home_devlab.agent.tools import ToolBox, ToolError
 
-    sandbox = Sandbox(tmp_path, secret_paths=(".env",))
+    sandbox = LocalSandbox(tmp_path)
+    box = ToolBox(sandbox, AgentSpec(forbidden_paths=("tests/",)))
+    with pytest.raises(ToolError):
+        asyncio.run(box.call("write_file", {"path": "tests/a.py", "content": "x\n"}))
+
+
+def test_toolbox_secret_path_raises(tmp_path):
+    from sa_home_devlab.agent.sandbox import LocalSandbox
+    from sa_home_devlab.agent.spec import AgentSpec
+    from sa_home_devlab.agent.tools import ToolBox, ToolError
+
     (tmp_path / ".env").write_text("TOKEN=secret\n")
-    with pytest.raises(SandboxPathError):
-        sandbox.read_file(".env")
+    sandbox = LocalSandbox(tmp_path)
+    box = ToolBox(sandbox, AgentSpec(secret_paths=(".env",)))
+    with pytest.raises(ToolError):
+        asyncio.run(box.call("write_file", {"path": ".env", "content": "TOKEN=other\n"}))
 
 
 def test_sandbox_list_files(tmp_path):
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
 
-    sandbox = Sandbox(tmp_path)
+    sandbox = LocalSandbox(tmp_path)
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "a.py").write_text("x\n")
     (tmp_path / "src" / "b.py").write_text("y\n")
-    files = sandbox.list_files()
+    files = asyncio.run(sandbox.list_files())
     assert "src/a.py" in files
     assert "src/b.py" in files
 
 
-def test_sandbox_edit_file(tmp_path):
-    from sa_home_devlab.agent.sandbox import Sandbox
+def test_sandbox_write_bytes_creates_missing_parents(tmp_path):
+    from sa_home_devlab.agent.sandbox import LocalSandbox
 
-    sandbox = Sandbox(tmp_path)
-    (tmp_path / "src").mkdir()
-    (tmp_path / "src" / "a.py").write_text("old text\n")
-    sandbox.edit_file("src/a.py", "old", "new")
-    assert (tmp_path / "src" / "a.py").read_text() == "new text\n"
+    sandbox = LocalSandbox(tmp_path)
+    asyncio.run(sandbox.write_bytes("src/deep/a.py", b"x = 1\n"))
+    assert (tmp_path / "src" / "deep" / "a.py").read_text() == "x = 1\n"
 
 
 def test_sandbox_exec_runs_command(tmp_path):
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
 
-    sandbox = Sandbox(tmp_path)
-    result = sandbox.exec([sys.executable, "-c", "print(42)"], 10)
+    sandbox = LocalSandbox(tmp_path)
+    result = asyncio.run(sandbox.exec([sys.executable, "-c", "print(42)"], 10))
     assert result.ok
     assert "42" in result.output
 
@@ -295,34 +293,35 @@ def test_toolbox_tool_constants():
 
 
 def test_toolbox_call_unknown_tool_raises():
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox, ToolError
 
-    sandbox = Sandbox(Path("."))
+    sandbox = LocalSandbox(Path("."))
     spec = AgentSpec()
     box = ToolBox(sandbox, spec)
     with pytest.raises(ToolError):
         asyncio.run(box.call("nonexistent_tool", {}))
 
 
-def test_toolbox_dispatch_method_exists():
-    from sa_home_devlab.agent.sandbox import Sandbox
+def test_toolbox_knows_tool_by_name():
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
-    sandbox = Sandbox(Path("."))
+    sandbox = LocalSandbox(Path("."))
     spec = AgentSpec()
     box = ToolBox(sandbox, spec)
-    assert callable(box.dispatch)
+    assert box.knows("read_file")
+    assert not box.knows("nonexistent_tool")
 
 
 def test_toolbox_definitions_plain_mode():
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
-    sandbox = Sandbox(Path("."))
+    sandbox = LocalSandbox(Path("."))
     spec = AgentSpec()
     box = ToolBox(sandbox, spec)
     names = [d["function"]["name"] for d in box.definitions]
@@ -339,11 +338,11 @@ def test_toolbox_definitions_plain_mode():
 
 
 def test_toolbox_definitions_code_mode():
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
-    sandbox = Sandbox(Path("."))
+    sandbox = LocalSandbox(Path("."))
     spec = AgentSpec(code_mode=True)
     box = ToolBox(sandbox, spec)
     names = [d["function"]["name"] for d in box.definitions]
@@ -352,13 +351,13 @@ def test_toolbox_definitions_code_mode():
 
 
 def test_toolbox_call_read_file(tmp_path):
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "a.py").write_text("line1\nline2\n")
-    sandbox = Sandbox(tmp_path)
+    sandbox = LocalSandbox(tmp_path)
     spec = AgentSpec()
     box = ToolBox(sandbox, spec)
     outcome = asyncio.run(box.call("read_file", {"path": "src/a.py"}))
@@ -367,13 +366,13 @@ def test_toolbox_call_read_file(tmp_path):
 
 
 def test_toolbox_call_list_files(tmp_path):
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "a.py").write_text("x\n")
-    sandbox = Sandbox(tmp_path)
+    sandbox = LocalSandbox(tmp_path)
     spec = AgentSpec()
     box = ToolBox(sandbox, spec)
     outcome = asyncio.run(box.call("list_files", {}))
@@ -381,11 +380,11 @@ def test_toolbox_call_list_files(tmp_path):
 
 
 def test_toolbox_call_write_file(tmp_path):
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
-    sandbox = Sandbox(tmp_path)
+    sandbox = LocalSandbox(tmp_path)
     spec = AgentSpec(write_prefixes=("src/",))
     box = ToolBox(sandbox, spec)
     outcome = asyncio.run(box.call("write_file", {"path": "src/new.py", "content": "x = 1\n"}))
@@ -394,13 +393,13 @@ def test_toolbox_call_write_file(tmp_path):
 
 
 def test_toolbox_call_edit_file(tmp_path):
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "a.py").write_text("old = 1\n")
-    sandbox = Sandbox(tmp_path)
+    sandbox = LocalSandbox(tmp_path)
     spec = AgentSpec(write_prefixes=("src/",))
     box = ToolBox(sandbox, spec)
     outcome = asyncio.run(box.call("edit_file", {"path": "src/a.py", "old": "old", "new": "new"}))
@@ -409,13 +408,13 @@ def test_toolbox_call_edit_file(tmp_path):
 
 
 def test_toolbox_call_grep(tmp_path):
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "a.py").write_text("hello world\n")
-    sandbox = Sandbox(tmp_path)
+    sandbox = LocalSandbox(tmp_path)
     spec = AgentSpec()
     box = ToolBox(sandbox, spec)
     outcome = asyncio.run(box.call("grep", {"pattern": "hello"}))

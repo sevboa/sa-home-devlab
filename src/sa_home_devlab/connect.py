@@ -30,8 +30,8 @@ class ConnectError(Exception):
 def hub_url(settings) -> str:
     cfg = settings.devlab_hub
     host = cfg.hub_node
-    if host == (settings.node.id or socket.gethostname()):
-        host = socket.gethostname()
+    if not host or host == (settings.node.id or socket.gethostname()):
+        host = cfg.bind_host or socket.gethostname()
     return f"http://{host}:{cfg.port}"
 
 

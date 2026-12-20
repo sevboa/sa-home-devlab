@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import textwrap
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -88,6 +89,30 @@ async def test_wait_gets_settings_with_hub_url(ctx, devlab_cmd):
     settings = mock_wait.call_args[0][0]
     from sa_home_devlab.connect import hub_url
     assert hub_url(settings) == f"http://{HUB_NODE}:{HUB_PORT}"
+
+
+@pytest.mark.parametrize(
+    ("hub_node", "node_id", "bind_host", "expected_host"),
+    [
+        ("", "node-a", "", "local-host"),
+        ("", "", "", "local-host"),
+        ("node-a", "node-a", "", "local-host"),
+        ("", "node-a", "10.0.0.5", "10.0.0.5"),
+        ("node-a", "node-a", "10.0.0.5", "10.0.0.5"),
+        ("other-node", "node-a", "", "other-node"),
+        ("other-node", "node-a", "10.0.0.5", "other-node"),
+    ],
+)
+def test_hub_url_treats_empty_or_own_hub_node_as_this_node(
+    monkeypatch, hub_node, node_id, bind_host, expected_host
+):
+    from sa_home_devlab.connect import hub_url
+
+    monkeypatch.setattr("sa_home_devlab.connect.socket.gethostname", lambda: "local-host")
+    settings = SimpleNamespace(
+        node=SimpleNamespace(id=node_id), devlab_hub=SimpleNamespace(hub_node=hub_node, port=HUB_PORT, bind_host=bind_host),
+    )
+    assert hub_url(settings) == f"http://{expected_host}:{HUB_PORT}"
 
 
 @pytest.mark.asyncio

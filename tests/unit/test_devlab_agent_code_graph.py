@@ -1,0 +1,226 @@
+import sys
+
+import pytest
+
+from sa_home_devlab.agent.prompt_en import SCRIPT_API_EN
+from sa_home_devlab.agent.sandbox import LocalSandbox
+from sa_home_devlab.agent.script import (
+    SCRIPT_API,
+    api_stubs,
+    parse_reply,
+    request_payload,
+    worker_argv,
+)
+
+CONFIG = {
+    "closed": [],
+    "write_prefixes": [],
+    "allowed": [[sys.executable, "-c"]],
+    "test_argv": [sys.executable, "-m", "pytest", "-q"],
+    "command_timeout": 30,
+    "test_timeout": 60,
+    "budget": 100,
+    "output_chars": 6000,
+}
+
+A_SOURCE = (
+    "def alpha():\n"
+    "    return 1\n"
+    "\n"
+    "\n"
+    "def helper():\n"
+    "    alpha()\n"
+    "\n"
+    "\n"
+    "class Widget:\n"
+    "    def method(self):\n"
+    "        return alpha()\n"
+)
+
+B_SOURCE = 'from a import alpha\n\n\ndef use(it):\n    alpha()\n    getattr(it, "hook")()\n'
+
+CALLERS_OF_ALPHA = [
+    "src/a.py:11: a.Widget.method",
+    "src/a.py:6: a.helper",
+    "src/b.py:5: b.use",
+]
+
+
+class Session:
+    def __init__(self, root, **config):
+        self.sandbox = LocalSandbox(root)
+        self.argv = worker_argv({**CONFIG, **config}, python=sys.executable)
+
+    async def run(self, code, timeout_s=120, on_call=None):
+        reply = await self.sandbox.session_request(self.argv, request_payload(code), timeout_s, on_call)
+        return reply if reply.data is None else parse_reply(reply.data)
+
+    async def close(self):
+        await self.sandbox.session_close()
+
+
+async def run_script(root, code, on_call=None, **config):
+    session = Session(root, **config)
+    try:
+        return await session.run(code, on_call=on_call)
+    finally:
+        await session.close()
+
+
+@pytest.fixture
+def project(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text(A_SOURCE)
+    (tmp_path / "src" / "b.py").write_text(B_SOURCE)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("alpha\n")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("alpha", "src/a.py:1: a.alpha"),
+        ("helper", "src/a.py:5: a.helper"),
+        ("Widget", "src/a.py:9: a.Widget"),
+        ("method", "src/a.py:10: a.Widget.method"),
+        ("use", "src/b.py:4: b.use"),
+    ],
+)
+async def test_definition_reports_path_line_and_qualified_name(project, name, expected):
+    run = await run_script(project, f"print(chr(10).join(definition({name!r})))")
+    assert not run.failed
+    assert run.output == expected
+
+
+async def test_definition_of_unknown_name_reports_only_missing(project):
+    run = await run_script(project, "print(chr(10).join(definition('нет_такого')))")
+    assert run.output == "не найдено: нет_такого"
+
+
+async def test_several_definitions_add_a_hint_line(project):
+    (project / "src" / "c.py").write_text("def alpha():\n    return 3\n")
+    run = await run_script(project, "print(chr(10).join(definition('alpha')))")
+    lines = run.output.splitlines()
+    assert sorted(lines[:-1]) == ["src/a.py:1: a.alpha", "src/c.py:1: c.alpha"]
+    assert lines[-1] == "уточни: несколько определений"
+
+
+async def test_callers_lists_call_sites_with_the_qualified_name_of_the_caller(project):
+    run = await run_script(project, "print(chr(10).join(callers('alpha')))")
+    assert sorted(run.output.splitlines()) == sorted(CALLERS_OF_ALPHA)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("a.Widget.method", ["src/a.py:11: a.alpha"]),
+        ("a.helper", ["src/a.py:6: a.alpha"]),
+    ],
+)
+async def test_callees_lists_calls_of_a_definition(project, name, expected):
+    run = await run_script(project, f"print(chr(10).join(callees({name!r})))")
+    assert sorted(run.output.splitlines()) == sorted(expected)
+
+
+async def test_callers_marks_a_call_on_an_object_as_a_candidate(project):
+    (project / "src" / "c.py").write_text(
+        "def serve(router):\n    router.add_local_service(handler)\n"
+    )
+    run = await run_script(project, "print(chr(10).join(callers('add_local_service')))")
+    assert run.output == "src/c.py:2: router.add_local_service (possible)"
+
+
+async def test_callers_marks_a_use_without_a_call_as_a_reference(project):
+    (project / "src" / "c.py").write_text(
+        "def serve(router):\n    handler = router.add_local_service\n"
+    )
+    run = await run_script(project, "print(chr(10).join(callers('add_local_service')))")
+    assert run.output == "src/c.py:2: router.add_local_service (reference)"
+
+
+async def test_callers_without_any_hit_says_which_calls_are_not_covered(project):
+    run = await run_script(project, "print(chr(10).join(callers('нет_такого')))")
+    assert run.output == (
+        "вызовов в этом репо не найдено; другие репо и динамические вызовы не проверены"
+    )
+
+
+async def test_code_graph_walk_skips_built_and_virtualenv_trees(project):
+    (project / "build").mkdir()
+    (project / "build" / "gen.py").write_text("def generated():\n    alpha()\n")
+    (project / "dist").mkdir()
+    (project / "dist" / "copy.py").write_text("def packed():\n    alpha()\n")
+    (project / ".venv").mkdir()
+    (project / ".venv" / "lib.py").write_text(
+        "from a import alpha\n\n\ndef lib():\n    alpha()\n"
+    )
+    (project / "src" / "__pycache__").mkdir()
+    (project / "src" / "__pycache__" / "a.py").write_text("def stale():\n    alpha()\n")
+    run = await run_script(project, "print(chr(10).join(callers('alpha')))")
+    assert sorted(run.output.splitlines()) == sorted(CALLERS_OF_ALPHA)
+
+
+async def test_callees_summarises_unresolved_calls_in_one_line(project):
+    run = await run_script(project, "print(chr(10).join(callees('b.use')))")
+    assert sorted(run.output.splitlines()) == sorted(["src/b.py:5: a.alpha", "... 1 нераспозванных вызовов"])
+
+
+async def test_callers_sees_a_file_written_in_the_same_run(project):
+    code = (
+        "write('src/c.py', 'from a import alpha' + chr(10) + chr(10) + chr(10) "
+        "+ 'def go():' + chr(10) + '    alpha()' + chr(10))\n"
+        "print(chr(10).join(callers('alpha')))"
+    )
+    run = await run_script(project, code)
+    assert sorted(run.output.splitlines()) == sorted(
+        [
+            "src/a.py:11: a.Widget.method",
+            "src/a.py:6: a.helper",
+            "src/b.py:5: b.use",
+            "src/c.py:5: c.go",
+        ]
+    )
+
+
+async def test_callers_sees_an_edit_of_the_same_run(project):
+    code = (
+        "edit('src/a.py', 'class Widget:', 'def other():' + chr(10) + '    alpha()'"
+        " + chr(10) + chr(10) + chr(10) + 'class Widget:')\n"
+        "print(chr(10).join(callers('alpha')))"
+    )
+    run = await run_script(project, code)
+    assert sorted(run.output.splitlines()) == sorted(
+        [
+            "src/a.py:10: a.other",
+            "src/a.py:15: a.Widget.method",
+            "src/a.py:6: a.helper",
+            "src/b.py:5: b.use",
+        ]
+    )
+
+
+async def test_code_graph_answers_are_capped_at_two_hundred_lines(project):
+    code = (
+        "lines = ['from a import alpha']\n"
+        "for index in range(250):\n"
+        "    lines += ['', '', f'def f{index}():', '    alpha()']\n"
+        "write('src/many.py', chr(10).join(lines) + chr(10))\n"
+        "print(len(callers('alpha')))"
+    )
+    run = await run_script(project, code)
+    assert run.output == "200"
+
+
+@pytest.mark.parametrize("api", [SCRIPT_API, SCRIPT_API_EN], ids=["ru", "en"])
+def test_api_lists_the_three_code_graph_functions(api):
+    stubs = api_stubs("", api)
+    for name in ("definition", "callers", "callees"):
+        assert f"def {name}(" in stubs
+
+
+async def test_project_fixture_and_sandbox_work_before_the_new_functions(project):
+    run = await run_script(project, "print(ls('src'))")
+    assert not run.failed
+    assert run.output == "['src/a.py', 'src/b.py']"
+    assert (project / "src" / "a.py").read_text().startswith("def alpha():")

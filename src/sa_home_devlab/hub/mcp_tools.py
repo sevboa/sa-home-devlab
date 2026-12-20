@@ -406,7 +406,9 @@ async def status(ctx: Context, id: str) -> Any:
     if job.kind == protocol.JOB_KIND_TEST:
         view["result"] = await test_outcome(ctx, job)
     view.update(await status_message(ctx, job))
-    return view
+    return ctx.store.poll_memory.mark(
+        ctx.client, protocol.TOOL_STATUS, {protocol.FIELD_ID: id}, view, protocol.PROGRESS_COUNTER_FIELDS
+    )
 
 
 INBOX_DEFAULT_LIMIT = 20
@@ -501,10 +503,20 @@ async def inbox(
     )
     if unread:
         await ctx.store.queue.mark_read([m.seq for m in messages])
-    return {
+    reply = {
         protocol.FIELD_MESSAGES: [inbox_row(m) for m in messages],
         protocol.FIELD_CURSOR: messages[-1].seq if messages else since,
     }
+    arguments = {
+        "job_id": job_id,
+        "unread": unread,
+        "since": since,
+        "after": after,
+        "before": before,
+        "kinds": kinds,
+        "limit": limit,
+    }
+    return ctx.store.poll_memory.mark(ctx.client, protocol.TOOL_INBOX, arguments, reply)
 
 
 async def status_message(ctx: Context, job: Any, chars: int | None = None) -> dict[str, str]:

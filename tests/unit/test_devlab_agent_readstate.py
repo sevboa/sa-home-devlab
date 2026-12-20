@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 
@@ -47,14 +49,13 @@ def test_repeatlog_check_same_start_different_end_is_repeat():
     assert "unchanged since call 1" in result
 
 
-def test_repeatlog_check_unchanged_note_on_each_consecutive_repeat():
+def test_repeatlog_check_notes_consecutive_repeat_once():
     from sa_home_devlab.agent.readstate import RepeatLog
     log = RepeatLog()
     log.check("src/a.py", "abc123", 1, 50, 1)
     result1 = log.check("src/a.py", "abc123", 1, 50, 2)
     assert "unchanged since call 1" in result1
-    result2 = log.check("src/a.py", "abc123", 1, 50, 3)
-    assert "unchanged since call 1" in result2
+    assert log.check("src/a.py", "abc123", 1, 50, 3) == ""
 
 
 def test_repeatlog_check_covering_span_detection():
@@ -87,41 +88,40 @@ def test_repeatlog_reset_clears_all():
     assert result == ""
 
 
-def test_repeatlog_sync_method_exists():
+def test_repeatlog_forget_and_reset_methods_exist():
     from sa_home_devlab.agent.readstate import RepeatLog
     log = RepeatLog()
-    assert hasattr(log, "sync")
+    assert hasattr(log, "forget_call")
+    assert hasattr(log, "reset")
+    assert not hasattr(log, "sync")
 
 
-def test_repeatlog_sync_removes_calls_not_in_live_context():
-    from sa_home_devlab.agent.readstate import RepeatLog
-    log = RepeatLog()
-    log.check("src/a.py", "abc123", 1, 50, 1)
-    log.check("src/a.py", "abc123", 51, 100, 2)
-    log.sync([2])
-    result = log.check("src/a.py", "abc123", 1, 50, 3)
-    assert result == ""
-    result2 = log.check("src/a.py", "abc123", 51, 100, 4)
-    assert "unchanged since call 2" in result2
-
-
-def test_repeatlog_sync_keeps_all_when_all_present():
+def test_repeatlog_forget_call_keeps_other_calls():
     from sa_home_devlab.agent.readstate import RepeatLog
     log = RepeatLog()
     log.check("src/a.py", "abc123", 1, 50, 1)
     log.check("src/a.py", "abc123", 51, 100, 2)
-    log.sync([1, 2])
-    result = log.check("src/a.py", "abc123", 1, 50, 3)
-    assert "unchanged since call 1" in result
+    log.forget_call(1)
+    assert log.check("src/a.py", "abc123", 1, 50, 3) == ""
+    assert "unchanged since call 2" in log.check("src/a.py", "abc123", 51, 100, 4)
 
 
-def test_repeatlog_sync_empty_removes_all():
+def test_repeatlog_check_reports_newest_covering_call():
     from sa_home_devlab.agent.readstate import RepeatLog
     log = RepeatLog()
     log.check("src/a.py", "abc123", 1, 50, 1)
-    log.sync([])
-    result = log.check("src/a.py", "abc123", 1, 50, 2)
-    assert result == ""
+    log.check("src/a.py", "abc123", 51, 100, 2)
+    assert "unchanged since call 2" in log.check("src/a.py", "abc123", 1, 100, 3)
+
+
+def test_repeatlog_reset_removes_spans_of_all_files():
+    from sa_home_devlab.agent.readstate import RepeatLog
+    log = RepeatLog()
+    log.check("src/a.py", "abc123", 1, 50, 1)
+    log.check("src/b.py", "def456", 1, 50, 1)
+    log.reset()
+    assert log.check("src/a.py", "abc123", 1, 50, 2) == ""
+    assert log.check("src/b.py", "def456", 1, 50, 2) == ""
 
 
 def test_unchanged_note_constant_format():
@@ -143,13 +143,14 @@ def test_spec_has_draft_path_field():
     assert hasattr(spec, "draft_path")
 
 
-def test_toolbox_has_sync_reads_method():
+def test_toolbox_has_reset_reads_method():
     from sa_home_devlab.agent.tools import ToolBox
-    assert hasattr(ToolBox, "sync_reads")
+    assert hasattr(ToolBox, "reset_reads")
+    assert not hasattr(ToolBox, "sync_reads")
 
 
-def test_read_tool_end_line_less_than_start_line_raises_tool_error(tmp_path):
-    from sa_home_devlab.agent.sandbox import Sandbox
+def test_read_tool_rejects_start_line_beyond_file(tmp_path):
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox, ToolError
 
@@ -157,15 +158,14 @@ def test_read_tool_end_line_less_than_start_line_raises_tool_error(tmp_path):
     target.parent.mkdir(parents=True)
     target.write_text("line1\nline2\nline3\n")
 
-    sandbox = Sandbox(tmp_path)
-    spec = AgentSpec()
-    tools = ToolBox(sandbox, spec)
+    tools = ToolBox(LocalSandbox(tmp_path), AgentSpec())
 
-    import asyncio
-    with pytest.raises(ToolError, match="end_line.*start_line"):
-        asyncio.run(tools.call("read_file", {"path": "src/a.py", "start_line": 3, "end_line": 1}))
+    with pytest.raises(ToolError, match="только 3 строк"):
+        asyncio.run(tools.call("read_file", {"path": "src/a.py", "start_line": 9}))
 
 
-def test_task_paths_module_exists():
-    from sa_home_devlab.agent.task_paths import task_paths
-    assert callable(task_paths)
+def test_task_paths_returns_backticked_paths_after_mark():
+    from sa_home_devlab.agent.markup import task_paths
+
+    task = "**Менять можно только** `src/a.py`, `tests/test_a.py:12`.\nСвободно читай всё."
+    assert task_paths(task) == ("src/a.py", "tests/test_a.py")

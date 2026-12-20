@@ -209,23 +209,26 @@ def test_spend_extend_increments():
     assert spend.extensions == 2
 
 
-def test_finish_guard_check_method_exists():
+def test_finish_guard_verify_methods_exist():
     from sa_home_devlab.agent.guard import FinishGuard
 
-    assert hasattr(FinishGuard, "check")
+    assert hasattr(FinishGuard, "verify")
+    assert hasattr(FinishGuard, "verify_green")
+    assert hasattr(FinishGuard, "verify_summary")
+    assert not hasattr(FinishGuard, "check")
 
 
-def test_agent_loop_has_run_and_status():
-    from sa_home_devlab.agent.loop import AgentLoop
+def test_agent_loop_runs_and_reports_status_in_result():
+    from sa_home_devlab.agent.loop import AgentLoop, AgentResult
 
     assert hasattr(AgentLoop, "run")
-    assert hasattr(AgentLoop, "status")
+    assert "status" in AgentResult.__dataclass_fields__
 
 
 def test_loop_finish_returns_finished_status(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
     from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
@@ -233,8 +236,8 @@ def test_loop_finish_returns_finished_status(tmp_path):
     model = ScriptedModel(
         _make_reply(tool_calls=[_make_tool_call("finish", {"summary": "готово"})]),
     )
-    sandbox = Sandbox(tmp_path)
-    spec = AgentSpec(test_argv=None, diff_prefixes=("src/",))
+    sandbox = LocalSandbox(tmp_path, baseline={})
+    spec = AgentSpec(diff_prefixes=("src/",))
     tools = ToolBox(sandbox, spec)
     guard = FinishGuard(sandbox, spec)
     loop = AgentLoop(model, tools, guard, AgentLimits(max_steps=10))
@@ -247,14 +250,14 @@ def test_loop_finish_returns_finished_status(tmp_path):
 def test_loop_max_steps_crane(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
     from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus, Crane
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
     _setup_files(tmp_path)
     model = ScriptedModel(*[_make_reply(content="работаю", tokens_in=10, tokens_out=5) for _ in range(5)])
-    sandbox = Sandbox(tmp_path)
-    spec = AgentSpec(test_argv=None, diff_prefixes=("src/",))
+    sandbox = LocalSandbox(tmp_path, baseline={})
+    spec = AgentSpec(diff_prefixes=("src/",))
     tools = ToolBox(sandbox, spec)
     guard = FinishGuard(sandbox, spec)
     loop = AgentLoop(model, tools, guard, AgentLimits(max_steps=2, max_idle_replies=10))
@@ -266,7 +269,7 @@ def test_loop_max_steps_crane(tmp_path):
 def test_loop_ask_owner_parks(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
     from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
@@ -274,8 +277,8 @@ def test_loop_ask_owner_parks(tmp_path):
     model = ScriptedModel(
         _make_reply(tool_calls=[_make_tool_call("ask_owner", {"question": "какой путь?"})]),
     )
-    sandbox = Sandbox(tmp_path)
-    spec = AgentSpec(test_argv=None, diff_prefixes=("src/",))
+    sandbox = LocalSandbox(tmp_path, baseline={})
+    spec = AgentSpec(diff_prefixes=("src/",))
     tools = ToolBox(sandbox, spec)
     guard = FinishGuard(sandbox, spec)
     loop = AgentLoop(model, tools, guard, AgentLimits(max_steps=10))
@@ -289,7 +292,7 @@ def test_loop_model_error_returns_model_failed(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
     from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus
     from sa_home_devlab.agent.model import ModelError
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
@@ -299,8 +302,8 @@ def test_loop_model_error_returns_model_failed(tmp_path):
         async def complete(self, messages, tools, *, extra=None):
             raise ModelError("сервер упал")
 
-    sandbox = Sandbox(tmp_path)
-    spec = AgentSpec(test_argv=None, diff_prefixes=("src/",))
+    sandbox = LocalSandbox(tmp_path, baseline={})
+    spec = AgentSpec(diff_prefixes=("src/",))
     tools = ToolBox(sandbox, spec)
     guard = FinishGuard(sandbox, spec)
     loop = AgentLoop(FailModel(), tools, guard, AgentLimits(max_steps=10))
@@ -312,14 +315,14 @@ def test_loop_model_error_returns_model_failed(tmp_path):
 def test_loop_idle_replies_stuck(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
     from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
     _setup_files(tmp_path)
     model = ScriptedModel(*[_make_reply(content="думаю") for _ in range(5)])
-    sandbox = Sandbox(tmp_path)
-    spec = AgentSpec(test_argv=None, diff_prefixes=("src/",))
+    sandbox = LocalSandbox(tmp_path, baseline={})
+    spec = AgentSpec(diff_prefixes=("src/",))
     tools = ToolBox(sandbox, spec)
     guard = FinishGuard(sandbox, spec)
     loop = AgentLoop(model, tools, guard, AgentLimits(max_steps=10, max_idle_replies=2))
@@ -330,14 +333,14 @@ def test_loop_idle_replies_stuck(tmp_path):
 def test_loop_spend_meter_triggers_cost_crane(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
     from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus, Crane
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
     _setup_files(tmp_path)
     model = ScriptedModel(*[_make_reply(content="работаю", tokens_in=10, tokens_out=5) for _ in range(5)])
-    sandbox = Sandbox(tmp_path)
-    spec = AgentSpec(test_argv=None, diff_prefixes=("src/",))
+    sandbox = LocalSandbox(tmp_path, baseline={})
+    spec = AgentSpec(diff_prefixes=("src/",))
     tools = ToolBox(sandbox, spec)
     guard = FinishGuard(sandbox, spec)
     loop = AgentLoop(
@@ -355,14 +358,14 @@ def test_loop_spend_meter_triggers_cost_crane(tmp_path):
 def test_loop_park_callback_stops(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
     from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus, Crane
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
     _setup_files(tmp_path)
     model = ScriptedModel(_make_reply(content="работаю"))
-    sandbox = Sandbox(tmp_path)
-    spec = AgentSpec(test_argv=None, diff_prefixes=("src/",))
+    sandbox = LocalSandbox(tmp_path, baseline={})
+    spec = AgentSpec(diff_prefixes=("src/",))
     tools = ToolBox(sandbox, spec)
     guard = FinishGuard(sandbox, spec)
     loop = AgentLoop(
@@ -380,7 +383,7 @@ def test_loop_park_callback_stops(tmp_path):
 def test_loop_edit_then_finish(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
     from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
@@ -393,8 +396,8 @@ def test_loop_edit_then_finish(tmp_path):
         _make_reply(tool_calls=[edit_call]),
         _make_reply(tool_calls=[finish_call]),
     )
-    sandbox = Sandbox(tmp_path)
-    spec = AgentSpec(test_argv=None, diff_prefixes=("src/",))
+    sandbox = LocalSandbox(tmp_path, baseline={})
+    spec = AgentSpec(diff_prefixes=("src/",))
     tools = ToolBox(sandbox, spec)
     guard = FinishGuard(sandbox, spec)
     loop = AgentLoop(model, tools, guard, AgentLimits(max_steps=10))
@@ -408,14 +411,14 @@ def test_loop_edit_then_finish(tmp_path):
 def test_loop_tokens_crane(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
     from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus, Crane
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
     _setup_files(tmp_path)
     model = ScriptedModel(*[_make_reply(content="работаю", tokens_in=500, tokens_out=200) for _ in range(5)])
-    sandbox = Sandbox(tmp_path)
-    spec = AgentSpec(test_argv=None, diff_prefixes=("src/",))
+    sandbox = LocalSandbox(tmp_path, baseline={})
+    spec = AgentSpec(diff_prefixes=("src/",))
     tools = ToolBox(sandbox, spec)
     guard = FinishGuard(sandbox, spec)
     loop = AgentLoop(
@@ -432,7 +435,7 @@ def test_loop_tokens_crane(tmp_path):
 def test_loop_tracks_tokens_in_result(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
     from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus
-    from sa_home_devlab.agent.sandbox import Sandbox
+    from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
 
@@ -440,8 +443,8 @@ def test_loop_tracks_tokens_in_result(tmp_path):
     model = ScriptedModel(
         _make_reply(tool_calls=[_make_tool_call("finish", {"summary": "ок"})], tokens_in=100, tokens_out=50),
     )
-    sandbox = Sandbox(tmp_path)
-    spec = AgentSpec(test_argv=None, diff_prefixes=("src/",))
+    sandbox = LocalSandbox(tmp_path, baseline={})
+    spec = AgentSpec(diff_prefixes=("src/",))
     tools = ToolBox(sandbox, spec)
     guard = FinishGuard(sandbox, spec)
     loop = AgentLoop(model, tools, guard, AgentLimits(max_steps=10))

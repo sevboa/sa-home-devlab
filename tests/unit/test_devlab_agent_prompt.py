@@ -8,55 +8,30 @@ def test_prompt_module_exists():
     assert callable(build_system)
 
 
-def test_prompt_build_system_reads_content_by_key(tmp_path):
+def test_prompt_build_system_joins_intro_and_rules():
     from sa_home_devlab.agent.prompt import build_system
 
-    content_dir = tmp_path / "content"
-    prompts_dir = content_dir / "devlab" / "prompts"
-    prompts_dir.mkdir(parents=True)
-    (prompts_dir / "system.md").write_text("базовый промпт")
-    (prompts_dir / "style_cb_v3.md").write_text("дополнение cb_v3")
-
-    result = build_system("cb_v3", content_dir=content_dir)
-    assert "базовый промпт" in result
-    assert "дополнение cb_v3" in result
+    result = build_system([("правила.md", "правила проекта")])
+    assert "<plain/intro>" in result
+    assert "=== правила.md ===" in result
+    assert "правила проекта" in result
 
 
-def test_prompt_build_system_style_cb_v1(tmp_path):
+def test_prompt_build_system_code_mode_uses_code_folder():
     from sa_home_devlab.agent.prompt import build_system
 
-    content_dir = tmp_path / "content"
-    prompts_dir = content_dir / "devlab" / "prompts"
-    prompts_dir.mkdir(parents=True)
-    (prompts_dir / "system.md").write_text("базовый промпт")
-    (prompts_dir / "style_cb_v1.md").write_text("дополнение cb_v1")
-
-    result = build_system("cb_v1", content_dir=content_dir)
-    assert "базовый промпт" in result
-    assert "дополнение cb_v1" in result
+    result = build_system((), model="claude-x", commands=("ruff check",), code_mode=True)
+    assert "<code/ru/r1-intro>" in result
+    assert "<code/ru/setting>" in result
 
 
-def test_prompt_build_system_missing_style_file_still_returns_base(tmp_path):
+def test_prompt_build_system_without_connected_texts_raises():
     from sa_home_devlab.agent.prompt import build_system
+    from sa_home_devlab.agent.prompt_texts import PromptTextsMissing, use_prompt_texts
 
-    content_dir = tmp_path / "content"
-    prompts_dir = content_dir / "devlab" / "prompts"
-    prompts_dir.mkdir(parents=True)
-    (prompts_dir / "system.md").write_text("базовый промпт")
-
-    result = build_system("nonexistent", content_dir=content_dir)
-    assert "базовый промпт" in result
-
-
-def test_prompt_build_system_missing_system_file_raises(tmp_path):
-    from sa_home_devlab.agent.prompt import build_system
-
-    content_dir = tmp_path / "content"
-    prompts_dir = content_dir / "devlab" / "prompts"
-    prompts_dir.mkdir(parents=True)
-
-    with pytest.raises(FileNotFoundError):
-        build_system("cb_v3", content_dir=content_dir)
+    use_prompt_texts(None)
+    with pytest.raises(PromptTextsMissing):
+        build_system(())
 
 
 def test_prompt_style_constants():
@@ -82,26 +57,27 @@ def test_context_module_exists():
 def test_context_fold_old_results_empty_messages():
     from sa_home_devlab.agent.context import fold_old_results
 
-    result = fold_old_results([], budget_tokens=1000)
-    assert isinstance(result, list)
-    assert len(result) == 0
+    messages = []
+    tokens = fold_old_results(messages, budget_tokens=1000, keep_recent=0)
+    assert isinstance(tokens, int)
+    assert messages == []
 
 
 def test_context_fold_old_results_short_conversation_unchanged():
-    from sa_home_devlab.agent.context import fold_old_results
+    from sa_home_devlab.agent.context import estimate_tokens, fold_old_results
 
     messages = [
         {"role": "user", "content": "привет"},
         {"role": "assistant", "content": "привет!"},
     ]
-    result = fold_old_results(messages, budget_tokens=10000)
-    assert len(result) == 2
-    assert result[0]["content"] == "привет"
-    assert result[1]["content"] == "привет!"
+    tokens = fold_old_results(messages, budget_tokens=10000, keep_recent=0)
+    assert tokens == estimate_tokens(messages)
+    assert messages[0]["content"] == "привет"
+    assert messages[1]["content"] == "привет!"
 
 
 def test_context_fold_old_results_folds_old_tool_outputs():
-    from sa_home_devlab.agent.context import fold_old_results
+    from sa_home_devlab.agent.context import FOLDED_OUTPUT_PREFIX, fold_old_results
 
     messages = [
         {"role": "system", "content": "система"},
@@ -114,23 +90,28 @@ def test_context_fold_old_results_folds_old_tool_outputs():
         {"role": "user", "content": "дальше"},
         {"role": "assistant", "content": "ок"},
     ]
-    result = fold_old_results(messages, budget_tokens=100)
-    assert len(result) <= len(messages)
+    fold_old_results(messages, budget_tokens=1500, keep_recent=0)
+    assert messages[3]["content"].startswith(FOLDED_OUTPUT_PREFIX)
 
 
 def test_context_fold_old_results_preserves_recent():
-    from sa_home_devlab.agent.context import fold_old_results
+    from sa_home_devlab.agent.context import FOLDED_OUTPUT_PREFIX, fold_old_results
 
+    call = {"id": "1", "type": "function", "function": {"name": "read", "arguments": "{}"}}
     messages = [
         {"role": "system", "content": "система"},
         {"role": "user", "content": "задание"},
-        {"role": "assistant", "content": "ответ 1"},
-        {"role": "user", "content": "вопрос 2"},
+        {"role": "assistant", "content": "", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "1", "content": "x" * 5000},
+        {"role": "assistant", "content": "между"},
+        {"role": "assistant", "content": "", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "1", "content": "y" * 5000},
         {"role": "assistant", "content": "ответ 2"},
     ]
-    result = fold_old_results(messages, budget_tokens=10000)
-    assert result[-1]["content"] == "ответ 2"
-    assert result[-2]["content"] == "вопрос 2"
+    fold_old_results(messages, budget_tokens=2500, keep_recent=1)
+    assert messages[3]["content"].startswith(FOLDED_OUTPUT_PREFIX)
+    assert messages[6]["content"] == "y" * 5000
+    assert messages[7]["content"] == "ответ 2"
 
 
 def test_context_estimate_tokens():
@@ -155,15 +136,14 @@ def test_notes_module_exists():
     assert AgentNotes is not None
 
 
-def test_notes_agent_notes_add_and_get(tmp_path):
+def test_notes_agent_notes_add_and_read(tmp_path):
     from sa_home_devlab.agent.notes import AgentNotes
 
     notes_path = tmp_path / "notes.md"
     notes = AgentNotes(notes_path)
     result = notes.add("первая заметка")
     assert result is None
-    text = notes.get()
-    assert "первая заметка" in text
+    assert "первая заметка" in notes.text()
 
 
 def test_notes_agent_notes_add_multiple(tmp_path):
@@ -173,7 +153,7 @@ def test_notes_agent_notes_add_multiple(tmp_path):
     notes = AgentNotes(notes_path)
     notes.add("заметка 1")
     notes.add("заметка 2")
-    text = notes.get()
+    text = notes.text()
     assert "заметка 1" in text
     assert "заметка 2" in text
 
@@ -203,7 +183,7 @@ def test_notes_agent_notes_replace(tmp_path):
     notes = AgentNotes(notes_path)
     notes.add("старая заметка")
     notes.replace("новая заметка")
-    text = notes.get()
+    text = notes.text()
     assert "новая заметка" in text
     assert "старая заметка" not in text
 
@@ -224,7 +204,7 @@ def test_notes_agent_notes_block(tmp_path):
     notes_path = tmp_path / "notes.md"
     notes = AgentNotes(notes_path)
     notes.add("важная информация")
-    block = notes.block()
+    block = notes.block_text()
     assert "важная информация" in block
 
 
@@ -248,7 +228,7 @@ def test_notes_agent_notes_persistence(tmp_path):
     notes1.add("сохранённая заметка")
 
     notes2 = AgentNotes(notes_path)
-    text = notes2.get()
+    text = notes2.text()
     assert "сохранённая заметка" in text
 
 

@@ -14,6 +14,7 @@ from sa_home_devlab.db.connection import Database
 from sa_home_devlab.hub import epics, queue, repos
 from sa_home_devlab.hub.epics import HubEpics
 from sa_home_devlab.hub.errors import HubError
+from sa_home_devlab.hub.poll_memory import PollMemory
 from sa_home_devlab.utils.clock import utc_now
 
 HUB_DB_NAME = "hub.sqlite"
@@ -102,6 +103,7 @@ class HubStore:
             self._db, self.logs_root, self.git_root, bench_windows, emitter=emitter
         )
         self.epics = HubEpics(self._db, self.queue, self.git_root)
+        self.poll_memory = PollMemory()
 
     async def open(self) -> None:
         await self._db.open()

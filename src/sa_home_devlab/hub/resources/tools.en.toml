@@ -240,13 +240,13 @@ limit = "How many jobs to return, default $list_default, at most $list_max."
 offset = "How many newest jobs to skip, default 0."
 
 [tools.devlab_status]
-description = "Details of your job, including task.md. A job in waiting_owner has the question field: the agent's question, answer it with devlab_answer; a failed job has the reason field. A test job has the result field: the test outcome (as from devlab_test), null until the job finishes."
+description = "Details of your job, including task.md. A job in waiting_owner has the question field: the agent's question, answer it with devlab_answer; a failed job has the reason field. A test job has the result field: the test outcome (as from devlab_test), null until the job finishes. If the reply has unchanged: true, nothing changed since your previous identical call: do not poll again, wait for an event or end your reply."
 
 [tools.devlab_status.params]
 id = "Job number from devlab_submit or devlab_test."
 
 [tools.devlab_inbox]
-description = "Agent messages about your jobs: $inbox_kinds. By default only unread ones, oldest first, and the reply marks them read, so the next call returns only newer ones. History: unread=false with job_id and/or after/before. Test logs are not included: use devlab_status or devlab_test_log. A question does not need the inbox: devlab_status and devlab_list show it."
+description = "Agent messages about your jobs: $inbox_kinds. By default only unread ones, oldest first, and the reply marks them read, so the next call returns only newer ones. History: unread=false with job_id and/or after/before. Test logs are not included: use devlab_status or devlab_test_log. A question does not need the inbox: devlab_status and devlab_list show it. If the reply has unchanged: true, nothing new has arrived since your previous identical call: do not poll again, wait for an event or end your reply."
 
 [tools.devlab_inbox.params]
 job_id = "Only messages of this job."

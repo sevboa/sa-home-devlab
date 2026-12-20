@@ -11,6 +11,7 @@ CONTROL_FINISH = "finish"
 CONTROL_ASK_OWNER = "ask_owner"
 CONTROL_ORDER_TEST = "order_test"
 SCRIPT_GREP_MAX_MATCHES = 200
+SCRIPT_CODE_GRAPH_MAX_LINES = 200
 SCRIPT_GREP_MAX_FILE_BYTES = 200_000
 SCRIPT_FILENAME = "<script>"
 SCRIPT_FAILED_HEAD = "[скрипт упал]"
@@ -63,6 +64,26 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
         ("регулярное выражение Python по строкам файлов с путём от prefix; возвращает список "
         "строк «путь:n:строка» (контекст «путь-n-строка»), не больше 200; оболочки нет, срез "
         "делай в Python: grep(...)[:40], а не | head"),
+    ),
+    (
+        "definition",
+        "def definition(name: str) -> list[str]: ...",
+        ("определения name в рабочем дереве на момент вызова, строки «путь:строка: имя.модуля»; "
+        "несколько — строка «уточни: несколько определений», ни одного — «не найдено: name»"),
+    ),
+    (
+        "callers",
+        "def callers(name: str) -> list[str]: ...",
+        ("места вызова name по рабочему дереву на момент вызова: строки «путь:строка: имя "
+        "вызывающего»; вызов через чужой объект — «путь:строка: выражение.имя (possible)», "
+        "упоминание без вызова — «... (reference)»; при нуле одна строка о том, что другие репо "
+        "и динамические вызовы не проверены; не больше 200 строк"),
+    ),
+    (
+        "callees",
+        "def callees(name: str) -> list[str]: ...",
+        ("вызовы внутри определения name: строки «путь:строка: цель», все нераспозванные сводятся "
+        "в одну строку «... N нераспозванных вызовов», не больше 200 строк"),
     ),
     (
         "edit",
@@ -715,6 +736,196 @@ def _note_empty_search(pattern):
             f"[«{pattern}» не найден уже {count} раз{_resources_note()}. Имени, которого нет ни в "
             "проекте, ни в ресурсах, ещё нет: если задача его вводит, искать дальше не нужно]"
         )
+
+
+_SOURCE_ROOTS = frozenset({"src", "tests"})
+
+
+def _module_name(relative):
+    parts = relative[: -len(".py")].split("/")
+    if parts[0] in _SOURCE_ROOTS:
+        parts = parts[1:]
+    return ".".join(part for part in parts if part != "__init__")
+
+
+def _imported_names(node):
+    if isinstance(node, ast.Import):
+        return {alias.asname or alias.name: alias.name for alias in node.names}
+    found = {}
+    if isinstance(node, ast.ImportFrom) and node.module:
+        for alias in node.names:
+            if alias.name != "*":
+                found[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return found
+
+
+def _file_graph(relative, source):
+    module = _module_name(relative)
+    graph = {
+        "module": module,
+        "source": source,
+        "definitions": {},
+        "imports": {},
+        "calls": [],
+        "names": [],
+    }
+
+    def visit_call(call, owner):
+        for part in ast.iter_child_nodes(call):
+            if part is call.func and isinstance(call.func, ast.Call):
+                continue
+            visit(part, owner)
+
+    def visit(node, owner):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                qualified = f"{owner}.{child.name}" if owner else f"{module}.{child.name}"
+                graph["definitions"][qualified] = child
+                visit(child, qualified)
+            elif isinstance(child, (ast.Import, ast.ImportFrom)):
+                graph["imports"].update(_imported_names(child))
+            elif isinstance(child, ast.Call):
+                graph["calls"].append((child, owner or module))
+                visit_call(child, owner)
+            else:
+                visit(child, owner)
+
+    tree = ast.parse(source)
+    visit(tree, "")
+    graph["names"] = _name_nodes(tree, graph["calls"])
+    return graph
+
+
+def _name_nodes(tree, calls):
+    called = {id(call.func) for call, _ in calls}
+    return [
+        (node, id(node) in called)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Name, ast.Attribute))
+    ]
+
+
+_GRAPH_SKIPPED_DIRS = frozenset({"build", "dist", ".venv", "__pycache__"})
+
+
+def _code_graph():
+    for relative in _walk():
+        if not relative.endswith(".py"):
+            continue
+        if _GRAPH_SKIPPED_DIRS.intersection(relative.split("/")):
+            continue
+        try:
+            source = _text(relative)
+            graph = _file_graph(relative, source)
+        except (EditError, OSError, SyntaxError, ValueError):
+            continue
+        yield relative, graph
+
+
+def _resolve_call(graph, call, owner):
+    func = call.func
+    if isinstance(func, ast.Name):
+        imported = graph["imports"].get(func.id)
+        if imported:
+            return imported
+        own = f"{graph['module']}.{func.id}"
+        return own if own in graph["definitions"] else func.id
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+        base = func.value.id
+        if base in graph["imports"]:
+            return f"{graph['imports'][base]}.{func.attr}"
+        if base in ("self", "cls") and owner:
+            enclosing = owner.rsplit(".", 1)[0] if "." in owner else graph["module"]
+            for scope in (owner, enclosing):
+                if f"{scope}.{func.attr}" in graph["definitions"]:
+                    return f"{scope}.{func.attr}"
+    return None
+
+
+def _same_name(qualified, name):
+    return qualified == name or qualified.endswith(f".{name}")
+
+
+def _cap_graph(lines):
+    limit = _CONFIG["max_graph_lines"]
+    if len(lines) <= limit:
+        return lines
+    return lines[: limit - 1] + [f"... показаны первые {limit - 1} строк из {len(lines)}"]
+
+
+def definition(name):
+    found = [
+        f"{relative}:{node.lineno}: {qualified}"
+        for relative, graph in _code_graph()
+        for qualified, node in graph["definitions"].items()
+        if _same_name(qualified, name)
+    ]
+    found.sort()
+    if not found:
+        return [f"не найдено: {name}"]
+    capped = _cap_graph(found)
+    if len(found) > 1:
+        capped.append("уточни: несколько определений")
+    return capped
+
+
+CALLERS_INCOMPLETE = (
+    "вызовов в этом репо не найдено; другие репо и динамические вызовы не проверены"
+)
+
+
+def _source_text(graph, node):
+    return ast.get_source_segment(graph["source"], node) or ast.unparse(node)
+
+
+def _named_tail(node, name):
+    last = node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", None)
+    return last == name.rsplit(".", 1)[-1]
+
+
+def _caller_lines(relative, graph, name):
+    exact, resolved = [], set()
+    for call, owner in graph["calls"]:
+        if _same_name(_resolve_call(graph, call, owner) or "", name):
+            exact.append(f"{relative}:{call.lineno}: {owner}")
+            resolved.add(id(call.func))
+    marked = [
+        f"{relative}:{node.lineno}: {_source_text(graph, node)} "
+        f"({'possible' if called else 'reference'})"
+        for node, called in graph["names"]
+        if id(node) not in resolved and _named_tail(node, name)
+    ]
+    return exact + marked
+
+
+def callers(name):
+    found = [
+        line
+        for relative, graph in _code_graph()
+        for line in _caller_lines(relative, graph, name)
+    ]
+    if not found:
+        return [CALLERS_INCOMPLETE]
+    return _cap_graph(sorted(found))
+
+
+def callees(name):
+    found, unresolved = [], 0
+    for relative, graph in _code_graph():
+        own = [qualified for qualified in graph["definitions"] if _same_name(qualified, name)]
+        if not own:
+            continue
+        for call, owner in graph["calls"]:
+            if owner not in own and not any(owner.startswith(f"{part}.") for part in own):
+                continue
+            target = _resolve_call(graph, call, owner)
+            if target is None:
+                unresolved += 1
+            else:
+                found.append(f"{relative}:{call.lineno}: {target}")
+    if unresolved:
+        found.append(f"... {unresolved} нераспозванных вызовов")
+    return _cap_graph(sorted(found))
 
 
 def _draft_stats():
@@ -1475,6 +1686,7 @@ def worker_argv(config: dict[str, object], python: str = "python") -> list[str]:
         "host_closed": HOST_CLOSED,
         "max_bytes": SCRIPT_GREP_MAX_FILE_BYTES,
         "max_matches": SCRIPT_GREP_MAX_MATCHES,
+        "max_graph_lines": SCRIPT_CODE_GRAPH_MAX_LINES,
         "ask_denied": ASK_OWNER_DENIED if config.get("expect_red") else "",
         "base_test_note": BASE_TEST_NOTE_RED if config.get("expect_red") else "",
         "names": [name for name, _, _ in SCRIPT_API]

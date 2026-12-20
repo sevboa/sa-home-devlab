@@ -65,6 +65,26 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         "there is no shell, so slice in Python: grep(...)[:40], not | head"),
     ),
     (
+        "definition",
+        "def definition(name: str) -> list[str]: ...",
+        ("definitions of name in the working tree at call time, lines \"path:line: qualified "
+        "name\"; several - the line \"уточни: несколько определений\", none - \"не найдено: name\""),
+    ),
+    (
+        "callers",
+        "def callers(name: str) -> list[str]: ...",
+        ("call sites of name over the working tree at call time: lines \"path:line: name of the "
+        "caller\"; a call through another object gives \"path:line: expression.name (possible)\", "
+        "a mention without a call gives \"... (reference)\"; when nothing is found, one line says "
+        "that other repos and dynamic calls are not checked; at most 200 lines"),
+    ),
+    (
+        "callees",
+        "def callees(name: str) -> list[str]: ...",
+        ("calls inside the definition of name: lines \"path:line: target\", all unrecognised ones "
+        "are summed into a single line \"... N нераспозванных вызовов\", at most 200 lines"),
+    ),
+    (
         "edit",
         "def edit(path: str, old: str, new: str) -> None: ...",
         ("replace the single occurrence of old with new in the file at once; 0 or more than 1 "
