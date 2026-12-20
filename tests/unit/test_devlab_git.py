@@ -125,6 +125,20 @@ def test_hook_script_calls_shared_module():
     assert "'/opt/my python/bin/python' -m sa_home_devlab.hub.refpolicy" in script
 
 
+@pytest.mark.parametrize("old_hook", [None, "#!/bin/sh\nexec /gone/python -m old.refpolicy\n"])
+def test_refresh_hooks_rewrites_stale_or_missing_hooks(tmp_path, old_hook):
+    hooks = tmp_path / f"stale{protocol.GIT_REPO_SUFFIX}" / "hooks"
+    hooks.mkdir(parents=True)
+    if old_hook is not None:
+        (hooks / repos.HOOK_NAME).write_text(old_hook)
+    current = tmp_path / f"current{protocol.GIT_REPO_SUFFIX}" / "hooks"
+    current.mkdir(parents=True)
+    repos.install_hook(current.parent, "/venv/bin/python")
+    refreshed = repos.refresh_hooks(tmp_path, "/venv/bin/python")
+    assert refreshed == [f"stale{protocol.GIT_REPO_SUFFIX}"]
+    assert (hooks / repos.HOOK_NAME).read_text() == repos.hook_script("/venv/bin/python")
+
+
 @pytest.mark.parametrize("name", ["", "../x", "a/b", "A", "a.b", "-x", "x y"])
 async def test_add_project_rejects_bad_names(store, name):
     with pytest.raises(HubError):

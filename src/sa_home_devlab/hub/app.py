@@ -13,7 +13,7 @@ from sa_home_node.wake.peers import MemoryWakeCache
 
 from sa_home_devlab import protocol
 from sa_home_devlab.address import resolve_bind_address
-from sa_home_devlab.hub import connect_http, executor_api, git_http, mcp_http
+from sa_home_devlab.hub import connect_http, executor_api, git_http, mcp_http, repos
 from sa_home_devlab.hub.http import build_app
 from sa_home_devlab.hub.nodes import NodeDirectory, SwarmNodes
 from sa_home_devlab.hub.queue import HubQueue
@@ -115,6 +115,9 @@ async def run_hub(ctx) -> None:
     emitter = _ServerEmitter()
     store = HubStore(cfg.data_dir, cfg.bench_windows, emitter=emitter)
     await store.open()
+    refreshed_hooks = repos.refresh_hooks(store.git_root)
+    if refreshed_hooks:
+        log.warning("Хуки pre-receive переписаны под текущий python: %s", ", ".join(refreshed_hooks))
     await store.epics.resume_all()
     node_link = None
     if ctx.node_socket:

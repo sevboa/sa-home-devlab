@@ -41,6 +41,17 @@ def install_hook(repo: Path, python: str = sys.executable) -> None:
     hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+def refresh_hooks(git_root: Path, python: str = sys.executable) -> list[str]:
+    expected = hook_script(python)
+    refreshed = []
+    for repo in sorted(git_root.glob(f"*{protocol.GIT_REPO_SUFFIX}")):
+        hook = repo / "hooks" / HOOK_NAME
+        if not hook.exists() or hook.read_text() != expected:
+            install_hook(repo, python)
+            refreshed.append(repo.name)
+    return refreshed
+
+
 async def _git(*argv: str) -> None:
     result = await run(["git", *argv], timeout=GIT_TIMEOUT_S)
     if result.returncode != 0:
