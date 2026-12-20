@@ -77,7 +77,8 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
         ("места вызова name по рабочему дереву на момент вызова: строки «путь:строка: имя "
         "вызывающего»; вызов через чужой объект — «путь:строка: выражение.имя (possible)», "
         "упоминание без вызова — «... (reference)»; при нуле одна строка о том, что другие репо "
-        "и динамические вызовы не проверены; не больше 200 строк"),
+        "и динамические вызовы не проверены; несколько определений name — в конце строка "
+        "«уточни…», тогда передай имя с модулем; не больше 200 строк"),
     ),
     (
         "callees",
@@ -748,19 +749,34 @@ def _module_name(relative):
     return ".".join(part for part in parts if part != "__init__")
 
 
-def _imported_names(node):
+def _import_origin(node, package):
+    if not node.level:
+        return node.module
+    parts = package.split(".") if package else []
+    if node.level - 1 > len(parts):
+        return None
+    base = parts[: len(parts) - (node.level - 1)]
+    return ".".join([*base, node.module] if node.module else base)
+
+
+def _imported_names(node, package):
     if isinstance(node, ast.Import):
         return {alias.asname or alias.name: alias.name for alias in node.names}
     found = {}
-    if isinstance(node, ast.ImportFrom) and node.module:
-        for alias in node.names:
-            if alias.name != "*":
-                found[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    if not isinstance(node, ast.ImportFrom):
+        return found
+    origin = _import_origin(node, package)
+    if origin is None:
+        return found
+    for alias in node.names:
+        if alias.name != "*":
+            found[alias.asname or alias.name] = ".".join(filter(None, (origin, alias.name)))
     return found
 
 
 def _file_graph(relative, source):
     module = _module_name(relative)
+    package = module if relative.endswith("__init__.py") else module.rpartition(".")[0]
     graph = {
         "module": module,
         "source": source,
@@ -783,7 +799,7 @@ def _file_graph(relative, source):
                 graph["definitions"][qualified] = child
                 visit(child, qualified)
             elif isinstance(child, (ast.Import, ast.ImportFrom)):
-                graph["imports"].update(_imported_names(child))
+                graph["imports"].update(_imported_names(child, package))
             elif isinstance(child, ast.Call):
                 graph["calls"].append((child, owner or module))
                 visit_call(child, owner)
@@ -805,40 +821,66 @@ def _name_nodes(tree, calls):
     ]
 
 
-_GRAPH_SKIPPED_DIRS = frozenset({"build", "dist", ".venv", "__pycache__"})
+_GRAPH_SKIPPED_DIRS = frozenset({"build", "dist", "__pycache__"})
+_GRAPH_CACHE = {}
+
+
+def _skipped_for_graph(relative):
+    folders = relative.split("/")[:-1]
+    return any(folder in _GRAPH_SKIPPED_DIRS or folder.startswith(".") for folder in folders)
+
+
+def _cached_graph(relative):
+    source = _text(relative)
+    cached = _GRAPH_CACHE.get(relative)
+    if cached is not None and cached[0] == source:
+        return cached[1]
+    graph = _file_graph(relative, source)
+    _GRAPH_CACHE[relative] = (source, graph)
+    return graph
 
 
 def _code_graph():
     for relative in _walk():
-        if not relative.endswith(".py"):
-            continue
-        if _GRAPH_SKIPPED_DIRS.intersection(relative.split("/")):
+        if not relative.endswith(".py") or _skipped_for_graph(relative):
             continue
         try:
-            source = _text(relative)
-            graph = _file_graph(relative, source)
+            graph = _cached_graph(relative)
         except (EditError, OSError, SyntaxError, ValueError):
             continue
         yield relative, graph
 
 
-def _resolve_call(graph, call, owner):
-    func = call.func
-    if isinstance(func, ast.Name):
-        imported = graph["imports"].get(func.id)
+def _resolve_target(graph, target, owner):
+    if isinstance(target, ast.Name):
+        imported = graph["imports"].get(target.id)
         if imported:
             return imported
-        own = f"{graph['module']}.{func.id}"
-        return own if own in graph["definitions"] else func.id
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        base = func.value.id
+        own = f"{graph['module']}.{target.id}"
+        return own if own in graph["definitions"] else target.id
+    if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
+        base = target.value.id
         if base in graph["imports"]:
-            return f"{graph['imports'][base]}.{func.attr}"
+            return f"{graph['imports'][base]}.{target.attr}"
         if base in ("self", "cls") and owner:
             enclosing = owner.rsplit(".", 1)[0] if "." in owner else graph["module"]
             for scope in (owner, enclosing):
-                if f"{scope}.{func.attr}" in graph["definitions"]:
-                    return f"{scope}.{func.attr}"
+                if f"{scope}.{target.attr}" in graph["definitions"]:
+                    return f"{scope}.{target.attr}"
+    return None
+
+
+def _dotted_match(left, right):
+    return left == right or left.endswith(f".{right}") or right.endswith(f".{left}")
+
+
+def _target_matches(target, name):
+    if target is None:
+        return None
+    if "." in target:
+        return _dotted_match(target, name)
+    if "." not in name:
+        return target == name
     return None
 
 
@@ -884,29 +926,41 @@ def _named_tail(node, name):
 
 
 def _caller_lines(relative, graph, name):
-    exact, resolved = [], set()
+    exact, settled = [], set()
     for call, owner in graph["calls"]:
-        if _same_name(_resolve_call(graph, call, owner) or "", name):
+        matches = _target_matches(_resolve_target(graph, call.func, owner), name)
+        if matches is None:
+            continue
+        settled.add(id(call.func))
+        if matches:
             exact.append(f"{relative}:{call.lineno}: {owner}")
-            resolved.add(id(call.func))
-    marked = [
-        f"{relative}:{node.lineno}: {_source_text(graph, node)} "
-        f"({'possible' if called else 'reference'})"
-        for node, called in graph["names"]
-        if id(node) not in resolved and _named_tail(node, name)
-    ]
+    marked = []
+    for node, called in graph["names"]:
+        if id(node) in settled or not _named_tail(node, name):
+            continue
+        if not called and _target_matches(_resolve_target(graph, node, None), name) is False:
+            continue
+        label = "possible" if called else "reference"
+        marked.append(f"{relative}:{node.lineno}: {_source_text(graph, node)} ({label})")
     return exact + marked
 
 
+def _callers_several_definitions(name):
+    return (
+        f"уточни: несколько определений {name}, строки выше смешивают их вызовы; "
+        "передай имя с модулем, например пакет.модуль.имя"
+    )
+
+
 def callers(name):
-    found = [
-        line
-        for relative, graph in _code_graph()
-        for line in _caller_lines(relative, graph, name)
-    ]
-    if not found:
-        return [CALLERS_INCOMPLETE]
-    return _cap_graph(sorted(found))
+    found, definitions = [], 0
+    for relative, graph in _code_graph():
+        definitions += sum(1 for qualified in graph["definitions"] if _same_name(qualified, name))
+        found.extend(_caller_lines(relative, graph, name))
+    lines = _cap_graph(sorted(found)) if found else [CALLERS_INCOMPLETE]
+    if definitions > 1:
+        lines.append(_callers_several_definitions(name))
+    return lines
 
 
 def callees(name):
@@ -918,7 +972,7 @@ def callees(name):
         for call, owner in graph["calls"]:
             if owner not in own and not any(owner.startswith(f"{part}.") for part in own):
                 continue
-            target = _resolve_call(graph, call, owner)
+            target = _resolve_target(graph, call.func, owner)
             if target is None:
                 unresolved += 1
             else:

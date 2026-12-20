@@ -146,7 +146,7 @@ async def test_callers_without_any_hit_says_which_calls_are_not_covered(project)
     )
 
 
-async def test_code_graph_walk_skips_built_and_virtualenv_trees(project):
+async def test_code_graph_walk_skips_built_virtualenv_and_hidden_trees(project):
     (project / "build").mkdir()
     (project / "build" / "gen.py").write_text("def generated():\n    alpha()\n")
     (project / "dist").mkdir()
@@ -155,6 +155,8 @@ async def test_code_graph_walk_skips_built_and_virtualenv_trees(project):
     (project / ".venv" / "lib.py").write_text(
         "from a import alpha\n\n\ndef lib():\n    alpha()\n"
     )
+    (project / ".claude" / "worktrees" / "copy" / "src").mkdir(parents=True)
+    (project / ".claude" / "worktrees" / "copy" / "src" / "a.py").write_text("def old():\n    alpha()\n")
     (project / "src" / "__pycache__").mkdir()
     (project / "src" / "__pycache__" / "a.py").write_text("def stale():\n    alpha()\n")
     run = await run_script(project, "print(chr(10).join(callers('alpha')))")
@@ -185,6 +187,7 @@ async def test_callers_sees_a_file_written_in_the_same_run(project):
 
 async def test_callers_sees_an_edit_of_the_same_run(project):
     code = (
+        "callers('alpha')\n"
         "edit('src/a.py', 'class Widget:', 'def other():' + chr(10) + '    alpha()'"
         " + chr(10) + chr(10) + chr(10) + 'class Widget:')\n"
         "print(chr(10).join(callers('alpha')))"
@@ -198,6 +201,69 @@ async def test_callers_sees_an_edit_of_the_same_run(project):
             "src/b.py:5: b.use",
         ]
     )
+
+
+NORMALIZE_SOURCE = "def normalize(value):\n    return value\n"
+SERVICE_SOURCE = (
+    "from ..people import claims as people_claims\n"
+    "from ..people.claims import normalize\n"
+    "\n"
+    "\n"
+    "def claim(value):\n"
+    "    people_claims.normalize(value)\n"
+    "    return normalize(value)\n"
+)
+
+
+@pytest.fixture
+def twin_project(project):
+    for package in ("pkg", "pkg/graph", "pkg/people"):
+        (project / "src" / package).mkdir()
+        (project / "src" / package / "__init__.py").write_text("")
+    (project / "src" / "pkg" / "graph" / "people.py").write_text(NORMALIZE_SOURCE)
+    (project / "src" / "pkg" / "people" / "claims.py").write_text(NORMALIZE_SOURCE)
+    (project / "src" / "pkg" / "graph" / "service.py").write_text(SERVICE_SOURCE)
+    return project
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (
+            "graph.people.normalize",
+            ["вызовов в этом репо не найдено; другие репо и динамические вызовы не проверены"],
+        ),
+        (
+            "people.claims.normalize",
+            [
+                "src/pkg/graph/service.py:6: pkg.graph.service.claim",
+                "src/pkg/graph/service.py:7: pkg.graph.service.claim",
+            ],
+        ),
+        (
+            "pkg.people.claims.normalize",
+            [
+                "src/pkg/graph/service.py:6: pkg.graph.service.claim",
+                "src/pkg/graph/service.py:7: pkg.graph.service.claim",
+            ],
+        ),
+    ],
+)
+async def test_callers_of_a_qualified_name_skip_calls_resolved_to_another_definition(
+    twin_project, name, expected
+):
+    run = await run_script(twin_project, f"print(chr(10).join(callers({name!r})))")
+    assert run.output.splitlines() == expected
+
+
+async def test_callers_of_a_name_with_several_definitions_asks_to_qualify(twin_project):
+    run = await run_script(twin_project, "print(chr(10).join(callers('normalize')))")
+    lines = run.output.splitlines()
+    assert lines[:-1] == [
+        "src/pkg/graph/service.py:6: pkg.graph.service.claim",
+        "src/pkg/graph/service.py:7: pkg.graph.service.claim",
+    ]
+    assert lines[-1].startswith("уточни: несколько определений normalize")
 
 
 async def test_code_graph_answers_are_capped_at_two_hundred_lines(project):

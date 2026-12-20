@@ -76,7 +76,8 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         ("call sites of name over the working tree at call time: lines \"path:line: name of the "
         "caller\"; a call through another object gives \"path:line: expression.name (possible)\", "
         "a mention without a call gives \"... (reference)\"; when nothing is found, one line says "
-        "that other repos and dynamic calls are not checked; at most 200 lines"),
+        "that other repos and dynamic calls are not checked; several definitions of name end with "
+        "the line \"уточни…\", then pass the name with its module; at most 200 lines"),
     ),
     (
         "callees",
