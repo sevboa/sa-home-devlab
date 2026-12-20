@@ -25,6 +25,8 @@ EXECUTE_DESCRIPTION_EN = (
     "condition in this one. finish() closes all task steps; finish() and ask_owner() end the "
     "script; step_done() is optional and does not: accepted - the script goes on, rejected - "
     "StepRejected with the reason and a stop. "
+    "Questions about code (where a name is defined, who calls it, who imports a module) go to "
+    "definition(), callers(), importers(): they parse imports and are exact; grep() is for text. "
     "Functions:\n"
 )
 EXECUTE_CODE_EN = "Python code"
@@ -84,6 +86,19 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         "def callees(name: str) -> list[str]: ...",
         ("calls inside the definition of name: lines \"path:line: target\", all unrecognised ones "
         "are summed into a single line \"... N нераспозванных вызовов\", at most 200 lines"),
+    ),
+    (
+        "importers",
+        "def importers(module: str) -> list[str]: ...",
+        ("who imports a module, a package or a name from it (a tail of the module path works too: "
+        "\"graph_memory\", \"people.claims\"): lines \"path:line: import text\", relative "
+        "imports resolved; at most 200 lines"),
+    ),
+    (
+        "imports",
+        "def imports(module: str) -> list[str]: ...",
+        ("what a module imports (module name or .py path): lines \"path:line: import text\" in "
+        "order"),
     ),
     (
         "edit",
@@ -250,7 +265,10 @@ EXECUTE_DESCRIPTION_CB_V5_EN = (
     "functions below are already defined; do not import them; they are Python functions, not "
     "tools, so call them only inside the code. One process per task: variables "
     "and imports persist between calls, as in a Jupyter kernel. You see what print() prints "
-    "and the value of the last expression. Functions:\n"
+    "and the value of the last expression. "
+    "Questions about code (where a name is defined, who calls it, who imports a module) go to "
+    "definition(), callers(), importers(): they parse imports and are exact; grep() is for text. "
+    "Functions:\n"
 )
 SCRIPT_CLIPPED_HINT_CB_V5_EN = "; print less or read a narrower range with start and end"
 SCRIPT_API_R2_EN = with_check_api(

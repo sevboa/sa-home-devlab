@@ -108,7 +108,7 @@ async def test_grep_searches_broken_pattern_as_text_and_says_so(project, style):
 )
 async def test_grep_accepts_several_paths_and_synonyms(project, style, call):
     outcome = await run(project, style, f"print(len({call}))")
-    assert outcome.text == "2"
+    assert outcome.text.splitlines()[-1] == "2"
 
 
 @pytest.mark.parametrize("style", STYLES)

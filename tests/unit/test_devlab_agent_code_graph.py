@@ -266,6 +266,51 @@ async def test_callers_of_a_name_with_several_definitions_asks_to_qualify(twin_p
     assert lines[-1].startswith("уточни: несколько определений normalize")
 
 
+@pytest.mark.parametrize(
+    ("module", "expected"),
+    [
+        (
+            "people.claims",
+            [
+                "src/pkg/graph/service.py:1: from ..people import claims as people_claims",
+                "src/pkg/graph/service.py:2: from ..people.claims import normalize",
+            ],
+        ),
+        ("pkg.graph.people", ["импортов pkg.graph.people в этом репо не найдено; другие репо и importlib не проверены"]),
+    ],
+)
+async def test_importers_list_import_statements_of_a_module(twin_project, module, expected):
+    run = await run_script(twin_project, f"print(chr(10).join(importers({module!r})))")
+    assert run.output.splitlines() == expected
+
+
+@pytest.mark.parametrize("module", ["pkg.graph.service", "src/pkg/graph/service.py"])
+async def test_imports_list_what_a_module_imports(twin_project, module):
+    run = await run_script(twin_project, f"print(chr(10).join(imports({module!r})))")
+    assert run.output.splitlines() == [
+        "src/pkg/graph/service.py:1: from ..people import claims as people_claims",
+        "src/pkg/graph/service.py:2: from ..people.claims import normalize",
+    ]
+
+
+async def test_modules_under_a_nested_src_are_named_from_their_package(project):
+    plugin = project / "plugins" / "memory" / "src" / "memory_plugin"
+    plugin.mkdir(parents=True)
+    (plugin / "service.py").write_text("def serve():\n    return 1\n")
+    run = await run_script(project, "print(chr(10).join(definition('serve')))")
+    assert run.output == "plugins/memory/src/memory_plugin/service.py:1: memory_plugin.service.serve"
+
+
+@pytest.mark.parametrize(
+    ("pattern", "hinted"),
+    [("alpha", True), ("Widget", True), ("alpha\\(", False), ("нет_такого", False)],
+)
+async def test_grep_of_a_code_name_points_to_the_graph_once(project, pattern, hinted):
+    code = f"grep({pattern!r})\ngrep({pattern!r})"
+    run = await run_script(project, code)
+    assert run.output.count("callers(") == (1 if hinted else 0)
+
+
 async def test_code_graph_answers_are_capped_at_two_hundred_lines(project):
     code = (
         "lines = ['from a import alpha']\n"
@@ -279,9 +324,9 @@ async def test_code_graph_answers_are_capped_at_two_hundred_lines(project):
 
 
 @pytest.mark.parametrize("api", [SCRIPT_API, SCRIPT_API_EN], ids=["ru", "en"])
-def test_api_lists_the_three_code_graph_functions(api):
+def test_api_lists_the_code_graph_functions(api):
     stubs = api_stubs("", api)
-    for name in ("definition", "callers", "callees"):
+    for name in ("definition", "callers", "callees", "importers", "imports"):
         assert f"def {name}(" in stubs
 
 

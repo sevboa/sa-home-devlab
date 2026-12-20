@@ -87,6 +87,19 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
         "в одну строку «... N нераспозванных вызовов», не больше 200 строк"),
     ),
     (
+        "importers",
+        "def importers(module: str) -> list[str]: ...",
+        ("кто импортирует модуль, пакет или имя из него (хвост пути модуля тоже подходит: "
+        "\"graph_memory\", \"people.claims\"): строки «путь:строка: текст импорта», "
+        "относительные импорты разрешены; не больше 200 строк"),
+    ),
+    (
+        "imports",
+        "def imports(module: str) -> list[str]: ...",
+        ("что импортирует модуль (имя модуля или путь .py): строки «путь:строка: текст импорта» "
+        "по порядку"),
+    ),
+    (
         "edit",
         "def edit(path: str, old: str, new: str) -> None: ...",
         ("заменить в файле единственное вхождение old на new сразу; 0 или больше 1 вхождения "
@@ -255,6 +268,7 @@ _STATE = {
     "max_test_funcs": 0,
     "owned_test_files": set(),
     "empty_searches": {},
+    "graph_hints": set(),
 }
 
 
@@ -726,7 +740,22 @@ def grep(
             break
     if not found:
         _note_empty_search(pattern)
+    else:
+        _note_code_name_search(pattern)
     return found
+
+
+_CODE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+
+
+def _note_code_name_search(pattern):
+    if not _CODE_NAME.fullmatch(pattern) or pattern in _STATE["graph_hints"]:
+        return
+    _STATE["graph_hints"].add(pattern)
+    print(
+        f"[«{pattern}» похоже на имя из кода: граф разбирает импорты и находит точнее grep — "
+        f"definition({pattern!r}), callers({pattern!r}), importers({pattern!r})]"
+    )
 
 
 def _note_empty_search(pattern):
@@ -739,12 +768,11 @@ def _note_empty_search(pattern):
         )
 
 
-_SOURCE_ROOTS = frozenset({"src", "tests"})
-
-
 def _module_name(relative):
     parts = relative[: -len(".py")].split("/")
-    if parts[0] in _SOURCE_ROOTS:
+    if "src" in parts[:-1]:
+        parts = parts[len(parts) - 1 - parts[::-1].index("src") + 1 :]
+    elif parts[0] == "tests":
         parts = parts[1:]
     return ".".join(part for part in parts if part != "__init__")
 
@@ -757,6 +785,15 @@ def _import_origin(node, package):
         return None
     base = parts[: len(parts) - (node.level - 1)]
     return ".".join([*base, node.module] if node.module else base)
+
+
+def _import_origins(node, package):
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    origin = _import_origin(node, package)
+    if origin is None:
+        return []
+    return [origin, *(f"{origin}.{alias.name}" for alias in node.names if alias.name != "*")]
 
 
 def _imported_names(node, package):
@@ -784,6 +821,7 @@ def _file_graph(relative, source):
         "imports": {},
         "calls": [],
         "names": [],
+        "import_nodes": [],
     }
 
     def visit_call(call, owner):
@@ -800,6 +838,7 @@ def _file_graph(relative, source):
                 visit(child, qualified)
             elif isinstance(child, (ast.Import, ast.ImportFrom)):
                 graph["imports"].update(_imported_names(child, package))
+                graph["import_nodes"].append((child, _import_origins(child, package)))
             elif isinstance(child, ast.Call):
                 graph["calls"].append((child, owner or module))
                 visit_call(child, owner)
@@ -961,6 +1000,36 @@ def callers(name):
     if definitions > 1:
         lines.append(_callers_several_definitions(name))
     return lines
+
+
+IMPORTERS_NONE = "импортов {name} в этом репо не найдено; другие репо и importlib не проверены"
+
+
+def _imports_name(origin, name):
+    return f".{name}." in f".{origin}."
+
+
+def importers(module):
+    found = [
+        f"{relative}:{node.lineno}: {_source_text(graph, node)}"
+        for relative, graph in _code_graph()
+        if not _dotted_match(graph["module"], module)
+        for node, origins in graph["import_nodes"]
+        if any(_imports_name(origin, module) for origin in origins)
+    ]
+    if not found:
+        return [IMPORTERS_NONE.format(name=module)]
+    return _cap_graph(sorted(found))
+
+
+def imports(module):
+    found = [
+        f"{relative}:{node.lineno}: {_source_text(graph, node)}"
+        for relative, graph in _code_graph()
+        if relative == module or _dotted_match(graph["module"], module)
+        for node, _ in sorted(graph["import_nodes"], key=lambda pair: pair[0].lineno)
+    ]
+    return _cap_graph(found) if found else [f"не найдено: {module}"]
 
 
 def callees(name):
