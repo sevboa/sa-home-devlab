@@ -13,13 +13,14 @@ from collections.abc import Awaitable, Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Protocol
 
-from sa_home_devlab.config import DevlabConfig
-from sa_home_devlab.agent.sandbox import CallHandler, PipeSession, SessionReply
-from sa_home_devlab.executor.runner import RunResult
-from sa_home_devlab.models.neighbor import NeverFrozen
-from sa_home_devlab.fixups.devlab import DEVLAB_WRAPPER_PATH
 from sa_home_node import process
 from sa_home_node.process import ProcResult
+
+from sa_home_devlab.agent.sandbox import CallHandler, PipeSession, SessionReply
+from sa_home_devlab.config import DevlabConfig
+from sa_home_devlab.executor.runner import RunResult
+from sa_home_devlab.fixups.devlab import DEVLAB_WRAPPER_PATH
+from sa_home_devlab.models.neighbor import NeverFrozen
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +29,8 @@ PackFilter = Callable[[str], bool]
 
 
 class PauseClock(Protocol):
-    frozen: bool
+    @property
+    def frozen(self) -> bool: ...
 
     def frozen_total(self) -> float: ...
 

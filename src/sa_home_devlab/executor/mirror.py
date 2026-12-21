@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
 import tarfile
 from pathlib import Path
 
-from sa_home_devlab import protocol
 from sa_home_node.process import run
+
+from sa_home_devlab import protocol
 
 log = logging.getLogger(__name__)
 
@@ -104,7 +106,7 @@ class ProjectMirror:
         return [name for name in out.decode(errors="replace").split("\0") if name]
 
     async def export(self, sha: str, dest: Path) -> None:
-        dest.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(dest.mkdir, parents=True, exist_ok=True)
         archive = dest.parent / f"{dest.name}{ARCHIVE_NAME}"
         try:
             with archive.open("wb") as handle:

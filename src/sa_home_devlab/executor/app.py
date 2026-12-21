@@ -121,13 +121,14 @@ async def run_executor(
     gateways = GatewayModels(catalog, cfg.hub_token)
     park = ParkMode()
     busy = BusyTracker(cfg.owner_wait_s, park=park)
+    specs_dir = await asyncio.to_thread(Path(cfg.specs_dir).expanduser) if cfg.specs_dir else None
     worker_settings = WorkerSettings(
         hub_url=cfg.hub_url,
         token=cfg.hub_token,
         work_dir=work_dir,
         poll_interval_s=cfg.poll_interval_s,
         heartbeat_interval_s=cfg.heartbeat_interval_s,
-        specs_dir=Path(cfg.specs_dir).expanduser() if cfg.specs_dir else None,
+        specs_dir=specs_dir,
         park=park,
         ask_runner=AskRunner(models or gateways),
     )
@@ -151,7 +152,14 @@ async def run_executor(
                 models or gateways,
                 sandbox_factory,
                 AgentSettings(
-                    **{**vars(worker_settings), "work_dir": directory},
+                    hub_url=worker_settings.hub_url,
+                    token=worker_settings.token,
+                    work_dir=directory,
+                    poll_interval_s=worker_settings.poll_interval_s,
+                    heartbeat_interval_s=worker_settings.heartbeat_interval_s,
+                    specs_dir=worker_settings.specs_dir,
+                    park=worker_settings.park,
+                    ask_runner=worker_settings.ask_runner,
                     limits=agent_limits(cfg),
                     profiles=cfg.agent_profiles,
                     slots=slots,

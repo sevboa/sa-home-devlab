@@ -18,7 +18,6 @@ from sa_home_devlab.executor.spec import (
     DEFAULT_COMMAND_TIMEOUT_S,
     DEFAULT_OUTPUT_CHARS,
     DEFAULT_TIMEOUT_S,
-    SPEC_FILE,
     SpecError,
     parse_spec,
 )

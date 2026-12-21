@@ -10,8 +10,8 @@ from sa_home_devlab.agent.resources import AgentResource, resources_text
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.tools import TOOL_EXECUTE
 from sa_home_devlab.executor.spec import parse_spec
-from tests.unit.support.draft_script import draft_project, python_patch, run, toolbox
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
+from tests.unit.support.draft_script import draft_project, python_patch, run, toolbox
 from tests.unit.test_devlab_agent import make_loop
 from tests.unit.test_devlab_plan_check import good_plan
 

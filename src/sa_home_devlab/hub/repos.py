@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import shlex
@@ -62,7 +63,7 @@ async def init_bare(git_root: Path, name: str) -> Path:
     repo = repo_path(git_root, name)
     if repo.exists():
         raise HubError("repository_exists", name=repo.name)
-    git_root.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(git_root.mkdir, parents=True, exist_ok=True)
     await _git("init", "--bare", f"--initial-branch={DEFAULT_BRANCH}", str(repo))
     for key, value in REPO_CONFIG.items():
         await _git("-C", str(repo), "config", key, value)

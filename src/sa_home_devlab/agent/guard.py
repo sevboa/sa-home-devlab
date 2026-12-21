@@ -23,6 +23,7 @@ VERDICT_ACCEPTED = "ВЕРДИКТ: принято"
 VERDICT_REWORK = "ВЕРДИКТ: доработать"
 PYTEST_FAILED_EXIT = 1
 RERUN_MAX_IDS = 5
+SCOPED_CHECK_TOOLS = frozenset({"ruff", "pyrefly", "ty"})
 BASE_RED_NOTE = "красные на базе, не блокируют: {tests}"
 PhaseListener = Callable[[bool], None]
 PLANS_DIR = "plans/"
@@ -390,7 +391,7 @@ class FinishGuard:
         return path.startswith(scope + "/")
 
     async def _scoped_check_argv(self, argv: tuple[str, ...]) -> list[str] | None:
-        if argv[0] != "ruff":
+        if not argv or argv[0] not in SCOPED_CHECK_TOOLS:
             return list(argv)
         digests = await self._sandbox.changed_digests()
         py_files = [p for p, digest in digests.items() if digest and p.endswith(".py")]

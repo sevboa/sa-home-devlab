@@ -8,7 +8,6 @@ from aiohttp import web
 
 def test_build_hub_app_returns_web_application():
     from sa_home_devlab.hub.app import build_hub_app
-
     from sa_home_devlab.hub.nodes import NodeDirectory
     from sa_home_devlab.hub.store import HubStore
 
@@ -20,7 +19,6 @@ def test_build_hub_app_returns_web_application():
 
 def test_build_hub_app_accepts_silence_source():
     from sa_home_devlab.hub.app import build_hub_app
-
     from sa_home_devlab.hub.http import SILENCE_KEY
     from sa_home_devlab.hub.nodes import NodeDirectory
     from sa_home_devlab.hub.store import HubStore
@@ -35,7 +33,6 @@ def test_build_hub_app_accepts_silence_source():
 
 def test_build_hub_app_registers_connect_routes():
     from sa_home_devlab.hub.app import build_hub_app
-
     from sa_home_devlab.hub.nodes import NodeDirectory
     from sa_home_devlab.hub.store import HubStore
 
@@ -48,7 +45,6 @@ def test_build_hub_app_registers_connect_routes():
 
 def test_build_hub_app_registers_git_routes():
     from sa_home_devlab.hub.app import build_hub_app
-
     from sa_home_devlab.hub.nodes import NodeDirectory
     from sa_home_devlab.hub.store import HubStore
 
@@ -61,7 +57,6 @@ def test_build_hub_app_registers_git_routes():
 
 def test_build_hub_app_registers_executor_routes():
     from sa_home_devlab.hub.app import build_hub_app
-
     from sa_home_devlab.hub.nodes import NodeDirectory
     from sa_home_devlab.hub.store import HubStore
 
@@ -74,7 +69,6 @@ def test_build_hub_app_registers_executor_routes():
 
 def test_build_hub_app_registers_mcp_routes():
     from sa_home_devlab.hub.app import build_hub_app
-
     from sa_home_devlab.hub.nodes import NodeDirectory
     from sa_home_devlab.hub.store import HubStore
 

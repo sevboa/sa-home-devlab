@@ -1,12 +1,12 @@
 import asyncio
 
 import pytest
+from sa_home_node.process import ProcResult
 
 from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor import wrapper
 from sa_home_devlab.executor.wrapper import RunnerError, WrapperClient
 from sa_home_devlab.neighbor import NeighborGate
-from sa_home_node.process import ProcResult
 from tests.unit.support.agent_fakes import Clock
 
 

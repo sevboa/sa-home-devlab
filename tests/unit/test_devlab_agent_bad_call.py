@@ -22,8 +22,8 @@ from sa_home_devlab.agent.tools import (
     TOOL_LIST_FILES,
     ToolBox,
 )
-from tests.unit.support.draft_script import python_patch
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
+from tests.unit.support.draft_script import python_patch
 
 GREEN_TEST = (sys.executable, "-c", "import sys; sys.exit(0)")
 

@@ -2,7 +2,6 @@ import sys
 
 import pytest
 
-from sa_home_devlab.config import DevlabProfileConfig
 from sa_home_devlab.agent import tools as tools_module
 from sa_home_devlab.agent.context import fold_old_results
 from sa_home_devlab.agent.notes import AgentNotes
@@ -21,6 +20,7 @@ from sa_home_devlab.agent.tools import (
     ToolBox,
     script_output_chars,
 )
+from sa_home_devlab.config import DevlabProfileConfig
 
 SOURCE = "".join(f"line {n}\n" for n in range(1, 101))
 

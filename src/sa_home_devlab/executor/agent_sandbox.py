@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sa_home_devlab.config import DevlabConfig
+from sa_home_node import process
+
 from sa_home_devlab.agent.paths import matches
 from sa_home_devlab.agent.sandbox import (
     IGNORED_DIRS,
@@ -21,6 +22,7 @@ from sa_home_devlab.agent.sandbox import (
     safe_relative,
 )
 from sa_home_devlab.agent.spec import AgentSpec
+from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor.image import ImageRecipe, ensure_image
 from sa_home_devlab.executor.runner import JUNIT_FILE
 from sa_home_devlab.executor.spec import ProjectSpec
@@ -33,7 +35,6 @@ from sa_home_devlab.executor.wrapper import (
     extract_files,
     job_name,
 )
-from sa_home_node import process
 
 log = logging.getLogger(__name__)
 

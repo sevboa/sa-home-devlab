@@ -2,7 +2,6 @@ import sys
 
 import pytest
 
-from sa_home_devlab.config import DevlabProfileConfig
 from sa_home_devlab.agent import markup as markup_module
 from sa_home_devlab.agent import tools as tools_module
 from sa_home_devlab.agent.guard import FinishGuard
@@ -23,6 +22,7 @@ from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.script import worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.tools import TOOL_EXECUTE, TOOL_FINISH, ToolBox
+from sa_home_devlab.config import DevlabProfileConfig
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
 
 PY_SOURCE = """LIMIT = 3

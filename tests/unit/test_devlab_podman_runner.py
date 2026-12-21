@@ -4,6 +4,7 @@ import json
 import tarfile
 
 import pytest
+from sa_home_node.process import ProcResult
 
 from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor import image as images
@@ -11,7 +12,6 @@ from sa_home_devlab.executor import podman, wrapper
 from sa_home_devlab.executor.app import build_runner
 from sa_home_devlab.executor.runner import JUNIT_FILE, RunRequest
 from sa_home_devlab.fixups.devlab import DEVLAB_WRAPPER_PATH
-from sa_home_node.process import ProcResult
 
 WRAPPER = str(DEVLAB_WRAPPER_PATH)
 IMAGE = "docker.io/library/python:3.13-slim"

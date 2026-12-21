@@ -18,9 +18,9 @@ from sa_home_devlab.agent.loop import (
     CODE_FINISH_REJECTED,
     CODE_NUDGE_TEXT,
     CODE_REPEAT_TURN,
+    DENIAL_REPEAT_TURN,
     FINISH_REJECTED,
     NUDGE_TEXT,
-    DENIAL_REPEAT_TURN,
     REPEAT_SKIPPED,
     REPEAT_TURN,
     AgentLimits,
@@ -499,7 +499,7 @@ async def test_gateway_chat_uses_code_mode_reminder_when_execute_offered():
     finally:
         await chat.close()
         await server.close()
-    expected = f"x\n\n<code/ru/r1-reminder>"
+    expected = "x\n\n<code/ru/r1-reminder>"
     assert seen["body"]["messages"] == [{"role": "user", "content": expected}]
 
 
@@ -561,7 +561,7 @@ async def test_gateway_chat_uses_english_reminder_for_english_definitions():
     finally:
         await chat.close()
         await server.close()
-    expected = f"x\n\n<code/en/r1-reminder>"
+    expected = "x\n\n<code/en/r1-reminder>"
     assert seen["body"]["messages"] == [{"role": "user", "content": expected}]
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import shutil
 import socket
 import subprocess
@@ -89,6 +90,14 @@ def _run(argv: list[str]) -> int:
     return subprocess.run(argv, check=False).returncode
 
 
+def _write_token_file(token_path: str, token: str) -> Path:
+    path = Path(token_path).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(token + "\n", "utf-8")
+    path.chmod(0o600)
+    return path
+
+
 async def connect(
     settings,
     *,
@@ -104,14 +113,12 @@ async def connect(
     except ConnectError as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)
         return 1
-    path = Path(token_path).expanduser()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(token + "\n", "utf-8")
-    path.chmod(0o600)
+    path = await asyncio.to_thread(_write_token_file, token_path, token)
     print(f"Токен записан в {path}")
+    skills_root = await asyncio.to_thread(Path(skills_dir).expanduser)
     for skill in SKILL_NAMES:
-        skill_state = install_skill(skills_dir, skill)
-        print(f"Скил {skill} ({skill_state}): {Path(skills_dir).expanduser() / skill}")
+        skill_state = await asyncio.to_thread(install_skill, skills_dir, skill)
+        print(f"Скил {skill} ({skill_state}): {skills_root / skill}")
     print(
         f"devlab_test: вызывай с wait=0 (MCP по HTTP рвёт вызов после 5 минут тишины, "
         f"рекомендуемый предел wait {TEST_WAIT_ADVICE_S} с), результат ждёт "

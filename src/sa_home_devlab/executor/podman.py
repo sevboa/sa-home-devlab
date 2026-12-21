@@ -5,6 +5,8 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from sa_home_node import process
+
 from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor.image import ImageRecipe, ensure_image
 from sa_home_devlab.executor.runner import JUNIT_FILE, RunRequest, RunResult
@@ -17,7 +19,6 @@ from sa_home_devlab.executor.wrapper import (
     extract_member,
     job_name,
 )
-from sa_home_node import process
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +74,8 @@ class PodmanTestRunner:
         try:
             return await active.task
         except asyncio.CancelledError:
-            if active.cancelled and not asyncio.current_task().cancelling():
+            current = asyncio.current_task()
+            if active.cancelled and (current is None or not current.cancelling()):
                 return RunResult(exit_code=CANCELLED_EXIT_CODE, output=b"")
             raise
         finally:

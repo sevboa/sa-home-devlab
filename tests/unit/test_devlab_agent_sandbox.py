@@ -5,8 +5,8 @@ import sys
 import tarfile
 
 import pytest
+from sa_home_node.process import ProcResult
 
-from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.agent.sandbox import (
     ExecResult,
     LocalSandbox,
@@ -16,11 +16,11 @@ from sa_home_devlab.agent.sandbox import (
 from sa_home_devlab.agent.script import parse_reply, request_payload, worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.tools import ToolBox, ToolError
+from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor import wrapper
 from sa_home_devlab.executor.agent_sandbox import PodmanSandbox
 from sa_home_devlab.executor.image import ImageRecipe, image_tag
 from sa_home_devlab.executor.runner import JUNIT_FILE
-from sa_home_node.process import ProcResult
 
 RECIPE = ImageRecipe(image="docker.io/library/python:3.13-slim")
 

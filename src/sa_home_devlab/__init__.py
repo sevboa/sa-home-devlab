@@ -9,6 +9,12 @@ from sa_home_devlab.config import (
 from sa_home_devlab.executor.app import run_executor
 from sa_home_devlab.hub.app import run_hub
 from sa_home_devlab.models.app import run_models
+
+
+def _socket_of(config: object) -> str:
+    return str(getattr(config, "socket", ""))
+
+
 PLUGIN = Plugin(
     name="devlab",
     config_model=DevlabConfig,
@@ -18,7 +24,7 @@ PLUGIN = Plugin(
             run=run_hub,
             singleton=True,
             process=True,
-            endpoint=lambda config: config.socket,
+            endpoint=_socket_of,
             section="devlab_hub",
         ),
         ServiceSpec(
@@ -31,7 +37,7 @@ PLUGIN = Plugin(
             name="devlab",
             run=run_executor,
             process=True,
-            endpoint=lambda config: config.socket,
+            endpoint=_socket_of,
         ),
     ),
     sections=(

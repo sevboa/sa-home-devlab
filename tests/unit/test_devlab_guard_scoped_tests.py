@@ -1,23 +1,28 @@
 from __future__ import annotations
 
+import os
+import sys
+from pathlib import Path
+
 import pytest
 
-from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.agent.guard import FinishGuard
 from sa_home_devlab.agent.sandbox import ExecResult, LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
+from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor.app import agent_limits
 from sa_home_devlab.executor.spec import ProjectSpec
 
 TEST_ARGV = ("python", "-m", "pytest", "-q")
 IMPORTER = "tests/unit/test_app.py"
+DEFAULT_GREP = ExecResult(0, IMPORTER + "\n")
 
 
 class ScopedSandbox(LocalSandbox):
-    def __init__(self, root, digests, grep=ExecResult(0, IMPORTER + "\n")):
+    def __init__(self, root, digests, grep: ExecResult | None = None):
         super().__init__(root)
         self._digests = digests
-        self._grep = grep
+        self._grep = DEFAULT_GREP if grep is None else grep
         self.calls: list[list[str]] = []
 
     async def exec(self, argv, timeout_s):
@@ -83,3 +88,39 @@ def test_finish_nudge_after_comes_from_config():
     assert DevlabConfig().agent_finish_nudge_after == 3
     cfg = DevlabConfig(agent_finish_nudge_after=5)
     assert agent_limits(cfg).finish_nudge_after == 5
+
+
+@pytest.mark.parametrize("tool", ["ty", "pyrefly"])
+@pytest.mark.parametrize(
+    ("digests", "expected"),
+    [
+        ({"src/pkg/app.py": "x", "docs/readme.md": "x"}, ["check", "src/pkg/app.py"]),
+        ({"tests/unit/test_app.py": "x", "docs/readme.md": "x"}, None),
+        ({"src/pkg/app.py": "x", "src/pkg/gone.py": ""}, ["check", "src/pkg/app.py"]),
+    ],
+)
+async def test_scoped_check_argv_for_type_checkers(tmp_path, tool, digests, expected):
+    sandbox = ScopedSandbox(tmp_path, digests)
+    guard = FinishGuard(sandbox, AgentSpec(checks=((tool, "check", "src"),)))
+    result = await guard._scoped_check_argv((tool, "check", "src"))
+    assert result == (None if expected is None else [tool, *expected])
+
+
+async def test_scoped_ty_resolves_imports_of_unchanged_module(tmp_path, monkeypatch):
+    bin_dir = str(Path(sys.executable).parent)
+    if (Path(bin_dir) / "ty").is_file():
+        monkeypatch.setenv("PATH", bin_dir + os.pathsep + os.environ.get("PATH", ""))
+    (tmp_path / "pyproject.toml").write_text('[tool.ty.environment]\nroot = ["./src"]\n', encoding="utf-8")
+    pkg = tmp_path / "src" / "demo"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "base.py").write_text("VALUE: int = 1\n", encoding="utf-8")
+    (pkg / "app.py").write_text("from demo.base import VALUE\n\nRESULT: int = VALUE\n", encoding="utf-8")
+    sandbox = LocalSandbox(tmp_path)
+    (pkg / "app.py").write_text("from demo.base import VALUE\n\nRESULT: int = VALUE + 1\n", encoding="utf-8")
+    guard = FinishGuard(sandbox, AgentSpec(checks=(("ty", "check", "src"),)))
+    assert await guard.verify_green() == []
+    (pkg / "app.py").write_text('from demo.base import VALUE\n\nRESULT: int = "bad"\n', encoding="utf-8")
+    failures = await guard.verify_green()
+    assert len(failures) == 1
+    assert "ty check src/demo/app.py" in failures[0]

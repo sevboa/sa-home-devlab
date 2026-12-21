@@ -1,10 +1,11 @@
 import shutil
 from pathlib import Path
 
+from sa_home_node.process import ProcResult
+
 from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor.sweep import remove_foreign_entries, sweep_orphans
 from sa_home_devlab.executor.wrapper import WrapperClient
-from sa_home_node.process import ProcResult
 
 
 class FakeSpawn:

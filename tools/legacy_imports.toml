@@ -1,0 +1,71 @@
+[[known]]
+source = "agent/guard.py"
+target = "hub.epic_plan"
+
+[[known]]
+source = "agent/guard.py"
+target = "hub.task_parts"
+
+[[known]]
+source = "agent/repo.py"
+target = "executor.mirror"
+
+[[known]]
+source = "agent/resources.py"
+target = "executor.spec"
+
+[[known]]
+source = "agent/spec.py"
+target = "executor.spec"
+
+[[known]]
+source = "executor/agent_worker.py"
+target = "hub.queue"
+
+[[known]]
+source = "executor/app.py"
+target = "models.neighbor"
+
+[[known]]
+source = "executor/ask.py"
+target = "hub.mcp_tools"
+
+[[known]]
+source = "executor/ask.py"
+target = "hub.queue"
+
+[[known]]
+source = "executor/hub.py"
+target = "hub.queue"
+
+[[known]]
+source = "executor/worker.py"
+target = "hub.queue"
+
+[[known]]
+source = "executor/wrapper.py"
+target = "models.neighbor"
+
+[[known]]
+source = "models/gateway.py"
+target = "agent.context"
+
+[[known]]
+source = "models/gateway.py"
+target = "hub.http"
+
+[[known]]
+source = "models/hubclient.py"
+target = "hub.store"
+
+[[known]]
+source = "neighbor.py"
+target = "models.neighbor"
+
+[[known]]
+source = "silence.py"
+target = "hub.errors"
+
+[[known]]
+source = "task_template.py"
+target = "hub.task_parts"

@@ -19,6 +19,7 @@ from sa_home_devlab.agent.tools import (
     TOOL_EXECUTE,
 )
 from sa_home_devlab.usage import reasoning_tokens, usage_cost
+
 SILENCE_CODE = "gpu_silence"
 SILENCE_STATUS = 503
 
@@ -201,7 +202,8 @@ def provider_error(data: Any) -> ModelError | None:
     else:
         text, code = str(error), None
     try:
-        transient = int(code) == 429 or int(code) >= 500
+        code_num = int(code) if code is not None else None
+        transient = code_num is None or code_num == 429 or code_num >= 500
     except (TypeError, ValueError):
         transient = True
     return ModelError(f"провайдер вернул ошибку: {text[:ERROR_SNIPPET_CHARS]}", transient=transient)

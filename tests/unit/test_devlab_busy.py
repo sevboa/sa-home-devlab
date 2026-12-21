@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import pytest
+from sa_home_node.proto.describe import ServiceInfo
 
 from sa_home_devlab import protocol
 from sa_home_devlab.executor.busy import BusyTracker
 from sa_home_devlab.executor.service import ExecutorService
-from sa_home_node.proto.describe import ServiceInfo
 
 OWNER_WAIT_S = 100.0
 

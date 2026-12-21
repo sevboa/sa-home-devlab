@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 JUNIT_FILE = ".devlab-junit.xml"
 
@@ -27,7 +27,8 @@ class RunResult:
 
 
 class TestRunner(Protocol):
-    __test__ = False
+    if not TYPE_CHECKING:
+        __test__ = False
 
     async def run(self, request: RunRequest) -> RunResult: ...
 

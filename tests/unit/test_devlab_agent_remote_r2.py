@@ -2,7 +2,6 @@ import sys
 
 import pytest
 
-from sa_home_devlab.config import DevlabProfileConfig
 from sa_home_devlab.agent import tools as tools_module
 from sa_home_devlab.agent.prompt import build_system, reminder_for
 from sa_home_devlab.agent.remote import REMOTE_R2, REMOTE_R3, SCRIPT_OUTPUT_MAX_CHARS_R2
@@ -18,6 +17,7 @@ from sa_home_devlab.agent.tools import (
     ToolBox,
     script_output_chars,
 )
+from sa_home_devlab.config import DevlabProfileConfig
 
 MODEL = "remote-model"
 

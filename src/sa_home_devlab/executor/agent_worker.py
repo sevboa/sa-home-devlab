@@ -13,7 +13,6 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, Field
 
-from sa_home_devlab.config import DevlabProfileConfig
 from sa_home_devlab import protocol, task_template
 from sa_home_devlab.agent.context import estimate_tokens
 from sa_home_devlab.agent.dialog import Dialog
@@ -33,6 +32,7 @@ from sa_home_devlab.agent.task_paths import draft_path, free_read_paths
 from sa_home_devlab.agent.textmode import PROTOCOL_TEXT, TextProtocolChat
 from sa_home_devlab.agent.tools import ToolBox, read_max_lines
 from sa_home_devlab.agent.trace import StepTrace
+from sa_home_devlab.config import DevlabProfileConfig
 from sa_home_devlab.executor.agent_sandbox import SandboxFactory, SandboxRequest
 from sa_home_devlab.executor.busy import BusyTracker
 from sa_home_devlab.executor.hub import ExecutorHub, HubRequestError
@@ -737,8 +737,9 @@ class AgentWorker(WorkerLoops):
         await self.send(run.job.id, protocol.MSG_STEP_DONE, {protocol.PAYLOAD_TEXT: text})
 
     async def _step_done(self, run: JobRun, title: str) -> None:
-        assert run.repo is not None
-        await self._retry(lambda: run.repo.milestone(title), ABANDON_ATTEMPTS)
+        repo = run.repo
+        assert repo is not None
+        await self._retry(lambda: repo.milestone(title), ABANDON_ATTEMPTS)
         report = self._spend_of(run.job).take_report()
         await self.send(
             run.job.id, protocol.MSG_STEP_DONE, {protocol.PAYLOAD_TEXT: title, **report}
@@ -754,11 +755,12 @@ class AgentWorker(WorkerLoops):
         self, run: JobRun, project: ProjectSpec, base: str, external: Path | None
     ) -> list[tuple[str, str]]:
         rules = []
+        specs_dir = self._settings.specs_dir
         for name in project.agent.rules:
-            if external is None:
+            if external is None or specs_dir is None:
                 data = await run.mirror.read_file(base, name)
             else:
-                data = read_external_rule(self._settings.specs_dir, name)
+                data = read_external_rule(specs_dir, name)
             if data is not None:
                 text = data.decode("utf-8", errors="replace")
                 log.info("Файл правил %s: %d симв.", name, len(text))
@@ -767,7 +769,8 @@ class AgentWorker(WorkerLoops):
 
     async def _conclude(self, run: JobRun, result: AgentResult) -> None:
         job = run.job
-        assert run.repo is not None
+        repo = run.repo
+        assert repo is not None
         spend = self._spend_of(job)
         await self._upload_steps(job.id, run.root)
         if result.status is AgentStatus.ASKED:
@@ -782,7 +785,7 @@ class AgentWorker(WorkerLoops):
             return
         if result.status is AgentStatus.FINISHED:
             self._notes_of(job.id).discard()
-            await self._retry(lambda: run.repo.finish(result.summary), None)
+            await self._retry(lambda: repo.finish(result.summary), None)
             usage = {**spend.take_report(), protocol.PAYLOAD_MODEL: job.model}
             await self.send(
                 job.id, protocol.MSG_DONE, {protocol.PAYLOAD_SUMMARY: result.summary, **usage}
@@ -791,7 +794,7 @@ class AgentWorker(WorkerLoops):
         usage = {**spend.take_report(), protocol.PAYLOAD_MODEL: job.model}
         reason = f"{FAILURE_PREFIX[result.status]}: {result.reason}"
         if result.status is AgentStatus.MODEL_FAILED:
-            await self._retry(lambda: run.repo.flush(), None)
+            await self._retry(lambda: repo.flush(), None)
             await self.send(job.id, protocol.MSG_REQUEUE, {protocol.PAYLOAD_TEXT: reason, **usage})
             return
         await self._abandon(run, reason)
@@ -829,10 +832,11 @@ class AgentWorker(WorkerLoops):
 
     async def _park_for_restart(self, run: JobRun, dialog: Dialog) -> None:
         job = run.job
-        assert run.repo is not None and run.sandbox is not None
+        repo = run.repo
+        assert repo is not None and run.sandbox is not None
         save_model(dialog, run.root / DIALOG_FILE)
         await self._stop_parked_sandbox(run)
-        await self._retry(lambda: run.repo.milestone("парковка перед рестартом"), None)
+        await self._retry(lambda: repo.milestone("парковка перед рестартом"), None)
         self._parked_sandboxes[job.id] = run.sandbox
         run.parked = True
         parked = {
