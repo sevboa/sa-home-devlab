@@ -22,7 +22,8 @@ S = protocol
 
 
 def _import_queue():
-    from sa_home_devlab.hub.queue import SCHEMA, TransitionRefused, fix_task_text, in_windows
+    from sa_home_devlab.hub.queue import TransitionRefused, fix_task_text, in_windows
+    from sa_home_devlab.hub.schema import SCHEMA
     return SCHEMA, TransitionRefused, fix_task_text, in_windows
 
 

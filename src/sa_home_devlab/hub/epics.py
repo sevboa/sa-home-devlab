@@ -39,62 +39,15 @@ from sa_home_devlab.wire import Job, Message
 
 log = logging.getLogger(__name__)
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS epics (
-    id TEXT PRIMARY KEY,
-    client TEXT NOT NULL,
-    project TEXT NOT NULL,
-    base_branch TEXT NOT NULL,
-    branch TEXT NOT NULL,
-    status TEXT NOT NULL,
-    question TEXT NOT NULL DEFAULT '',
-    created TEXT NOT NULL,
-    finished TEXT,
-    notes TEXT NOT NULL DEFAULT '',
-    priority INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS epic_tasks (
-    epic_id TEXT NOT NULL REFERENCES epics(id),
-    idx INTEGER NOT NULL,
-    title TEXT NOT NULL,
-    task TEXT NOT NULL,
-    model TEXT NOT NULL,
-    profile TEXT NOT NULL,
-    paths TEXT NOT NULL,
-    depends_on TEXT NOT NULL,
-    job_id TEXT,
-    outcome TEXT NOT NULL DEFAULT '',
-    commit_sha TEXT NOT NULL DEFAULT '',
-    marked TEXT,
-    failures INTEGER NOT NULL DEFAULT 0,
-    architect_job_id TEXT,
-    architect_answers INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (epic_id, idx)
-);
-"""
-
 OUTCOME_DONE = "done"
 OUTCOME_FAILED = "failed"
 OUTCOME_STOPPED = "stopped"
 EPIC_ID_ATTEMPTS = 20
 RESUME_AFTER_TEST_FIX = "Продолжение после ТЕСТ НЕВЕРЕН: тестер завершился."
-NOTES_COLUMN = "notes"
-ADD_NOTES_COLUMN = "ALTER TABLE epics ADD COLUMN notes TEXT NOT NULL DEFAULT ''"
-PRIORITY_COLUMN = "priority"
 ARCHITECT_LIVE_STATUSES = (
     protocol.STATUS_QUEUED,
     protocol.STATUS_RUNNING,
     protocol.STATUS_WAITING_OWNER,
-)
-ADD_PRIORITY_COLUMN = "ALTER TABLE epics ADD COLUMN priority INTEGER NOT NULL DEFAULT 0"
-CARRIED_RED_COLUMN = "carried_red"
-ADD_CARRIED_RED_COLUMN = "ALTER TABLE epics ADD COLUMN carried_red TEXT NOT NULL DEFAULT ''"
-EPIC_TASKS_COLUMNS = (
-    ("architect_job_id", "architect_job_id TEXT"),
-    ("architect_answers", "architect_answers INTEGER NOT NULL DEFAULT 0"),
-)
-ADD_EPIC_TASKS_COLUMNS = tuple(
-    (name, f"ALTER TABLE epic_tasks ADD COLUMN {column}") for name, column in EPIC_TASKS_COLUMNS
 )
 
 
@@ -138,10 +91,10 @@ EPIC_FIELDS = frozenset(field.name for field in fields(Epic))
 def _epic(row: aiosqlite.Row) -> Epic:
     keys = set(row.keys())
     data = {key: row[key] for key in keys if key in EPIC_FIELDS}
-    if PRIORITY_COLUMN not in keys:
-        data[PRIORITY_COLUMN] = 0
-    if CARRIED_RED_COLUMN not in keys:
-        data[CARRIED_RED_COLUMN] = ""
+    if "priority" not in keys:
+        data["priority"] = 0
+    if "carried_red" not in keys:
+        data["carried_red"] = ""
     return Epic(**data)
 
 

@@ -13,10 +13,11 @@ from sa_home_node.db import Database
 from sa_home_node.time import utc_now
 
 from sa_home_devlab import protocol
-from sa_home_devlab.hub import epics, queue, repos
+from sa_home_devlab.hub import queue, repos
 from sa_home_devlab.hub.epics import HubEpics
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.poll_memory import PollMemory
+from sa_home_devlab.hub.schema import migrate
 
 HUB_DB_NAME = "hub.sqlite"
 GIT_DIR_NAME = "git"
@@ -24,39 +25,6 @@ LOGS_DIR_NAME = "logs"
 TOKEN_BYTES = 32
 NAME_MAX_CHARS = 64
 HEARTBEAT_FRESH_S = 120
-TOKEN_SCOPE_COLUMNS = {
-    "tools": "tools TEXT NOT NULL DEFAULT ''",
-    "node": "node TEXT NOT NULL DEFAULT ''",
-}
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS tokens (
-    name TEXT NOT NULL,
-    role TEXT NOT NULL,
-    hash TEXT NOT NULL UNIQUE,
-    created TEXT NOT NULL,
-    revoked TEXT,
-    tools TEXT NOT NULL DEFAULT '',
-    node TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (name, role)
-);
-CREATE TABLE IF NOT EXISTS heartbeats (
-    name TEXT NOT NULL,
-    role TEXT NOT NULL,
-    data TEXT NOT NULL,
-    seen TEXT NOT NULL,
-    PRIMARY KEY (name, role)
-);
-CREATE TABLE IF NOT EXISTS state (
-    key TEXT NOT NULL PRIMARY KEY,
-    value TEXT NOT NULL
-);
-"""
-
-KEYED_TABLES = {
-    "tokens": "name, role, hash, created, revoked",
-    "heartbeats": "name, role, data, seen",
-}
 
 
 @dataclass(frozen=True)
@@ -108,47 +76,7 @@ class HubStore:
 
     async def open(self) -> None:
         await self._db.open()
-        legacy = [t for t in KEYED_TABLES if await self._keyed_by_name_only(t)]
-        for table in legacy:
-            await self._db.conn.execute(f"ALTER TABLE {table} RENAME TO {table}_legacy")
-        await self._db.conn.executescript(SCHEMA + queue.SCHEMA + epics.SCHEMA)
-        for table in legacy:
-            columns = KEYED_TABLES[table]
-            await self._db.conn.execute(
-                f"INSERT INTO {table} ({columns}) SELECT {columns} FROM {table}_legacy"
-            )
-            await self._db.conn.execute(f"DROP TABLE {table}_legacy")
-        if not await self._has_column("jobs", queue.PARAMS_COLUMN):
-            await self._db.conn.execute(queue.ADD_PARAMS_COLUMN)
-        if not await self._has_column("jobs", queue.ACTIVE_COLUMN):
-            for statement in queue.ADD_ACTIVE_COLUMNS:
-                await self._db.conn.execute(statement)
-            await self._db.conn.execute(
-                queue.OPEN_RUNNING_ACTIVE, (utc_now().isoformat(), protocol.STATUS_RUNNING)
-            )
-        for column, definition in TOKEN_SCOPE_COLUMNS.items():
-            if not await self._has_column("tokens", column):
-                await self._db.conn.execute(f"ALTER TABLE tokens ADD COLUMN {definition}")
-        if not await self._has_column("epics", epics.NOTES_COLUMN):
-            await self._db.conn.execute(epics.ADD_NOTES_COLUMN)
-        if not await self._has_column("epics", epics.PRIORITY_COLUMN):
-            await self._db.conn.execute(epics.ADD_PRIORITY_COLUMN)
-        if not await self._has_column("epics", epics.CARRIED_RED_COLUMN):
-            await self._db.conn.execute(epics.ADD_CARRIED_RED_COLUMN)
-        for name, statement in epics.ADD_EPIC_TASKS_COLUMNS:
-            if not await self._has_column("epic_tasks", name):
-                await self._db.conn.execute(statement)
-        await self._db.conn.commit()
-
-    async def _has_column(self, table: str, column: str) -> bool:
-        cur = await self._db.conn.execute(f"PRAGMA table_info({table})")
-        return any(row["name"] == column for row in await cur.fetchall())
-
-    async def _keyed_by_name_only(self, table: str) -> bool:
-        cur = await self._db.conn.execute(f"PRAGMA table_info({table})")
-        columns = list(await cur.fetchall())
-        key = {row["name"] for row in columns if row["pk"]}
-        return bool(columns) and key == {"name"}
+        await migrate(self._db)
 
     async def add_project(self, name: str) -> Path:
         name = await self.queue.add_project(name)
