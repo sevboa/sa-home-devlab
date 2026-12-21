@@ -30,7 +30,7 @@ async def resolve_ipv4(host: str) -> frozenset[str]:
         ),
         timeout=RESOLVE_TIMEOUT_S,
     )
-    return frozenset(info[4][0] for info in infos)
+    return frozenset(str(info[4][0]) for info in infos)
 
 
 def node_at(addresses: Addresses, ip: str | None) -> str | None:
@@ -87,6 +87,8 @@ class SwarmNodes:
     async def _peer_ips(self, peer: dict[str, Any]) -> frozenset[str]:
         ips: set[str] = set()
         for raw in peer.get("endpoints") or [peer.get("endpoint")]:
+            if raw is None:
+                continue
             try:
                 endpoint = parse_endpoint(raw)
             except (ValueError, TypeError):
