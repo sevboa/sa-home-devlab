@@ -9,7 +9,7 @@ from sa_home_devlab import protocol
 from sa_home_devlab.agent.model import ModelError, ModelReply
 from sa_home_devlab.executor.hub import ExecutorHub
 from sa_home_devlab.executor.worker import TestWorker, WorkerSettings
-from sa_home_devlab.hub.queue import Job
+from sa_home_devlab.wire import Job
 from tests.unit.support.fakes import FakeTestRunner
 
 JOB_ID = "askjob1"

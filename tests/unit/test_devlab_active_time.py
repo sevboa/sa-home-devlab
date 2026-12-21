@@ -6,8 +6,9 @@ import pytest
 
 from sa_home_devlab import protocol as S
 from sa_home_devlab.hub import mcp_tools
-from sa_home_devlab.hub.queue import ACTIVE_FIELDS, ADD_ACTIVE_COLUMNS, wire_job
+from sa_home_devlab.hub.queue import ADD_ACTIVE_COLUMNS
 from sa_home_devlab.hub.store import HubStore
+from sa_home_devlab.wire import ACTIVE_FIELDS, wire_job
 
 CLIENT = "claude-laptop"
 EXECUTOR = "gpu1"
@@ -30,6 +31,7 @@ class Clock:
 def clock(monkeypatch):
     fake = Clock()
     monkeypatch.setattr("sa_home_devlab.hub.queue.utc_now", fake)
+    monkeypatch.setattr("sa_home_devlab.wire._utc_now", fake)
     return fake
 
 

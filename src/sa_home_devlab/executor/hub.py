@@ -7,8 +7,8 @@ from typing import Any
 import aiohttp
 
 from sa_home_devlab import protocol
-from sa_home_devlab.hub.queue import Job, Message
 from sa_home_devlab.hubhttp import HubHttp
+from sa_home_devlab.wire import Job, Message
 
 UPLOAD_TIMEOUT = aiohttp.ClientTimeout(total=300)
 ERROR_SNIPPET_CHARS = 300

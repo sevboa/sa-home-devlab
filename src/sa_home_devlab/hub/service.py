@@ -11,9 +11,10 @@ from sa_home_devlab import protocol
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.mcp_tools import job_view, live_fields
 from sa_home_devlab.hub.nodes import NodeDirectory
-from sa_home_devlab.hub.queue import DEFAULT_PAGE, Job
+from sa_home_devlab.hub.queue import DEFAULT_PAGE
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.silence import SilenceService, silence_period, silence_view
+from sa_home_devlab.wire import Job
 
 TITLE_MAX_CHARS = 120
 OWNER_INBOX_MAX_LIMIT = 200

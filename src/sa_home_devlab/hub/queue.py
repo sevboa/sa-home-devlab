@@ -8,7 +8,6 @@ import re
 import secrets
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass
 from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,6 +19,7 @@ from sa_home_node.time import utc_now
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import joblogs, repos
 from sa_home_devlab.hub.errors import HubError
+from sa_home_devlab.wire import Job, Message, closed_active_seconds
 
 log = logging.getLogger(__name__)
 
@@ -110,7 +110,6 @@ ADD_ACTIVE_COLUMNS = (
     "ALTER TABLE jobs ADD COLUMN active_since TEXT",
 )
 OPEN_RUNNING_ACTIVE = "UPDATE jobs SET active_since = ? WHERE status = ?"
-ACTIVE_FIELDS = ("active_seconds", "active_since")
 
 JOB_COLUMNS = (
     "id, kind, project, client, model, task, base_branch, priority, status, executor, "
@@ -137,62 +136,10 @@ class TransitionRefused(HubError):
         self.status = status
 
 
-@dataclass(frozen=True)
-class Job:
-    id: str
-    kind: str
-    project: str
-    client: str
-    model: str
-    task: str
-    base_branch: str
-    priority: int
-    status: str
-    executor: str | None
-    created: str
-    started: str | None
-    finished: str | None
-    tokens: int
-    cost_usd: float
-    params: dict[str, Any]
-    active_seconds: float = 0.0
-    active_since: str | None = None
-
-    def active_s(self, now: datetime | None = None) -> int:
-        if self.status == protocol.STATUS_RUNNING:
-            return int(_closed(self, now or utc_now()))
-        return int(self.active_seconds)
-
-
-@dataclass(frozen=True)
-class Message:
-    seq: int
-    job_id: str
-    direction: str
-    kind: str
-    payload: dict[str, Any]
-    created: str
-    read: bool
-
-
 def _job(row: aiosqlite.Row) -> Job:
     data = {key: row[key] for key in row.keys()}  # noqa: SIM118
     data["params"] = json.loads(data["params"])
     return Job(**data)
-
-
-def wire_job(job: Job) -> dict[str, Any]:
-    data = asdict(job)
-    for name in ACTIVE_FIELDS:
-        del data[name]
-    return data
-
-
-def _closed(job: Job, now: datetime) -> float:
-    if not job.active_since:
-        return job.active_seconds
-    elapsed = (now - datetime.fromisoformat(job.active_since)).total_seconds()
-    return job.active_seconds + max(0.0, elapsed)
 
 
 def _message(row: aiosqlite.Row) -> Message:
@@ -1621,7 +1568,7 @@ class HubQueue:
                 return job.active_seconds, job.active_since
             return job.active_seconds, now.isoformat()
         if job.status == protocol.STATUS_RUNNING:
-            return _closed(job, now), None
+            return closed_active_seconds(job, now), None
         return job.active_seconds, None
 
     @staticmethod

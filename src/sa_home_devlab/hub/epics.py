@@ -31,12 +31,11 @@ from sa_home_devlab.hub.queue import (
     JOB_ID_LENGTH,
     PROJECT_NAME_RE,
     HubQueue,
-    Job,
-    Message,
     _valid_base_branch,
 )
 from sa_home_devlab.hub.task_parts import compose_task, part_reasons
 from sa_home_devlab.hub.tool_texts import Phrase, Phrases
+from sa_home_devlab.wire import Job, Message
 
 log = logging.getLogger(__name__)
 

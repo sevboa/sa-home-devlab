@@ -19,28 +19,12 @@ source = "agent/spec.py"
 target = "executor.spec"
 
 [[known]]
-source = "executor/agent_worker.py"
-target = "hub.queue"
-
-[[known]]
 source = "executor/app.py"
 target = "models.neighbor"
 
 [[known]]
 source = "executor/ask.py"
 target = "hub.mcp_tools"
-
-[[known]]
-source = "executor/ask.py"
-target = "hub.queue"
-
-[[known]]
-source = "executor/hub.py"
-target = "hub.queue"
-
-[[known]]
-source = "executor/worker.py"
-target = "hub.queue"
 
 [[known]]
 source = "executor/wrapper.py"

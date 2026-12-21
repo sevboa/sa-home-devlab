@@ -11,7 +11,7 @@ from typing import Any
 from sa_home_devlab import protocol, task_template
 from sa_home_devlab.hub import joblogs, repos
 from sa_home_devlab.hub.errors import HubError
-from sa_home_devlab.hub.queue import BRANCH_TAIL_RE, wire_job
+from sa_home_devlab.hub.queue import BRANCH_TAIL_RE
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.hub.task_parts import (
     CHECK_EXIT_HINT,
@@ -25,6 +25,7 @@ from sa_home_devlab.hub.task_parts import (
     title_reasons,
 )
 from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG, Phrase, Phrases, ToolTexts, load_catalog
+from sa_home_devlab.wire import wire_job
 
 RESOURCES_DIR = Path(__file__).parent / "resources"
 MARKDOWN_MIME = "text/markdown"

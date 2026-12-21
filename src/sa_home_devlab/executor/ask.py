@@ -5,7 +5,7 @@ from typing import Protocol
 
 from sa_home_devlab.agent.model import ModelFactory
 from sa_home_devlab.hub.mcp_tools import filled_prompt
-from sa_home_devlab.hub.queue import Job
+from sa_home_devlab.wire import Job
 
 ASK_FIELDS_PARAM = "fields"
 ASK_USER_ROLE = "user"

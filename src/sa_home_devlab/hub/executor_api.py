@@ -10,7 +10,7 @@ from sa_home_devlab import protocol
 from sa_home_devlab.hub import joblogs
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.http import NODES_KEY, PRINCIPAL_KEY, STORE_KEY, roles, silence_state
-from sa_home_devlab.hub.queue import wire_job
+from sa_home_devlab.wire import wire_job
 
 LOG_CHUNK_BYTES = 64 * 1024
 

@@ -27,7 +27,7 @@ from sa_home_devlab.executor.park import ParkMode
 from sa_home_devlab.executor.runner import JUNIT_FILE, RunRequest, RunResult, TestRunner
 from sa_home_devlab.executor.spec import SPEC_FILE, load_project_spec
 from sa_home_devlab.executor.state_io import load_model, save_model
-from sa_home_devlab.hub.queue import Job
+from sa_home_devlab.wire import Job
 
 log = logging.getLogger(__name__)
 
