@@ -3,13 +3,16 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import json
-from collections.abc import Callable
+import re
+from collections import Counter
+from collections.abc import Callable, Sequence
 from pathlib import PurePosixPath
 
 from sa_home_devlab.agent.markup import task_paths
 from sa_home_devlab.agent.sandbox import (
     ExecResult,
     Sandbox,
+    clip_tail,
     failed_test_ids,
     reported_failures,
 )
@@ -24,6 +27,12 @@ VERDICT_REWORK = "ВЕРДИКТ: доработать"
 PYTEST_FAILED_EXIT = 1
 RERUN_MAX_IDS = 5
 SCOPED_CHECK_TOOLS = frozenset({"ruff", "pyrefly", "ty"})
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*m")
+TY_CONCISE_RE = re.compile(
+    r"^(?:(?P<path>.+?):(?P<line>\d+):(?P<col>\d+):\s+)?"
+    r"(?P<severity>error|warning)\[(?P<rule>[^\]]+)\]\s+(?P<message>.+)$"
+)
+TY_DIAG_EXIT_CODES = frozenset({0, 1})
 BASE_RED_NOTE = "красные на базе, не блокируют: {tests}"
 PhaseListener = Callable[[bool], None]
 PLANS_DIR = "plans/"
@@ -43,6 +52,41 @@ COLLECT_BROKEN = (
     "написанный код импортируй внутри тела тестовой функции (`from пакет import новое`). "
     "Тогда без кода тест падает красным, а не ломает сбор. Синтаксис должен быть корректным."
 )
+
+
+def _parse_ty_concise(output: str) -> list[tuple[tuple[str, str, str], str]]:
+    parsed: list[tuple[tuple[str, str, str], str]] = []
+    for raw_line in ANSI_ESCAPE_RE.sub("", output).splitlines():
+        line = raw_line.strip()
+        match = TY_CONCISE_RE.match(line)
+        if not match:
+            continue
+        raw_path = match.group("path") or ""
+        rel_path = raw_path.replace("\\", "/").removeprefix("./")
+        key = (rel_path, f"{match.group('severity')}[{match.group('rule')}]", match.group("message"))
+        parsed.append((key, line))
+    return parsed
+
+
+def _diff_ty_diagnostics(
+    current: Sequence[tuple[tuple[str, str, str], str]],
+    base: Sequence[tuple[tuple[str, str, str], str]],
+) -> tuple[list[str], int]:
+    remaining = Counter(key for key, _ in base)
+    new_lines: list[str] = []
+    excused = 0
+    for key, line in current:
+        if remaining[key] > 0:
+            remaining[key] -= 1
+            excused += 1
+        else:
+            new_lines.append(line)
+    return new_lines, excused
+
+
+def _ty_concise_argv(flags: Sequence[str], files: Sequence[str]) -> list[str]:
+    kept = [flag for flag in flags if not flag.startswith("--output-format")]
+    return ["ty", "check", "--output-format=concise", *kept, *files]
 
 
 def red_tests_block(tests: list[str]) -> str:
@@ -384,11 +428,16 @@ class FinishGuard:
 
     @staticmethod
     def _path_in_scope(path: str, scope: str) -> bool:
-        if scope.endswith("/"):
-            return path.startswith(scope)
-        if fnmatch.fnmatch(path, scope):
+        if scope in (".", "./"):
             return True
-        return path.startswith(scope + "/")
+        scope_parts = PurePosixPath(scope).parts
+        path_parts = PurePosixPath(path).parts
+        if not scope_parts or len(path_parts) < len(scope_parts):
+            return False
+        return all(
+            fnmatch.fnmatchcase(p, s)
+            for p, s in zip(path_parts[: len(scope_parts)], scope_parts, strict=True)
+        )
 
     async def _scoped_check_argv(self, argv: tuple[str, ...]) -> list[str] | None:
         if not argv or argv[0] not in SCOPED_CHECK_TOOLS:
@@ -414,6 +463,42 @@ class FinishGuard:
         flags = [a for a in rest if a.startswith("-")]
         return [argv[0], subcmd] + flags + scoped
 
+    async def _check_failure(self, scoped: list[str], result: ExecResult) -> str | None:
+        default = f"страж {' '.join(scoped)} красный:\n" + result.summary(
+            self._spec.output_chars, self._spec.command_timeout_s
+        )
+        if result.timed_out or len(scoped) < 3 or scoped[0] != "ty" or scoped[1] != "check":
+            return default
+        flags = [a for a in scoped[2:] if a.startswith("-")]
+        files = [a for a in scoped[2:] if not a.startswith("-")]
+        if not files:
+            return default
+        base_files = [path for path in files if await self._sandbox.base_bytes(path) is not None]
+        if not base_files:
+            return default
+        base_res = await self._sandbox.exec_on_base(
+            _ty_concise_argv(flags, base_files), self._spec.command_timeout_s
+        )
+        if base_res is None or base_res.timed_out or base_res.exit_code not in TY_DIAG_EXIT_CODES:
+            return default
+        base_diags = _parse_ty_concise(base_res.output)
+        if base_res.exit_code != 0 and not base_diags:
+            return default
+        cur_res = await self._sandbox.exec(_ty_concise_argv(flags, files), self._spec.command_timeout_s)
+        if cur_res.timed_out or cur_res.exit_code not in TY_DIAG_EXIT_CODES:
+            return default
+        if cur_res.exit_code == 0:
+            return None
+        cur_diags = _parse_ty_concise(cur_res.output)
+        if not cur_diags:
+            return default
+        new_lines, excused = _diff_ty_diagnostics(cur_diags, base_diags)
+        if not new_lines:
+            return None
+        details = clip_tail("\n".join(new_lines), self._spec.output_chars)
+        note = f"новые: {len(new_lines)}" + (f", старых на базе пропущено: {excused}" if excused else "")
+        return f"страж {' '.join(scoped)} красный ({note}):\n{details}"
+
     async def _checks(self) -> list[str]:
         spec = self._spec
         failures: list[str] = []
@@ -423,8 +508,7 @@ class FinishGuard:
                 continue
             result = await self._sandbox.exec(scoped, spec.command_timeout_s)
             if not result.ok:
-                failures.append(
-                    f"страж {' '.join(scoped)} красный:\n"
-                    + result.summary(spec.output_chars, spec.command_timeout_s)
-                )
+                failure = await self._check_failure(scoped, result)
+                if failure is not None:
+                    failures.append(failure)
         return failures
