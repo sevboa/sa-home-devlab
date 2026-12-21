@@ -8,10 +8,11 @@ import stat
 import sys
 from pathlib import Path
 
+from sa_home_node.process import run
+
 from sa_home_devlab import protocol
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.refpolicy import ZERO_SHA
-from sa_home_devlab.utils.process import run
 
 GIT_TIMEOUT_S = 60.0
 HOOK_NAME = "pre-receive"

@@ -32,7 +32,7 @@ def _import_store():
 
 
 def _import_utc_now():
-    from sa_home_devlab.utils.clock import utc_now
+    from sa_home_node.time import utc_now
     return utc_now
 
 

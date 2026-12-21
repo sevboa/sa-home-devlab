@@ -49,9 +49,9 @@ from sa_home_devlab.executor.spec import (
     load_project_spec,
     read_external_rule,
 )
+from sa_home_devlab.executor.state_io import load_model, save_model
 from sa_home_devlab.executor.worker import WorkerLoops, WorkerSettings, denied_as_final
 from sa_home_devlab.hub.queue import Job, Message
-from sa_home_devlab.utils.files import load_model, save_model
 
 log = logging.getLogger(__name__)
 

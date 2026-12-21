@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from sa_home_devlab.utils.process import run
+from sa_home_node.process import run
+
+ADDRESS_TIMEOUT_S = 60.0
 
 
 async def resolve_bind_address(bind_host: str, address_command: list[str]) -> str:
@@ -9,7 +11,7 @@ async def resolve_bind_address(bind_host: str, address_command: list[str]) -> st
     if not address_command:
         raise RuntimeError("bind_host пуст и address_command не задан")
     try:
-        result = await run(address_command)
+        result = await run(address_command, timeout=ADDRESS_TIMEOUT_S)
     except (OSError, TimeoutError) as exc:
         raise RuntimeError(f"команда адреса не удалась: {exc}") from exc
     if result.returncode != 0:

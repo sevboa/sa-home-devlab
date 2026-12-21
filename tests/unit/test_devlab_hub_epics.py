@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from sa_home_node.process import run
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import repos
@@ -24,7 +25,6 @@ from sa_home_devlab.hub.task_parts import (
     title_of,
     title_reasons,
 )
-from sa_home_devlab.utils.process import run
 
 S = protocol
 CLIENT = "claude"
@@ -72,7 +72,7 @@ def repo_of(store):
 
 
 async def git(store, *argv):
-    result = await run(["git", "--git-dir", repo_of(store), *argv])
+    result = await run(["git", "--git-dir", repo_of(store), *argv], timeout=60.0)
     assert result.returncode == 0, result.stderr_text
     return result.stdout_text.strip()
 

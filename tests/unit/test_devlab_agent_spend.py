@@ -22,7 +22,7 @@ from sa_home_devlab.executor.routing import (
     SilenceWatch,
     price_reply,
 )
-from sa_home_devlab.utils.files import load_model
+from sa_home_devlab.executor.state_io import load_model
 from tests.unit import test_devlab_executor_flow as executor_tests
 from tests.unit.support.agent_fakes import ScriptedChatModel, StaticCatalog, local_entry
 from tests.unit.test_devlab_agent import reply_body

@@ -9,13 +9,14 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+from sa_home_node.db import Database
+from sa_home_node.time import utc_now
+
 from sa_home_devlab import protocol
-from sa_home_devlab.db.connection import Database
 from sa_home_devlab.hub import epics, queue, repos
 from sa_home_devlab.hub.epics import HubEpics
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.poll_memory import PollMemory
-from sa_home_devlab.utils.clock import utc_now
 
 HUB_DB_NAME = "hub.sqlite"
 GIT_DIR_NAME = "git"
@@ -145,7 +146,7 @@ class HubStore:
 
     async def _keyed_by_name_only(self, table: str) -> bool:
         cur = await self._db.conn.execute(f"PRAGMA table_info({table})")
-        columns = await cur.fetchall()
+        columns = list(await cur.fetchall())
         key = {row["name"] for row in columns if row["pk"]}
         return bool(columns) and key == {"name"}
 

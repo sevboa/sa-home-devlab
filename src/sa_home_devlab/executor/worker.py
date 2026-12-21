@@ -26,8 +26,8 @@ from sa_home_devlab.executor.mirror import (
 from sa_home_devlab.executor.park import ParkMode
 from sa_home_devlab.executor.runner import JUNIT_FILE, RunRequest, RunResult, TestRunner
 from sa_home_devlab.executor.spec import SPEC_FILE, load_project_spec
+from sa_home_devlab.executor.state_io import load_model, save_model
 from sa_home_devlab.hub.queue import Job
-from sa_home_devlab.utils.files import load_model, save_model
 
 log = logging.getLogger(__name__)
 
@@ -332,7 +332,9 @@ class TestWorker(WorkerLoops):
         return dict(fields) if isinstance(fields, dict) else {}
 
     async def _answer(self, job: Job) -> None:
-        answer = await self._settings.ask_runner.complete(job, self._ask_fields(job))
+        runner = self._settings.ask_runner
+        assert runner is not None
+        answer = await runner.complete(job, self._ask_fields(job))
         await self._hub.post(job.id, protocol.MSG_DONE, {protocol.PAYLOAD_TEXT: answer})
 
     async def _drop_branch(self, mirror: ProjectMirror | None, ref: str) -> None:

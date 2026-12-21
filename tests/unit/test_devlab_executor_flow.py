@@ -14,6 +14,7 @@ from sa_home_devlab.executor.hub import ExecutorHub, HubRequestError
 from sa_home_devlab.executor.mirror import GitError, ProjectMirror, remote_url
 from sa_home_devlab.executor.runner import JUNIT_FILE
 from sa_home_devlab.executor.spec import external_spec, read_external_rule
+from sa_home_devlab.executor.state_io import load_model
 from sa_home_devlab.executor.worker import (
     JOBS_DIR,
     STATE_FILE,
@@ -27,7 +28,6 @@ from sa_home_devlab.executor.worker import (
 from sa_home_devlab.hub import repos
 from sa_home_devlab.hub.app import build_hub_app
 from sa_home_devlab.hub.store import HubStore
-from sa_home_devlab.utils.files import load_model
 from tests.unit.support.agent_fakes import FakeNodes, FakeTestRunner
 from tests.unit.test_devlab_e2e import Mcp
 from tests.unit.test_devlab_git import arun_git, auth, run_git

@@ -6,7 +6,7 @@ import json
 import logging
 import re
 import secrets
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, time, timedelta
@@ -14,12 +14,12 @@ from pathlib import Path
 from typing import Any
 
 import aiosqlite
+from sa_home_node.db import Database
+from sa_home_node.time import utc_now
 
 from sa_home_devlab import protocol
-from sa_home_devlab.db.connection import Database
 from sa_home_devlab.hub import joblogs, repos
 from sa_home_devlab.hub.errors import HubError
-from sa_home_devlab.utils.clock import utc_now
 
 log = logging.getLogger(__name__)
 
@@ -305,7 +305,7 @@ class HubQueue:
         self._finish_events: dict[str, asyncio.Event] = {}
 
     @asynccontextmanager
-    async def _tx(self) -> AsyncIterator[aiosqlite.Connection]:
+    async def _tx(self) -> AsyncGenerator[aiosqlite.Connection, None]:
         async with self._lock, self._db.transaction() as conn:
             yield conn
 
@@ -648,7 +648,7 @@ class HubQueue:
             f"GROUP BY job_id",
             (*job_ids, protocol.DIRECTION_TO_CLIENT, protocol.MSG_STEP_DONE),
         )
-        rows = await cur.fetchall()
+        rows = list(await cur.fetchall())
         if not rows:
             return {}
         job_ids_with_steps = [row["job_id"] for row in rows]
@@ -784,6 +784,7 @@ class HubQueue:
             (*protocol.ACTIVE_STATUSES, protocol.STATUS_QUEUED),
         )
         row = await cur.fetchone()
+        assert row is not None
         return jobs, row[0]
 
     async def claim(
@@ -1192,7 +1193,7 @@ class HubQueue:
         cur = await conn.execute(
             sql, (protocol.DIRECTION_TO_EXECUTOR, protocol.MSG_RESUME, *args)
         )
-        return await cur.fetchall()
+        return list(await cur.fetchall())
 
     async def reviews(
         self, model: str = "", since: str = ""

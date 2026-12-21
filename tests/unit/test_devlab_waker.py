@@ -3,12 +3,12 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+from sa_home_node.time import utc_now
 from sa_home_node.wake.ready import READY, UNREACHABLE
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import store as store_module
 from sa_home_devlab.hub.store import HubStore, Principal
-from sa_home_devlab.utils.clock import utc_now
 
 CLIENT = "claude-laptop"
 EXECUTOR = "node-executor"

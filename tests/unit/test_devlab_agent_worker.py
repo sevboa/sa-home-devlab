@@ -28,8 +28,8 @@ from sa_home_devlab.executor.agent_worker import (
 )
 from sa_home_devlab.executor.hub import ExecutorHub, HubRequestError
 from sa_home_devlab.executor.routing import CatalogEntry
+from sa_home_devlab.executor.state_io import load_model
 from sa_home_devlab.hub.task_parts import DESCRIPTIONS, FORBIDDEN_NOTE, TITLE_DESCRIPTION
-from sa_home_devlab.utils.files import load_model
 from tests.unit.support import hub_env
 from tests.unit.support.agent_fakes import ScriptedChatModel, StaticCatalog, local_entry, tool_reply
 from tests.unit.support.hub_env import PROJECT, hub_branch, tracked_files

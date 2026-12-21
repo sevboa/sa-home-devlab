@@ -5,6 +5,8 @@ import contextlib
 import logging
 
 from aiohttp import web
+from sa_home_node.process import ProcResult
+from sa_home_node.process import run as _run_process
 
 from sa_home_devlab import protocol
 from sa_home_devlab.address import resolve_bind_address
@@ -15,12 +17,16 @@ from sa_home_devlab.models.ledger import Ledger
 from sa_home_devlab.models.limits import RateWindow
 from sa_home_devlab.models.neighbor import NeighborGate, start_following, stop_following
 from sa_home_devlab.models.slice import SliceControl
-from sa_home_devlab.utils.process import run as _run_process
 
 log = logging.getLogger(__name__)
 
 PROVIDER_QUOTA_INTERVAL_S = 3600.0
 FALLBACK_NEIGHBOR_SOCKET = "./data/llm.sock"
+SLICE_COMMAND_TIMEOUT_S = 60.0
+
+
+async def _run_slice_command(argv: list[str]) -> ProcResult:
+    return await _run_process(argv, timeout=SLICE_COMMAND_TIMEOUT_S)
 
 
 async def heartbeat_loop(
@@ -54,7 +60,7 @@ async def run_models(ctx) -> None:
             "devlab_models: нужны hub_url, hub_token и хотя бы одна [devlab_models.<имя>]"
         )
     host = await resolve_bind_address(cfg.bind_host, cfg.address_command)
-    control = SliceControl(_run_process)
+    control = SliceControl(_run_slice_command)
     backends = {
         name: build_backend(name, spec, cfg, control) for name, spec in cfg.entries.items()
     }

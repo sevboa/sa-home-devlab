@@ -3,12 +3,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 
+from sa_home_node.process import ProcResult
+
 from sa_home_devlab import protocol
-from sa_home_devlab.utils.process import ProcessResult
 
 log = logging.getLogger(__name__)
 
-Runner = Callable[[list[str]], Awaitable[ProcessResult]]
+Runner = Callable[[list[str]], Awaitable[ProcResult]]
 
 
 class SliceControl:

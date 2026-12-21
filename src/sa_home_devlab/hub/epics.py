@@ -10,9 +10,10 @@ from pathlib import Path
 from typing import Any
 
 import aiosqlite
+from sa_home_node.db import Database
+from sa_home_node.time import utc_now
 
 from sa_home_devlab import protocol
-from sa_home_devlab.db.connection import Database
 from sa_home_devlab.hub import joblogs, repos
 from sa_home_devlab.hub.epic_plan import (
     PlanTask,
@@ -36,7 +37,6 @@ from sa_home_devlab.hub.queue import (
 )
 from sa_home_devlab.hub.task_parts import compose_task, part_reasons
 from sa_home_devlab.hub.tool_texts import Phrase, Phrases
-from sa_home_devlab.utils.clock import utc_now
 
 log = logging.getLogger(__name__)
 
@@ -633,7 +633,7 @@ class HubEpics:
             all_red = list(dict.fromkeys(filtered_stored + current_red + red))
             red = all_red
         plan_tasks = [
-            PlanTask(t.title, t.task, t.model, t.profile, t.paths, t.depends_on) for t in tasks
+            PlanTask(t.title, t.task, t.model, t.profile, tuple(t.paths), tuple(t.depends_on)) for t in tasks
         ]
         extra = neighbors_note(plan_tasks, task.idx) if is_tester else ""
         async with self._db.transaction() as conn:

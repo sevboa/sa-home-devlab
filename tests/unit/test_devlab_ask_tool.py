@@ -6,12 +6,12 @@ import json
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
+from sa_home_node.process import run
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import http, mcp_http, mcp_tools
 from sa_home_devlab.hub.mcp_tools import tool_texts
 from sa_home_devlab.hub.store import HubStore
-from sa_home_devlab.utils.process import run
 
 LOOPBACK = "127.0.0.1"
 PROJECT = "proj"
@@ -64,11 +64,14 @@ async def register(test_client, store, headers):
     is_error, _ = await rpc(test_client, headers, protocol.TOOL_PROJECT_ADD, name=PROJECT)
     assert not is_error
     repo = str(store.git_root / f"{PROJECT}{protocol.GIT_REPO_SUFFIX}")
-    tree = await run(["git", "--git-dir", repo, "hash-object", "-t", "tree", "/dev/null"])
+    tree = await run(["git", "--git-dir", repo, "hash-object", "-t", "tree", "/dev/null"], timeout=60.0)
     ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
-    commit = await run(["git", *ident, "--git-dir", repo, "commit-tree", tree.stdout_text.strip(), "-m", "b"])
+    commit = await run(
+        ["git", *ident, "--git-dir", repo, "commit-tree", tree.stdout_text.strip(), "-m", "b"], timeout=60.0
+    )
     await run(
-        ["git", "--git-dir", repo, "update-ref", protocol.HEADS_REF_PREFIX + BASE, commit.stdout_text.strip()]
+        ["git", "--git-dir", repo, "update-ref", protocol.HEADS_REF_PREFIX + BASE, commit.stdout_text.strip()],
+        timeout=60.0,
     )
 
 

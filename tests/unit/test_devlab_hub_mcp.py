@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
+from sa_home_node.process import run
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import http, mcp_http, mcp_tools
@@ -14,7 +15,6 @@ from sa_home_devlab.hub.mcp_tools import RESOURCE_URIS, TOOLS_BY_NAME, tool_text
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.hub.task_parts import compose_task
 from sa_home_devlab.hub.tool_texts import TOOLS_LANGS, load_catalog
-from sa_home_devlab.utils.process import run
 
 LOOPBACK = "127.0.0.1"
 NODE_NAMES = ("alice", "bob", "cl", "gw", "laptop", "other", "other-one", "pc", "pc2", "runner", "who")
@@ -117,11 +117,13 @@ async def register(client, store, headers, branch=BASE):
     is_error, _ = await call(client, headers, protocol.TOOL_PROJECT_ADD, name=PROJECT)
     assert not is_error
     repo = str(store.git_root / f"{PROJECT}{protocol.GIT_REPO_SUFFIX}")
-    tree = await run(["git", "--git-dir", repo, "hash-object", "-t", "tree", "/dev/null"])
+    tree = await run(["git", "--git-dir", repo, "hash-object", "-t", "tree", "/dev/null"], timeout=60.0)
     ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
-    commit = await run(["git", *ident, "--git-dir", repo, "commit-tree", tree.stdout_text.strip(), "-m", "b"])
+    commit = await run(
+        ["git", *ident, "--git-dir", repo, "commit-tree", tree.stdout_text.strip(), "-m", "b"], timeout=60.0
+    )
     ref = protocol.HEADS_REF_PREFIX + branch
-    await run(["git", "--git-dir", repo, "update-ref", ref, commit.stdout_text.strip()])
+    await run(["git", "--git-dir", repo, "update-ref", ref, commit.stdout_text.strip()], timeout=60.0)
 
 
 async def submit(client, headers, **overrides):
@@ -582,8 +584,8 @@ async def test_roles(client, store, role, status):
 
 async def push_ref(store, name):
     repo = str(store.git_root / f"{PROJECT}{protocol.GIT_REPO_SUFFIX}")
-    sha = await run(["git", "--git-dir", repo, "rev-parse", f"refs/heads/{BASE}"])
-    await run(["git", "--git-dir", repo, "update-ref", f"refs/heads/{name}", sha.stdout_text.strip()])
+    sha = await run(["git", "--git-dir", repo, "rev-parse", f"refs/heads/{BASE}"], timeout=60.0)
+    await run(["git", "--git-dir", repo, "update-ref", f"refs/heads/{name}", sha.stdout_text.strip()], timeout=60.0)
     return sha.stdout_text.strip()
 
 
@@ -1107,11 +1109,12 @@ async def test_all_jobs_client_reads_foreign_epic(store, alice):
 
 
 async def commit_in(repo, message, parent=None):
-    tree = await run(["git", "--git-dir", repo, "hash-object", "-t", "tree", "/dev/null"])
+    tree = await run(["git", "--git-dir", repo, "hash-object", "-t", "tree", "/dev/null"], timeout=60.0)
     ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
     parents = ["-p", parent] if parent else []
     commit = await run(
-        ["git", *ident, "--git-dir", repo, "commit-tree", tree.stdout_text.strip(), *parents, "-m", message]
+        ["git", *ident, "--git-dir", repo, "commit-tree", tree.stdout_text.strip(), *parents, "-m", message],
+        timeout=60.0,
     )
     return commit.stdout_text.strip()
 
@@ -1119,14 +1122,14 @@ async def commit_in(repo, message, parent=None):
 @pytest.fixture
 async def upstream(tmp_path):
     repo = str(tmp_path / "upstream.git")
-    await run(["git", "init", "--bare", "--initial-branch=main", repo])
+    await run(["git", "init", "--bare", "--initial-branch=main", repo], timeout=60.0)
     first = await commit_in(repo, "first")
     second = await commit_in(repo, "second", first)
-    await run(["git", "--git-dir", repo, "update-ref", "refs/heads/main", second])
-    await run(["git", "--git-dir", repo, "update-ref", "refs/tags/v1.2", first])
-    await run(["git", "--git-dir", repo, "update-ref", "refs/tags/v1.10", second])
-    await run(["git", "--git-dir", repo, "update-ref", "refs/heads/dev/old", first])
-    await run(["git", "--git-dir", repo, "update-ref", "refs/tags/web-v1.3", first])
+    await run(["git", "--git-dir", repo, "update-ref", "refs/heads/main", second], timeout=60.0)
+    await run(["git", "--git-dir", repo, "update-ref", "refs/tags/v1.2", first], timeout=60.0)
+    await run(["git", "--git-dir", repo, "update-ref", "refs/tags/v1.10", second], timeout=60.0)
+    await run(["git", "--git-dir", repo, "update-ref", "refs/heads/dev/old", first], timeout=60.0)
+    await run(["git", "--git-dir", repo, "update-ref", "refs/tags/web-v1.3", first], timeout=60.0)
     return {"url": repo, "main": second, "v1.2": first, "v1.10": second}
 
 
@@ -1181,7 +1184,7 @@ async def test_base_from_upstream_ref_moves_existing_base(upstream_client, store
     assert not is_error
     assert (made["sha"], made["source"], made["previous_sha"]) == (upstream[ref], "upstream", old)
     repo = str(store.git_root / f"{PROJECT}{protocol.GIT_REPO_SUFFIX}")
-    head = await run(["git", "--git-dir", repo, "rev-parse", "refs/heads/base/vpn"])
+    head = await run(["git", "--git-dir", repo, "rev-parse", "refs/heads/base/vpn"], timeout=60.0)
     assert head.stdout_text.strip() == upstream[ref]
 
 
@@ -1211,14 +1214,17 @@ async def test_base_unknown_upstream_ref_points_to_branches(upstream_client, sto
 async def commit_file(store, branch, parent_branch, path, content):
     repo = str(store.git_root / f"{PROJECT}{protocol.GIT_REPO_SUFFIX}")
     checkout = store.git_root / f"checkout-{branch.replace('/', '-')}"
-    await run(["git", "clone", "--quiet", "--branch", parent_branch, repo, str(checkout)])
+    await run(["git", "clone", "--quiet", "--branch", parent_branch, repo, str(checkout)], timeout=60.0)
     target = checkout / path
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content)
     work = ["git", "-C", str(checkout), "-c", "user.name=t", "-c", "user.email=t@t"]
-    await run([*work, "add", path])
-    await run([*work, "commit", "--quiet", "-m", "c"])
-    await run(["git", "--git-dir", repo, "fetch", "--quiet", str(checkout), f"HEAD:refs/heads/{branch}"])
+    await run([*work, "add", path], timeout=60.0)
+    await run([*work, "commit", "--quiet", "-m", "c"], timeout=60.0)
+    await run(
+        ["git", "--git-dir", repo, "fetch", "--quiet", str(checkout), f"HEAD:refs/heads/{branch}"],
+        timeout=60.0,
+    )
 
 
 async def test_file_reads_lines_from_agent_branch(client, store, alice):

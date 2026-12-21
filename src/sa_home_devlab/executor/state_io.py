@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from pydantic import BaseModel
+from sa_home_node.files import atomic_write_text
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -15,5 +16,4 @@ def load_model(model_cls: type[T], path: Path) -> T:
 
 
 def save_model(model: BaseModel, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(model.model_dump_json())
+    atomic_write_text(path, model.model_dump_json())

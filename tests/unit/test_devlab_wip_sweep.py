@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from sa_home_node.time import utc_now
+
 from sa_home_devlab import protocol
-from sa_home_devlab.utils.clock import utc_now
 from tests.unit import test_devlab_executor_flow as executor_tests
 from tests.unit.test_devlab_agent_repo import hub_branch
 

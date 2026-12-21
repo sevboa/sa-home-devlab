@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
+from sa_home_node.process import run
 
 from sa_home_devlab import protocol, task_template
 from sa_home_devlab.hub import git_http, http, mcp_http
@@ -12,7 +13,6 @@ from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG
 from sa_home_devlab.protocol import TASK_BOUNDS, TASK_GOAL
-from sa_home_devlab.utils.process import run
 
 LOOPBACK = "127.0.0.1"
 FOREIGN = "10.1.2.3"
@@ -124,11 +124,13 @@ async def register(client, store, headers):
     is_error, _ = await call(client, headers, protocol.TOOL_PROJECT_ADD, name=PROJECT)
     assert not is_error
     repo = str(store.git_root / f"{PROJECT}{protocol.GIT_REPO_SUFFIX}")
-    tree = await run(["git", "--git-dir", repo, "hash-object", "-t", "tree", "/dev/null"])
+    tree = await run(["git", "--git-dir", repo, "hash-object", "-t", "tree", "/dev/null"], timeout=60.0)
     ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
-    commit = await run(["git", *ident, "--git-dir", repo, "commit-tree", tree.stdout_text.strip(), "-m", "b"])
+    commit = await run(
+        ["git", *ident, "--git-dir", repo, "commit-tree", tree.stdout_text.strip(), "-m", "b"], timeout=60.0
+    )
     ref = protocol.HEADS_REF_PREFIX + BASE
-    await run(["git", "--git-dir", repo, "update-ref", ref, commit.stdout_text.strip()])
+    await run(["git", "--git-dir", repo, "update-ref", ref, commit.stdout_text.strip()], timeout=60.0)
 
 
 async def test_token_outside_nodes_with_tools_and_node_is_stored(store):
