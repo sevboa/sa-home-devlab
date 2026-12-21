@@ -25,6 +25,21 @@ from sa_home_devlab.hub.epic_plan import (
     red_tests_note,
     tester_locked_files,
 )
+from sa_home_devlab.hub.epic_reactions import (
+    TERMINAL_RETRY_STATUSES,
+    UNSET,
+    AutoResumeFailed,
+    EnsureEpicRunning,
+    ReactionAction,
+    ReactionInput,
+    ResumeAfterTestFix,
+    SetEpicStatus,
+    SpawnArchitect,
+    StopLiveArchitect,
+    UpdateTask,
+    WaitOwner,
+    decide,
+)
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.queue import (
     JOB_ID_ALPHABET,
@@ -96,6 +111,21 @@ def _epic(row: aiosqlite.Row) -> Epic:
     if "carried_red" not in keys:
         data["carried_red"] = ""
     return Epic(**data)
+
+
+def _task_update_fields(action: UpdateTask) -> dict[str, Any]:
+    fields_to_set: dict[str, Any] = {}
+    if not isinstance(action.outcome, type(UNSET)):
+        fields_to_set["outcome"] = action.outcome
+    if not isinstance(action.failures, type(UNSET)):
+        fields_to_set["failures"] = action.failures
+    if not isinstance(action.architect_job_id, type(UNSET)):
+        fields_to_set["architect_job_id"] = action.architect_job_id
+    if action.set_marked is True:
+        fields_to_set["marked"] = utc_now().isoformat()
+    elif action.set_marked is False:
+        fields_to_set["marked"] = None
+    return fields_to_set
 
 
 def _epic_task(row: aiosqlite.Row) -> EpicTask:
@@ -892,103 +922,91 @@ class HubEpics:
         await self._ensure_running(epic)
         return True
 
+    async def _reaction_input(
+        self,
+        epic: Epic,
+        task: EpicTask,
+        tasks: Sequence[EpicTask],
+        job: Job,
+        architect: bool,
+    ) -> ReactionInput:
+        question_text = ""
+        is_crane = False
+        architect_saw_question = False
+        architect_job_done = False
+        tester_active = False
+        if job.status == protocol.STATUS_WAITING_OWNER:
+            msg = await self._queue.last_message(job.id, protocol.MSG_QUESTION)
+            question_text = msg.payload.get(protocol.PAYLOAD_TEXT, "") if msg else ""
+            is_crane = bool(msg and msg.payload.get(protocol.PAYLOAD_CRANE))
+            architect_saw_question = bool(
+                msg is not None and await self._architect_saw(epic.id, task.idx, msg)
+            )
+        elif job.status in TERMINAL_RETRY_STATUSES:
+            if architect and task.architect_job_id is not None:
+                arch_job = await self._queue.get_job(task.architect_job_id)
+                architect_job_done = bool(arch_job and arch_job.status == protocol.STATUS_DONE)
+            elif not task.outcome and task.architect_job_id is None and task.architect_answers > 0:
+                tester_idx = _tester_idx(task, tasks)
+                if tester_idx is not None:
+                    tester_task = tasks[tester_idx]
+                    tester_active = not tester_task.outcome and tester_task.job_id is not None
+        return ReactionInput(
+            epic_id=epic.id,
+            epic_status=epic.status,
+            epic_notes=epic.notes,
+            task_idx=task.idx,
+            task_title=task.title,
+            task_outcome=task.outcome,
+            task_failures=task.failures,
+            task_architect_job_id=task.architect_job_id,
+            task_architect_answers=task.architect_answers,
+            job_id=job.id,
+            job_status=job.status,
+            job_client=job.client,
+            architect=architect,
+            question_text=question_text,
+            is_crane=is_crane,
+            architect_saw_question=architect_saw_question,
+            architect_job_done=architect_job_done,
+            tester_active=tester_active,
+        )
+
+    async def _apply_reaction(
+        self,
+        epic: Epic,
+        task: EpicTask,
+        tasks: Sequence[EpicTask],
+        job: Job,
+        action: ReactionAction,
+    ) -> None:
+        match action:
+            case SpawnArchitect(text=text):
+                await self._architect_job(epic, task, tasks, job, text)
+            case WaitOwner(text=text):
+                await self._wait(epic, job, text)
+            case StopLiveArchitect(client=client, architect_job_id=arch_id):
+                await self._stop_live_architect(client, arch_id)
+            case ResumeAfterTestFix():
+                await self._resume_after_test_fix(job)
+            case AutoResumeFailed(text=text):
+                await self._queue.post_from_client(
+                    job.client,
+                    job.id,
+                    protocol.MSG_RESUME,
+                    {protocol.PAYLOAD_TEXT: text},
+                    observe=False,
+                )
+            case UpdateTask():
+                await self._update_task(epic.id, task.idx, **_task_update_fields(action))
+            case SetEpicStatus(status=status):
+                await self._set_epic(epic.id, status)
+            case EnsureEpicRunning():
+                await self._ensure_running(epic)
+
     async def _react(
         self, epic: Epic, task: EpicTask, tasks, job: Job, architect: bool = True
     ) -> None:
-        if job.status in (
-            protocol.STATUS_QUEUED,
-            protocol.STATUS_RUNNING,
-            protocol.STATUS_WAITING_OWNER,
-        ):
-            if job.status == protocol.STATUS_WAITING_OWNER:
-                msg = await self._queue.last_message(job.id, protocol.MSG_QUESTION)
-                text = msg.payload.get(protocol.PAYLOAD_TEXT, "") if msg else ""
-                is_crane = bool(msg and msg.payload.get(protocol.PAYLOAD_CRANE))
-                if msg is not None and await self._architect_saw(epic.id, task.idx, msg):
-                    return
-                if (
-                    architect
-                    and not is_crane
-                    and epic.notes
-                    and task.architect_answers < protocol.EPIC_MAX_ARCHITECT_ANSWERS
-                    and task.architect_job_id is None
-                ):
-                    await self._architect_job(epic, task, tasks, job, text)
-                elif not architect or is_crane:
-                    await self._wait(epic, job, text)
-            if task.architect_job_id and job.status != protocol.STATUS_WAITING_OWNER:
-                await self._stop_live_architect(job.client, task.architect_job_id)
-                await self._update_task(epic.id, task.idx, architect_job_id=None)
-            if task.outcome:
-                await self._update_task(epic.id, task.idx, outcome="", marked=None)
-            if epic.status == protocol.EPIC_WAITING_OWNER:
-                await self._update_task(epic.id, task.idx, failures=0)
-                await self._set_epic(epic.id, protocol.EPIC_RUNNING)
-            return
-        if architect and task.architect_job_id is not None:
-            if job.status in (protocol.STATUS_STOPPED, protocol.STATUS_FAILED):
-                arch_job_id = task.architect_job_id
-                arch_job = await self._queue.get_job(arch_job_id)
-                if arch_job and arch_job.status == protocol.STATUS_DONE:
-                    await self._resume_after_test_fix(job)
-                    await self._update_task(epic.id, task.idx, architect_job_id=None, failures=0)
-                    await self._ensure_running(epic)
-                    return
-            return
-        if (
-            job.status in (protocol.STATUS_STOPPED, protocol.STATUS_FAILED)
-            and not task.outcome
-            and task.architect_job_id is None
-            and task.architect_answers > 0
-        ):
-            tester_idx = _tester_idx(task, tasks)
-            if tester_idx is not None:
-                tester_task = tasks[tester_idx]
-                if not tester_task.outcome and tester_task.job_id is not None:
-                    await self._resume_after_test_fix(job)
-                    await self._update_task(epic.id, task.idx, failures=0)
-                    await self._ensure_running(epic)
-                    return
-        outcome = OUTCOME_FAILED if job.status == protocol.STATUS_FAILED else OUTCOME_STOPPED
-        failures = task.failures
-        if task.outcome != outcome:
-            failures += 1 if outcome == OUTCOME_FAILED else 0
-            await self._update_task(
-                epic.id,
-                task.idx,
-                outcome=outcome,
-                failures=failures,
-                marked=utc_now().isoformat(),
-            )
-        number = f"Эпик {epic.id}, задача {task.idx} ({task.title}), задание {job.id}"
-        stop_text = f"{number}: остановлено. Верни в очередь (devlab_resume) или правь план."
-        failure_text = (
-            f"{number}: провал {failures} раз подряд. Остальные задачи не стартуют: "
-            "смени модель или поправь задачу и верни задание (devlab_resume)."
-        )
-        allowed = (
-            architect
-            and epic.notes
-            and task.architect_answers < protocol.EPIC_MAX_ARCHITECT_ANSWERS
-            and task.architect_job_id is None
-        )
-        if outcome == OUTCOME_STOPPED:
-            if allowed:
-                await self._architect_job(epic, task, tasks, job, stop_text)
-                return
-            await self._wait(epic, job, stop_text)
-            return
-        if failures < protocol.EPIC_MAX_TASK_FAILURES:
-            await self._queue.post_from_client(
-                job.client,
-                job.id,
-                protocol.MSG_RESUME,
-                {protocol.PAYLOAD_TEXT: "Повтор после провала: прошлая попытка не удалась."},
-                observe=False,
-            )
-            await self._update_task(epic.id, task.idx, outcome="", marked=None)
-            return
-        if allowed:
-            await self._architect_job(epic, task, tasks, job, failure_text)
-            return
-        await self._wait(epic, job, failure_text)
+        snapshot = await self._reaction_input(epic, task, tasks, job, architect)
+        for action in decide(snapshot):
+            await self._apply_reaction(epic, task, tasks, job, action)
