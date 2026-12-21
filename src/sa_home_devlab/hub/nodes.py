@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, runtime_checkable
 
 from sa_home_node.proto.endpoints import TcpEndpoint, parse_endpoint
+from sa_home_node.proto.wire import ProtoError, ServiceUnavailableError
 
 log = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ class SwarmNodes:
         try:
             state = await self._fetch_state()
             fresh = await self._from_state(state)
-        except (OSError, TimeoutError, ValueError) as exc:
+        except (OSError, TimeoutError, ValueError, ServiceUnavailableError, ProtoError) as exc:
             log.warning("Список нод роя не обновился (%s), беру прежний", type(exc).__name__)
             return
         self._known = fresh

@@ -17,7 +17,7 @@ from sa_home_devlab.agent.remote import REMOTE_R1
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.tools import ToolBox
-from sa_home_devlab.config import DevlabModelConfig
+from sa_home_devlab.config import DevlabModelConfig, DevlabProfileConfig
 from sa_home_devlab.executor.agent_worker import (
     AgentSettings,
     AgentWorker,
@@ -478,3 +478,62 @@ async def test_conflicting_gateway_passports_warn_and_pick_first_gateway(tmp_pat
         assert resolve_passport(list(reversed(entries))) == expected
     finally:
         await store.close()
+
+
+async def test_missing_prompt_set_allowed_in_code_mode(tmp_path):
+    class _ReachedSandbox(RuntimeError):
+        pass
+
+    def reader(key: str) -> str:
+        if key.endswith("noset/intro.md"):
+            raise FileNotFoundError(key)
+        return fake_prompt(key)
+
+    use_prompt_texts(reader)
+    sandbox_called = False
+
+    def spy_sandbox(_req):
+        nonlocal sandbox_called
+        sandbox_called = True
+        raise _ReachedSandbox()
+
+    fake_repo = SimpleNamespace(base="main", open=AsyncMock(), workdir=tmp_path)
+    fake_mirror = SimpleNamespace(read_file=AsyncMock(return_value=b""))
+    settings = AgentSettings(
+        hub_url="http://hub",
+        token="tok",
+        work_dir=tmp_path,
+        poll_interval_s=0.01,
+        heartbeat_interval_s=0.01,
+        profiles={"coder": DevlabProfileConfig(code_mode=True)},
+    )
+    catalog = _StaticCatalog(
+        [
+            CatalogEntry(
+                name="m-custom",
+                gateway="gw-a",
+                url="http://gw",
+                remote=False,
+                prompt_set="noset",
+                include_setting=True,
+            )
+        ]
+    )
+    worker = AgentWorker(
+        SimpleNamespace(),
+        lambda *args: None,
+        spy_sandbox,
+        settings,
+        catalog,
+    )
+    worker._make_repo = lambda _run: fake_repo
+    worker._warn_closed_tracked = AsyncMock()
+    worker._baseline = AsyncMock(return_value="base-sha")
+    job = replace(_job(), params={S.PARAM_PROFILE: "coder"})
+    run = JobRun(job, tmp_path, fake_mirror)
+    try:
+        with pytest.raises(_ReachedSandbox):
+            await worker._execute(run)
+        assert sandbox_called
+    finally:
+        use_prompt_texts(fake_prompt)

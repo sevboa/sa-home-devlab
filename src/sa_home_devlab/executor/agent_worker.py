@@ -558,9 +558,11 @@ class AgentWorker(WorkerLoops):
             lambda: run.mirror.read_file(repo.base, SPEC_FILE),
         )
         spec = AgentSpec.from_project(project)
-        checked_entries = await self._check_model(job, project)
-        passport = resolve_passport(checked_entries)
         profile_name, profile = self._profile_of(job)
+        checked_entries = await self._check_model(
+            job, project, code_mode=bool(profile and profile.code_mode)
+        )
+        passport = resolve_passport(checked_entries)
         if profile is not None:
             spec = replace(
                 spec,
@@ -749,14 +751,16 @@ class AgentWorker(WorkerLoops):
             max_tokens=token_ceiling(entries, limits.max_tokens) * factor,
         )
 
-    async def _check_model(self, job: Job, project: ProjectSpec) -> list[CatalogEntry]:
+    async def _check_model(
+        self, job: Job, project: ProjectSpec, *, code_mode: bool = False
+    ) -> list[CatalogEntry]:
         entries = await self._catalog.entries(job.model)
         if not entries:
             raise ModelUnavailable(MODEL_MISSING_REASON.format(model=job.model))
         if not project.agent.allow_remote_models and any(e.remote for e in entries):
             raise ModelUnavailable(REMOTE_FORBIDDEN_REASON.format(model=job.model))
-        passport = resolve_passport(entries)
-        _check_prompt_set(job.model, passport)
+        if not code_mode:
+            _check_prompt_set(job.model, resolve_passport(entries))
         return entries
 
     async def _warn_closed_tracked(self, run: JobRun, base: str, spec: AgentSpec) -> None:
