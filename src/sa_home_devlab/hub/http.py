@@ -9,9 +9,9 @@ from aiohttp import web
 from sa_home_devlab import protocol
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.nodes import NodeDirectory
-from sa_home_devlab.hub.queue import TransitionRefused
 from sa_home_devlab.hub.store import HubStore, Principal
 from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG
+from sa_home_devlab.hub.transitions import TransitionRefused
 from sa_home_devlab.silence import SilenceSource, SilenceState, silence_period, silence_view
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]

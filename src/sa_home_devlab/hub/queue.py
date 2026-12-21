@@ -19,7 +19,8 @@ from sa_home_node.time import utc_now
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import joblogs, repos
 from sa_home_devlab.hub.errors import HubError
-from sa_home_devlab.wire import Job, Message, closed_active_seconds
+from sa_home_devlab.hub.transitions import check_transition, transition_job
+from sa_home_devlab.wire import Job, Message
 
 log = logging.getLogger(__name__)
 
@@ -60,12 +61,6 @@ LIVE_KEYS = (
     protocol.FIELD_CONTEXT_LIMIT,
     protocol.FIELD_FOLDS,
 )
-
-
-class TransitionRefused(HubError):
-    def __init__(self, status: str, **values: object) -> None:
-        super().__init__("job_transition_refused", **values)
-        self.status = status
 
 
 def _job(row: aiosqlite.Row) -> Job:
@@ -722,7 +717,7 @@ class HubQueue:
                 return None
             job = _job(row)
             now_dt = utc_now()
-            self._check_transition(job, protocol.STATUS_RUNNING)
+            check_transition(job, protocol.STATUS_RUNNING)
             if protocol.PARAM_FALLBACK in job.params and job.model not in models:
                 params = {**job.params, protocol.PARAM_ORIGINAL_MODEL: job.model}
                 await conn.execute(
@@ -733,16 +728,13 @@ class HubQueue:
                         job.id,
                     ),
                 )
-            await conn.execute(
-                "UPDATE jobs SET status = ?, executor = ?, started = COALESCE(started, ?),"
-                " finished = NULL, active_seconds = ?, active_since = ? WHERE id = ?",
-                (
-                    protocol.STATUS_RUNNING,
-                    executor,
-                    now_dt.isoformat(),
-                    *HubQueue._active_after(job, protocol.STATUS_RUNNING, now_dt),
-                    job.id,
-                ),
+            await transition_job(
+                conn,
+                job,
+                protocol.STATUS_RUNNING,
+                now=now_dt,
+                executor=executor,
+                set_started=True,
             )
             return await self._load(conn, job.id)
 
@@ -794,8 +786,7 @@ class HubQueue:
                             "message_impossible_in_status", job_id=job_id, kind=kind, job_status=job.status
                         )
                 else:
-                    self._check_transition(job, target)
-                    await self._set_status(conn, job, target)
+                    await transition_job(conn, job, target, now=utc_now())
                     if target in (protocol.STATUS_FAILED, protocol.STATUS_STOPPED):
                         await HubQueue._notify_dependents(conn, job, target)
             if kind == protocol.MSG_TEST_DONE:
@@ -887,8 +878,7 @@ class HubQueue:
             else protocol.AGENT_MAX_REQUEUES
         )
         if attempts >= limit:
-            self._check_transition(job, protocol.STATUS_FAILED)
-            await self._set_status(conn, job, protocol.STATUS_FAILED)
+            await transition_job(conn, job, protocol.STATUS_FAILED, now=utc_now())
             await HubQueue._notify_dependents(conn, job, protocol.STATUS_FAILED)
             if job.kind == protocol.JOB_KIND_TEST:
                 text = f"исполнитель перезапускался во время прогона {attempts + 1} раз"
@@ -896,15 +886,14 @@ class HubQueue:
                 text = f"модель недоступна, задание возвращалось в очередь {attempts + 1} раз"
             return protocol.MSG_FAILED, {protocol.PAYLOAD_TEXT: text}
         params = {**job.params, protocol.PARAM_ATTEMPTS: attempts + 1}
-        await conn.execute(
-            "UPDATE jobs SET status = ?, executor = NULL, finished = NULL, params = ?,"
-            " active_seconds = ?, active_since = ? WHERE id = ?",
-            (
-                protocol.STATUS_QUEUED,
-                json.dumps(params, ensure_ascii=False),
-                *HubQueue._active_after(job, protocol.STATUS_QUEUED, utc_now()),
-                job.id,
-            ),
+        await transition_job(
+            conn,
+            job,
+            protocol.STATUS_QUEUED,
+            now=utc_now(),
+            executor=None,
+            params=params,
+            allow_requeue=True,
         )
         return protocol.MSG_REQUEUE, payload
 
@@ -924,11 +913,10 @@ class HubQueue:
             if client is not None and job.client != client:
                 raise HubError("job_foreign", job_id=job_id)
             if kind == protocol.MSG_ANSWER:
-                self._check_transition(job, protocol.STATUS_RUNNING)
-                await self._set_status(conn, job, protocol.STATUS_RUNNING)
+                await transition_job(conn, job, protocol.STATUS_RUNNING, now=utc_now())
             elif kind == protocol.MSG_RESUME:
                 if job.status != protocol.STATUS_QUEUED:
-                    self._check_transition(job, protocol.STATUS_QUEUED)
+                    check_transition(job, protocol.STATUS_QUEUED)
                 model = payload.get(protocol.PAYLOAD_MODEL)
                 if model is not None and (not isinstance(model, str) or not model.strip()):
                     raise HubError("model_non_empty")
@@ -936,7 +924,7 @@ class HubQueue:
                 if not isinstance(unlock, list) or not all(isinstance(p, str) and p.strip() for p in unlock):
                     raise HubError("unlock_paths")
                 if job.status != protocol.STATUS_QUEUED:
-                    await self._set_status(conn, job, protocol.STATUS_QUEUED)
+                    await transition_job(conn, job, protocol.STATUS_QUEUED, now=utc_now())
                 text = payload.get(protocol.PAYLOAD_TEXT)
                 remarks = text.strip() if isinstance(text, str) else ""
                 params = {
@@ -959,8 +947,7 @@ class HubQueue:
                         "UPDATE jobs SET model = ? WHERE id = ?", (model.strip(), job_id)
                     )
             elif kind == protocol.MSG_STOP:
-                self._check_transition(job, protocol.STATUS_STOPPED)
-                await self._set_status(conn, job, protocol.STATUS_STOPPED)
+                await transition_job(conn, job, protocol.STATUS_STOPPED, now=utc_now())
                 await HubQueue._notify_dependents(conn, job, protocol.STATUS_STOPPED)
                 if job.status == protocol.STATUS_QUEUED:
                     await self._post(
@@ -1477,31 +1464,6 @@ class HubQueue:
             return True
         ended = row["status"] in (protocol.STATUS_STOPPED, protocol.STATUS_FAILED)
         return ended and bool(row["finished"]) and row["finished"] < border
-
-    @staticmethod
-    def _check_transition(job: Job, target: str) -> None:
-        if target not in protocol.TRANSITIONS[job.status]:
-            raise TransitionRefused(job.status, job_id=job.id, source=job.status, target=target)
-
-    @staticmethod
-    async def _set_status(conn: aiosqlite.Connection, job: Job, target: str) -> None:
-        now = utc_now()
-        finished = now.isoformat() if target in protocol.TERMINAL_STATUSES else None
-        await conn.execute(
-            "UPDATE jobs SET status = ?, finished = ?, active_seconds = ?, active_since = ?"
-            " WHERE id = ?",
-            (target, finished, *HubQueue._active_after(job, target, now), job.id),
-        )
-
-    @staticmethod
-    def _active_after(job: Job, target: str, now: datetime) -> tuple[float, str | None]:
-        if target == protocol.STATUS_RUNNING:
-            if job.status == protocol.STATUS_RUNNING and job.active_since:
-                return job.active_seconds, job.active_since
-            return job.active_seconds, now.isoformat()
-        if job.status == protocol.STATUS_RUNNING:
-            return closed_active_seconds(job, now), None
-        return job.active_seconds, None
 
     @staticmethod
     async def _notify_dependents(
