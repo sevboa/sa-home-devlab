@@ -504,22 +504,24 @@ async def test_gateway_chat_uses_code_mode_reminder_when_execute_offered():
 
 
 @pytest.mark.parametrize(
-    ("model", "style", "expected"),
+    ("use_prompt_style", "style", "expected"),
     [
-        ("glm-x", "cb_v1", "<code/ru/cb_v1-reminder>"),
-        ("glm-x", "cb_v2", "<code/ru/cb_v2-reminder>"),
-        ("glm-x", "cb_v3", "<code/ru/cb_v3-reminder>"),
-        ("flint", "cb_v1", "<code/ru/r1-reminder>"),
+        (True, "cb_v1", "<code/ru/cb_v1-reminder>"),
+        (True, "cb_v2", "<code/ru/cb_v2-reminder>"),
+        (True, "cb_v3", "<code/ru/cb_v3-reminder>"),
+        (False, "cb_v1", "<code/ru/r1-reminder>"),
     ],
 )
-async def test_gateway_chat_reminder_follows_prompt_style(model, style, expected):
+async def test_gateway_chat_reminder_follows_prompt_style(use_prompt_style, style, expected):
     seen = {}
 
     async def handler(request):
         seen["body"] = await request.json()
         return web.json_response(reply_body("ок", [], {}))
 
-    server, chat = await run_gateway(handler, model=model, prompt_style=style)
+    server, chat = await run_gateway(
+        handler, prompt_style=style, use_prompt_style=use_prompt_style
+    )
     tools = ToolBox(LocalSandbox(Path(".")), AgentSpec(code_mode=True)).definitions
     try:
         await chat.complete([{"role": "user", "content": "x"}], tools)

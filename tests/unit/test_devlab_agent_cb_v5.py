@@ -54,10 +54,12 @@ async def run(box, code):
 @pytest.mark.parametrize("lang", ["ru", "en"])
 def test_build_system_cb_v5_is_english_whatever_the_lang(lang):
     system = build_system(
-        [("r", "text")], model="glm-x", code_mode=True, lang=lang, style=STYLE_CB_V5
+        [("r", "text")], code_mode=True, lang=lang, style=STYLE_CB_V5, use_prompt_style=True
     )
     assert system.startswith("<code/en/cb_v5-intro>")
-    assert reminder_for("glm-x", True, lang, STYLE_CB_V5) == "<code/en/cb_v5-reminder>"
+    assert (
+        reminder_for(True, lang, STYLE_CB_V5, use_prompt_style=True) == "<code/en/cb_v5-reminder>"
+    )
     assert "Project rules (mandatory):" in system
 
 

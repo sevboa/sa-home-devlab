@@ -106,6 +106,8 @@ class GatewayChat:
         session: aiohttp.ClientSession | None = None,
         prompt_style: str = DEFAULT_STYLE,
         reminder: str | None = None,
+        prompt_set: str = protocol.DEFAULT_PROMPT_SET,
+        use_prompt_style: bool = False,
     ) -> None:
         self._reminder = reminder
         self._url = base_url.rstrip("/") + protocol.HTTP_CHAT_PATH
@@ -115,6 +117,8 @@ class GatewayChat:
         self._timeout = aiohttp.ClientTimeout(total=timeout_s)
         self._temperature = temperature
         self._prompt_style = prompt_style
+        self._prompt_set = prompt_set
+        self._use_prompt_style = use_prompt_style
         self._owns_session = session is None
         self._session = session or aiohttp.ClientSession()
 
@@ -134,7 +138,11 @@ class GatewayChat:
             reminder = self._reminder
         else:
             reminder = reminder_for(
-                self._model, code_mode, _prompt_lang(tools), self._prompt_style
+                code_mode,
+                _prompt_lang(tools),
+                self._prompt_style,
+                prompt_set=self._prompt_set,
+                use_prompt_style=self._use_prompt_style,
             )
         body: dict[str, Any] = {
             "model": self._model,
@@ -278,5 +286,7 @@ class ModelFactory(Protocol):
         prompt_style: str = DEFAULT_STYLE,
         reminder: str | None = None,
         on_wait: Callable[[bool], None] | None = None,
+        prompt_set: str = protocol.DEFAULT_PROMPT_SET,
+        use_prompt_style: bool = False,
         /,
     ) -> ChatModel: ...

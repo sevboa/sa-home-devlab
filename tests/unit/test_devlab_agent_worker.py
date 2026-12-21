@@ -100,7 +100,11 @@ def make_worker(
     env.hubs.append(hub)
     return AgentWorker(
         hub,
-        factory or (lambda model_name, job_id, style="cb_v3", reminder=None, on_wait=None: model),
+        factory
+        or (
+            lambda model_name, job_id, style="cb_v3", reminder=None, on_wait=None,
+            prompt_set="plain", use_prompt_style=False: model
+        ),
         sandboxes or (lambda request: LocalSandbox(request.workdir, request.baseline)),
         AgentSettings(
             hub_url=env.hub_url,

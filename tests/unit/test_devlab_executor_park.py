@@ -107,7 +107,8 @@ def make_agent_worker(env, model, active: bool = True, mode: ParkMode | None = N
     )
     return AgentWorker(
         hub,
-        lambda model_name, job_id, style="cb_v3", reminder=None, on_wait=None: model,
+        lambda model_name, job_id, style="cb_v3", reminder=None, on_wait=None,
+        prompt_set="plain", use_prompt_style=False: model,
         lambda request: LocalSandbox(request.workdir, request.baseline),
         settings,
         StaticCatalog(local_entry("flint")),

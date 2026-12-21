@@ -136,7 +136,7 @@ async def test_failover_switches_gateway_keeping_dialog():
     assert first.content == "ок" and (first.tokens_in, first.tokens_out) == (5, 2)
     assert len(dead_bodies) == 1
     assert len(alive_bodies) == 2
-    expected = with_flow_reminder(MESSAGES, reminder_for(""))
+    expected = with_flow_reminder(MESSAGES, reminder_for())
     assert alive_bodies[0]["messages"] == dead_bodies[0]["messages"] == expected
     assert second.content == "ок"
 

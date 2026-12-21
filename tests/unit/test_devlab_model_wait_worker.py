@@ -53,7 +53,15 @@ async def test_agent_worker_signals_model_wait_to_hub(env):
     running = None
     try:
 
-        def factory(model_name, job_id, style="cb_v3", reminder=None, on_wait=None):
+        def factory(
+            model_name,
+            job_id,
+            style="cb_v3",
+            reminder=None,
+            on_wait=None,
+            prompt_set="plain",
+            use_prompt_style=False,
+        ):
             def wrapped(active):
                 if on_wait is not None:
                     on_wait(active)

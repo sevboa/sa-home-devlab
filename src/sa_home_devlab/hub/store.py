@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import secrets
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
@@ -18,6 +19,8 @@ from sa_home_devlab.hub.epics import HubEpics
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.poll_memory import PollMemory
 from sa_home_devlab.hub.schema import migrate
+
+log = logging.getLogger(__name__)
 
 HUB_DB_NAME = "hub.sqlite"
 GIT_DIR_NAME = "git"
@@ -240,17 +243,37 @@ class HubStore:
             (protocol.ROLE_GATEWAY, border),
         )
         catalog: list[dict[str, Any]] = []
+        seen_passports: dict[str, tuple[str, tuple[str, bool, bool]]] = {}
         for row in await cur.fetchall():
             data = json.loads(row["data"])
             limits = data.get(protocol.FIELD_LIMITS)
             url = {protocol.MODEL_URL: data.get(protocol.FIELD_URL, "")} if with_urls else {}
-            catalog.extend(
-                {
-                    **model,
-                    protocol.MODEL_GATEWAY: row["name"],
-                    protocol.FIELD_LIMITS: limits,
-                    **url,
-                }
-                for model in data[protocol.FIELD_MODELS]
-            )
+            gateway_name = row["name"]
+            for model in data[protocol.FIELD_MODELS]:
+                model_name = model[protocol.MODEL_NAME]
+                passport = (
+                    model.get(protocol.MODEL_PROMPT_SET) or protocol.DEFAULT_PROMPT_SET,
+                    bool(model.get(protocol.MODEL_INCLUDE_SETTING, False)),
+                    bool(model.get(protocol.MODEL_USE_PROMPT_STYLE, False)),
+                )
+                prev = seen_passports.get(model_name)
+                if prev is None:
+                    seen_passports[model_name] = (gateway_name, passport)
+                elif prev[1] != passport:
+                    log.warning(
+                        "Расхождение паспорта модели %s между шлюзами %s и %s: %s != %s",
+                        model_name,
+                        prev[0],
+                        gateway_name,
+                        prev[1],
+                        passport,
+                    )
+                catalog.append(
+                    {
+                        **model,
+                        protocol.MODEL_GATEWAY: gateway_name,
+                        protocol.FIELD_LIMITS: limits,
+                        **url,
+                    }
+                )
         return catalog

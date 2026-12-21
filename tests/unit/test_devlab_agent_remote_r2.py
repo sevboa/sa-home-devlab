@@ -68,15 +68,15 @@ def test_profile_remote_style_default_is_r1():
 @pytest.mark.parametrize("lang", ["ru", "en"])
 def test_prompt_by_remote_style(lang):
     for style in ("cb_v1", "cb_v3"):
-        system = build_system([], MODEL, code_mode=True, lang=lang, style=style)
+        system = build_system([], code_mode=True, lang=lang, style=style)
         assert system.startswith(f"<code/{lang}/r1-intro>")
-    remote = build_system([], MODEL, code_mode=True, lang=lang, style=REMOTE_R2)
+    remote = build_system([], code_mode=True, lang=lang, style=REMOTE_R2)
     assert remote.startswith(f"<code/{lang}/r2-intro>")
 
 
 def test_reminder_by_remote_style():
-    assert reminder_for(MODEL, True, "ru") == "<code/ru/r1-reminder>"
-    assert reminder_for(MODEL, True, "ru", REMOTE_R2) == "<code/ru/r2-reminder>"
+    assert reminder_for(True, "ru") == "<code/ru/r1-reminder>"
+    assert reminder_for(True, "ru", REMOTE_R2) == "<code/ru/r2-reminder>"
 
 
 def test_definitions_and_limit(project):
@@ -139,14 +139,14 @@ async def test_check_without_paths_asks_host_for_changed_tests(project):
 
 @pytest.mark.parametrize("lang", ["ru", "en"])
 def test_r3_prompt_is_independent_of_language(lang):
-    system = build_system([], MODEL, code_mode=True, lang=lang, style=REMOTE_R3)
+    system = build_system([], code_mode=True, lang=lang, style=REMOTE_R3)
     assert system.startswith("<code/en/r3-intro>")
-    assert reminder_for(MODEL, True, lang, REMOTE_R3) == "<code/en/r3-reminder>"
+    assert reminder_for(True, lang, REMOTE_R3) == "<code/en/r3-reminder>"
 
 
 def test_r3_keeps_setting_rules_and_role_text():
     system = build_system(
-        [("rules.md", "Правило")], MODEL, ["pytest"], code_mode=True, style=REMOTE_R3
+        [("rules.md", "Правило")], ["pytest"], code_mode=True, style=REMOTE_R3
     )
     assert system.startswith("<code/en/r3-intro>")
     assert "pytest" in system and "=== rules.md ===" in system

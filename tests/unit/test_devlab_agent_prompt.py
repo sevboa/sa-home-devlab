@@ -20,7 +20,7 @@ def test_prompt_build_system_joins_intro_and_rules():
 def test_prompt_build_system_code_mode_uses_code_folder():
     from sa_home_devlab.agent.prompt import build_system
 
-    result = build_system((), model="claude-x", commands=("ruff check",), code_mode=True)
+    result = build_system((), commands=("ruff check",), code_mode=True)
     assert "<code/ru/r1-intro>" in result
     assert "<code/ru/setting>" in result
 

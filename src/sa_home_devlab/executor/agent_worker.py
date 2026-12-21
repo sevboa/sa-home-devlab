@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, Field
+from sa_home_node.content import ContentError
 
 from sa_home_devlab import protocol, task_template
 from sa_home_devlab.agent.context import estimate_tokens
@@ -21,7 +22,8 @@ from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentResult, Agent
 from sa_home_devlab.agent.model import ModelFactory
 from sa_home_devlab.agent.notes import NOTES_SUFFIX, AgentNotes, prune_notes
 from sa_home_devlab.agent.paths import tracked_but_closed
-from sa_home_devlab.agent.prompt import build_system, build_task, is_glm
+from sa_home_devlab.agent.prompt import build_system, build_task
+from sa_home_devlab.agent.prompt_texts import PromptTextsMissing, prompt_text
 from sa_home_devlab.agent.remote import REMOTE_R1
 from sa_home_devlab.agent.repo import PUSH_INTERVAL_S, AgentRepo, agent_author
 from sa_home_devlab.agent.resources import resources_text
@@ -42,7 +44,13 @@ from sa_home_devlab.executor.mirror import (
     check_project_name,
     remote_url,
 )
-from sa_home_devlab.executor.routing import MODELS_ANY, Catalog, CatalogEntry
+from sa_home_devlab.executor.routing import (
+    MODELS_ANY,
+    Catalog,
+    CatalogEntry,
+    ModelPassport,
+    resolve_passport,
+)
 from sa_home_devlab.executor.spec import (
     SPEC_FILE,
     ProjectSpec,
@@ -78,6 +86,7 @@ REMOTE_FORBIDDEN_REASON = (
     "модель {model!r} внешняя, а проект запрещает внешние модели (allow_remote_models = false)"
 )
 MODEL_MISSING_REASON = "модели {model!r} нет на живых шлюзах"
+PROMPT_SET_MISSING_REASON = "набор промптов {prompt_set!r} для модели {model!r} недоступен ({missing})"
 SPEND_CRANES = (Crane.COST, Crane.TOKENS)
 CLOSED_TRACKED_SHOWN = 5
 CLOSED_TRACKED_WARNING = (
@@ -160,6 +169,21 @@ def read_profile_file(name: str, label: str, configured: str) -> str | None:
 
 class ModelUnavailable(Exception):
     pass
+
+
+def _check_prompt_set(model: str, passport: ModelPassport) -> None:
+    keys = [f"{passport.prompt_set}/intro", f"{passport.prompt_set}/reminder"]
+    if passport.include_setting:
+        keys.append(f"{passport.prompt_set}/setting")
+    for key in keys:
+        try:
+            prompt_text(key)
+        except (ContentError, FileNotFoundError, KeyError, PromptTextsMissing) as exc:
+            raise ModelUnavailable(
+                PROMPT_SET_MISSING_REASON.format(
+                    prompt_set=passport.prompt_set, model=model, missing=f"{key} ({exc})"
+                )
+            ) from None
 
 
 class ParkedEntry(BaseModel):
@@ -534,7 +558,8 @@ class AgentWorker(WorkerLoops):
             lambda: run.mirror.read_file(repo.base, SPEC_FILE),
         )
         spec = AgentSpec.from_project(project)
-        await self._check_model(job, project)
+        checked_entries = await self._check_model(job, project)
+        passport = resolve_passport(checked_entries)
         profile_name, profile = self._profile_of(job)
         if profile is not None:
             spec = replace(
@@ -549,10 +574,13 @@ class AgentWorker(WorkerLoops):
                 code_mode=profile.code_mode,
                 prompt_lang=profile.prompt_lang,
                 prompt_style=profile.prompt_style,
-                remote_style=REMOTE_R1 if is_glm(job.model) else profile.remote_style,
+                remote_style=REMOTE_R1 if passport.use_prompt_style else profile.remote_style,
             )
         spec = replace(
             spec,
+            prompt_set=passport.prompt_set,
+            include_setting=passport.include_setting,
+            use_prompt_style=passport.use_prompt_style,
             locked_paths=tuple(job.params.get(protocol.PARAM_EPIC_LOCKED) or ()),
             skip_tests=tuple(job.params.get(protocol.PARAM_EPIC_SKIP_TESTS) or ()),
             free_reads=tuple(sorted(free_read_paths(job.task))),
@@ -581,6 +609,8 @@ class AgentWorker(WorkerLoops):
             spec.chat_style,
             reminder_text,
             lambda active: self._set_phase(job.id, protocol.PHASE_MODEL_WAIT if active else None),
+            spec.prompt_set,
+            spec.use_prompt_style,
         )
         if profile is not None and profile.code_mode and profile.protocol == PROTOCOL_TEXT:
             chat = TextProtocolChat(chat)
@@ -614,12 +644,14 @@ class AgentWorker(WorkerLoops):
         )
         system = build_system(
             rules,
-            job.model,
             spec.allowed_commands,
             code_mode=spec.code_mode,
             lang=spec.prompt_lang,
             style=spec.chat_style,
             intro=intro_text,
+            prompt_set=spec.prompt_set,
+            include_setting=spec.include_setting,
+            use_prompt_style=spec.use_prompt_style,
         )
         if role_text is not None:
             system = system + "\n\n" + role_text
@@ -717,12 +749,15 @@ class AgentWorker(WorkerLoops):
             max_tokens=token_ceiling(entries, limits.max_tokens) * factor,
         )
 
-    async def _check_model(self, job: Job, project: ProjectSpec) -> None:
+    async def _check_model(self, job: Job, project: ProjectSpec) -> list[CatalogEntry]:
         entries = await self._catalog.entries(job.model)
         if not entries:
             raise ModelUnavailable(MODEL_MISSING_REASON.format(model=job.model))
         if not project.agent.allow_remote_models and any(e.remote for e in entries):
             raise ModelUnavailable(REMOTE_FORBIDDEN_REASON.format(model=job.model))
+        passport = resolve_passport(entries)
+        _check_prompt_set(job.model, passport)
+        return entries
 
     async def _warn_closed_tracked(self, run: JobRun, base: str, spec: AgentSpec) -> None:
         if not spec.secret_paths or (run.root / DIALOG_FILE).exists():

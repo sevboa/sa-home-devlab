@@ -99,6 +99,12 @@ class Gateway:
             loaded = backend.loaded()
             if loaded is not None:
                 entry[protocol.MODEL_LOADED] = loaded
+            if spec.prompt_set != protocol.DEFAULT_PROMPT_SET:
+                entry[protocol.MODEL_PROMPT_SET] = spec.prompt_set
+            if spec.include_setting:
+                entry[protocol.MODEL_INCLUDE_SETTING] = True
+            if spec.use_prompt_style:
+                entry[protocol.MODEL_USE_PROMPT_STYLE] = True
             models.append(entry)
             left = None
             if spec.rpd:

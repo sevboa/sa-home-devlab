@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from datetime import date
 from typing import Any
 
+from sa_home_devlab import protocol
 from sa_home_devlab.agent.context import FOLDED_OUTPUT_PREFIX
 from sa_home_devlab.agent.prompt_en import EN, RULES_TITLE_EN, SETTING_TITLE_EN
 from sa_home_devlab.agent.prompt_texts import prompt_text
@@ -27,35 +28,41 @@ REMARKS_TITLE = "Замечания владельца к этой работе:
 CONTINUATION_LIMIT = 100
 
 
-def is_glm(model: str) -> bool:
-    return "glm" in model.lower()
-
-
-def _plain_folder(model: str) -> str:
-    return "glm" if is_glm(model) else "plain"
-
-
-def _code_mode_text(kind: str, model: str, lang: str, style: str) -> str:
-    if not is_glm(model) and style not in (REMOTE_R2, REMOTE_R3):
+def _code_mode_text(
+    kind: str, lang: str, style: str, *, use_prompt_style: bool = False
+) -> str:
+    if style == STYLE_CB_V5:
+        lang = EN
+    if not use_prompt_style and style not in (REMOTE_R2, REMOTE_R3):
         style = REMOTE_R1
     folder = EN if lang == EN or style in ENGLISH_ONLY_STYLES else RU
     return prompt_text(f"code/{folder}/{style}-{kind}")
 
 
 def intro_for(
-    model: str, code_mode: bool = False, lang: str = RU, style: str = DEFAULT_STYLE
+    code_mode: bool = False,
+    lang: str = RU,
+    style: str = DEFAULT_STYLE,
+    *,
+    prompt_set: str = protocol.DEFAULT_PROMPT_SET,
+    use_prompt_style: bool = False,
 ) -> str:
     if code_mode:
-        return _code_mode_text("intro", model, lang, style)
-    return prompt_text(f"{_plain_folder(model)}/intro")
+        return _code_mode_text("intro", lang, style, use_prompt_style=use_prompt_style)
+    return prompt_text(f"{prompt_set}/intro")
 
 
 def reminder_for(
-    model: str, code_mode: bool = False, lang: str = RU, style: str = DEFAULT_STYLE
+    code_mode: bool = False,
+    lang: str = RU,
+    style: str = DEFAULT_STYLE,
+    *,
+    prompt_set: str = protocol.DEFAULT_PROMPT_SET,
+    use_prompt_style: bool = False,
 ) -> str:
     if code_mode:
-        return _code_mode_text("reminder", model, lang, style)
-    return prompt_text(f"{_plain_folder(model)}/reminder")
+        return _code_mode_text("reminder", lang, style, use_prompt_style=use_prompt_style)
+    return prompt_text(f"{prompt_set}/reminder")
 
 
 def _setting(name: str, commands: Sequence[str], today: date, lang: str = RU) -> str:
@@ -65,8 +72,8 @@ def _setting(name: str, commands: Sequence[str], today: date, lang: str = RU) ->
     return f"{title}\n{prompt_text(name).format(today=today.isoformat(), commands=listed)}"
 
 
-def glm_setting(commands: Sequence[str], today: date) -> str:
-    return _setting("glm/setting", commands, today)
+def plain_setting(prompt_set: str, commands: Sequence[str], today: date) -> str:
+    return _setting(f"{prompt_set}/setting", commands, today)
 
 
 def code_mode_setting(commands: Sequence[str], today: date, lang: str = RU) -> str:
@@ -76,13 +83,16 @@ def code_mode_setting(commands: Sequence[str], today: date, lang: str = RU) -> s
 
 def build_system(
     rules: Sequence[tuple[str, str]],
-    model: str = "",
     commands: Sequence[str] = (),
     today: date | None = None,
     code_mode: bool = False,
     lang: str = RU,
     style: str = DEFAULT_STYLE,
     intro: str | None = None,
+    *,
+    prompt_set: str = protocol.DEFAULT_PROMPT_SET,
+    include_setting: bool = False,
+    use_prompt_style: bool = False,
 ) -> str:
     if style == STYLE_CB_V5:
         lang = EN
@@ -90,11 +100,19 @@ def build_system(
     if code_mode and intro is not None:
         parts = [intro]
     else:
-        parts = [intro_for(model, code_mode, lang, style)]
+        parts = [
+            intro_for(
+                code_mode,
+                lang,
+                style,
+                prompt_set=prompt_set,
+                use_prompt_style=use_prompt_style,
+            )
+        ]
     if code_mode:
         parts.append(code_mode_setting(commands, today or date.today(), lang))
-    elif is_glm(model):
-        parts.append(glm_setting(commands, today or date.today()))
+    elif include_setting:
+        parts.append(plain_setting(prompt_set, commands, today or date.today()))
     if rules:
         parts.append(RULES_TITLE_EN if english else RULES_TITLE)
         parts.extend(f"=== {name} ===\n{text.strip()}" for name, text in rules)

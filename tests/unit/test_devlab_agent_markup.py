@@ -327,7 +327,7 @@ async def test_loop_puts_markup_in_first_request_and_marks_closed_steps(project)
 @pytest.mark.parametrize("lang", ["ru", "en"])
 @pytest.mark.parametrize("style", ["cb_v1", "cb_v2", "cb_v3", STYLE_CB_V4])
 def test_build_system_selects_text_by_style(lang, style):
-    system = build_system([], model="glm-x", code_mode=True, lang=lang, style=style)
+    system = build_system([], code_mode=True, lang=lang, style=style, use_prompt_style=True)
     assert system.startswith(f"<code/{lang}/{style}-intro>")
 
 

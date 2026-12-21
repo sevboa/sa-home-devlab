@@ -3,6 +3,7 @@ from __future__ import annotations
 import shlex
 from dataclasses import dataclass
 
+from sa_home_devlab import protocol
 from sa_home_devlab.agent.remote import DEFAULT_REMOTE_STYLE, REMOTE_R2, REMOTE_R3
 from sa_home_devlab.agent.resources import AgentResource
 from sa_home_devlab.executor.spec import (
@@ -41,6 +42,9 @@ class AgentSpec:
     prompt_lang: str = "ru"
     prompt_style: str = "cb_v3"
     remote_style: str = DEFAULT_REMOTE_STYLE
+    prompt_set: str = protocol.DEFAULT_PROMPT_SET
+    include_setting: bool = False
+    use_prompt_style: bool = False
     command_timeout_s: float = DEFAULT_COMMAND_TIMEOUT_S
     test_timeout_s: float = DEFAULT_TEST_TIMEOUT_S
     narrow_test_timeout_s: float = DEFAULT_NARROW_TEST_TIMEOUT_S

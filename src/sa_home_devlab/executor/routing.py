@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
@@ -58,6 +58,9 @@ class CatalogEntry:
     remote: bool = True
     context: int = 0
     exhausted: bool = False
+    prompt_set: str = protocol.DEFAULT_PROMPT_SET
+    include_setting: bool = False
+    use_prompt_style: bool = False
 
     @classmethod
     def from_hub(cls, data: dict[str, Any]) -> CatalogEntry:
@@ -73,12 +76,33 @@ class CatalogEntry:
             remote=bool(data.get(protocol.MODEL_REMOTE, True)),
             context=parse_context(data.get(protocol.MODEL_CONTEXT)),
             exhausted=isinstance(used, dict) and _exhausted(used),
+            prompt_set=data.get(protocol.MODEL_PROMPT_SET) or protocol.DEFAULT_PROMPT_SET,
+            include_setting=bool(data.get(protocol.MODEL_INCLUDE_SETTING, False)),
+            use_prompt_style=bool(data.get(protocol.MODEL_USE_PROMPT_STYLE, False)),
         )
 
     def price(self, tokens_in: int, tokens_out: int) -> float:
         if self.free:
             return 0.0
         return (tokens_in * self.price_in + tokens_out * self.price_out) / TOKENS_PER_PRICE_UNIT
+
+
+@dataclass(frozen=True)
+class ModelPassport:
+    prompt_set: str = protocol.DEFAULT_PROMPT_SET
+    include_setting: bool = False
+    use_prompt_style: bool = False
+
+
+def resolve_passport(entries: Sequence[CatalogEntry]) -> ModelPassport:
+    if not entries:
+        return ModelPassport()
+    chosen = min(entries, key=lambda entry: entry.gateway)
+    return ModelPassport(
+        prompt_set=chosen.prompt_set,
+        include_setting=chosen.include_setting,
+        use_prompt_style=chosen.use_prompt_style,
+    )
 
 
 class Catalog(Protocol):
@@ -268,6 +292,8 @@ class GatewayModels:
         prompt_style: str = DEFAULT_STYLE,
         reminder: str | None = None,
         on_wait: Callable[[bool], None] | None = None,
+        prompt_set: str = protocol.DEFAULT_PROMPT_SET,
+        use_prompt_style: bool = False,
     ) -> ChatModel:
         if self._session is None:
             self._session = aiohttp.ClientSession()
@@ -282,6 +308,8 @@ class GatewayModels:
                 session=session,
                 prompt_style=prompt_style,
                 reminder=reminder,
+                prompt_set=prompt_set,
+                use_prompt_style=use_prompt_style,
             )
 
         return FailoverChat(self._catalog, make, model, silence=self._silence, on_wait=on_wait)

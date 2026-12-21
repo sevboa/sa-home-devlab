@@ -128,6 +128,9 @@ class DevlabModelConfig(BaseModel):
     shared_key: bool = False
     provider_quota: bool = False
     keep_reasoning: int | None = Field(default=None, ge=0)
+    prompt_set: str = Field(default="plain", pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    include_setting: bool = False
+    use_prompt_style: bool = False
 
     @model_validator(mode="before")
     @classmethod
