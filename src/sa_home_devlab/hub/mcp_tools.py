@@ -88,7 +88,7 @@ class Tool:
         }
 
     def items_schema(self, param: Param, texts: ToolTexts) -> dict[str, Any]:
-        items = dict(param.items or ARRAY_OF_STRINGS)
+        items: dict[str, Any] = dict(param.items or ARRAY_OF_STRINGS)
         if items["type"] != "object":
             return items
         items["properties"] = {

@@ -270,6 +270,13 @@ def parse_reply(data: Any, step: int = 0) -> ModelReply:
     raise failure
 
 
-ModelFactory = Callable[
-    [str, str, str, str | None, Callable[[bool], None] | None], ChatModel
-]
+class ModelFactory(Protocol):
+    def __call__(
+        self,
+        model: str,
+        job_id: str,
+        prompt_style: str = DEFAULT_STYLE,
+        reminder: str | None = None,
+        on_wait: Callable[[bool], None] | None = None,
+        /,
+    ) -> ChatModel: ...
