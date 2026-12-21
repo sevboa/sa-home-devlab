@@ -556,7 +556,10 @@ async def test_profile_fields_reach_toolbox_spec(
         },
     )
     styles = []
-    worker._models = lambda name, jid, style, reminder, on_wait=None: styles.append(style) or model
+    worker._models = (
+        lambda name, jid, style, reminder, on_wait=None,
+        prompt_set="plain", use_prompt_style=False: styles.append(style) or model
+    )
     monkeypatch.setattr(agent_worker_module, "AgentLoop", CaptureLoop)
 
     assert await worker.claim_once()
@@ -584,7 +587,10 @@ async def test_profile_intro_and_reminder_files_replace_code_mode_texts(env):
         },
     )
     reminders = []
-    worker._models = lambda name, jid, style, rem, on_wait=None: reminders.append(rem) or model
+    worker._models = (
+        lambda name, jid, style, rem, on_wait=None,
+        prompt_set="plain", use_prompt_style=False: reminders.append(rem) or model
+    )
 
     assert await worker.claim_once()
 

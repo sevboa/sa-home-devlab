@@ -279,7 +279,10 @@ async def test_resume_with_other_model_starts_fresh_with_journal_and_remarks(env
     assert not worker.parked_jobs
     model = ScriptedChatModel(FINISH)
     names: list[str] = []
-    worker._models = lambda name, jid, style, reminder, on_wait=None: names.append(name) or model
+    worker._models = (
+        lambda name, jid, style, reminder, on_wait=None,
+        prompt_set="plain", use_prompt_style=False: names.append(name) or model
+    )
 
     assert await worker.claim_once()
 
