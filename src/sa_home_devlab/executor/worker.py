@@ -7,7 +7,7 @@ import shlex
 import shutil
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from sa_home_devlab import protocol
 from sa_home_devlab.executor import report as reporting
+from sa_home_devlab.executor.ask import ASK_FIELDS_PARAM, AskAnswerer
 from sa_home_devlab.executor.busy import BusyTracker
 from sa_home_devlab.executor.hub import ExecutorHub, HubRequestError
 from sa_home_devlab.executor.mirror import (
@@ -67,6 +68,7 @@ class WorkerSettings:
     heartbeat_interval_s: float
     specs_dir: Path | None = None
     park: ParkMode = field(default_factory=ParkMode)
+    ask_runner: AskAnswerer | None = None
 
 
 def heartbeat_body(
@@ -102,7 +104,7 @@ async def forever(
             await step()
         except asyncio.CancelledError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             log.warning("%s: %s", what, scrub(f"{type(exc).__name__}: {exc}"))
         await asyncio.sleep(interval_s)
 
@@ -151,7 +153,7 @@ class WorkerLoops:
                 claimed = await self.claim_once()
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 log.warning("Запрос задания: %s", self.scrub(f"{type(exc).__name__}: {exc}"))
             if not claimed:
                 await asyncio.sleep(self._settings.poll_interval_s)
@@ -196,7 +198,10 @@ class TestWorker(WorkerLoops):
         runner: TestRunner,
         settings: WorkerSettings,
         busy: BusyTracker | None = None,
+        ask_runner: AskAnswerer | None = None,
     ) -> None:
+        if ask_runner is not None:
+            settings = replace(settings, ask_runner=ask_runner)
         super().__init__(hub, settings, busy)
         self._runner = runner
         self._state_path = settings.work_dir / STATE_FILE
@@ -258,7 +263,7 @@ class TestWorker(WorkerLoops):
             return
         try:
             mirror = self._mirror(project)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             log.warning("Ветка %s осиротевшего задания не удалена: %s", ref, self.scrub(str(exc)))
             return
         await self._drop_branch(mirror, ref)
@@ -277,7 +282,7 @@ class TestWorker(WorkerLoops):
             return False
         if self._state.current is not None and not await self._settle_orphan():
             return False
-        job = await self._hub.claim([protocol.JOB_KIND_TEST])
+        job = await self._hub.claim([protocol.JOB_KIND_TEST, protocol.JOB_KIND_ASK])
         if job is None:
             return False
         await self.handle(job)
@@ -293,10 +298,13 @@ class TestWorker(WorkerLoops):
         self._delivered = False
         try:
             try:
-                mirror = self._mirror(job.project)
-                await self._run_job(job, ref, mirror, workdir)
+                if job.kind == protocol.JOB_KIND_ASK:
+                    await self._answer(job)
+                else:
+                    mirror = self._mirror(job.project)
+                    await self._run_job(job, ref, mirror, workdir)
                 self._delivered = True
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 text = self.scrub(f"{type(exc).__name__}: {exc}")[:FAILED_TEXT_CHARS]
                 log.warning("Задание %s не выполнено: %s", job.id, text)
                 self._delivered = await self._post_quietly(
@@ -319,12 +327,20 @@ class TestWorker(WorkerLoops):
             if self._delivered:
                 self._save(current=None, project=None, ref=None, pending_failed=None)
 
+    def _ask_fields(self, job: Job) -> dict[str, str]:
+        fields = job.params.get(ASK_FIELDS_PARAM)
+        return dict(fields) if isinstance(fields, dict) else {}
+
+    async def _answer(self, job: Job) -> None:
+        answer = await self._settings.ask_runner.complete(job, self._ask_fields(job))
+        await self._hub.post(job.id, protocol.MSG_DONE, {protocol.PAYLOAD_TEXT: answer})
+
     async def _drop_branch(self, mirror: ProjectMirror | None, ref: str) -> None:
         if mirror is None or not ref.startswith(protocol.TEST_BRANCH_PREFIX):
             return
         try:
             await mirror.delete_branch(ref)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             log.warning("Ветка %s на хабе не удалена: %s", ref, self.scrub(str(exc)))
 
     def _mirror(self, project: str) -> ProjectMirror:

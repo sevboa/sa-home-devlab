@@ -361,6 +361,47 @@ async def test_log(ctx: Context, id: str, file: str = protocol.LOG_FILE_OUTPUT) 
     return view
 
 
+TEMPLATE_FIELD_RE = re.compile(r"\{\s*(\w+)\s*\}")
+
+
+def filled_prompt(template: str, fields: dict[str, str]) -> str:
+    missing = [name for name in TEMPLATE_FIELD_RE.findall(template) if name not in fields]
+    if missing:
+        raise HubError("ask_field_missing", field=missing[0])
+    return TEMPLATE_FIELD_RE.sub(lambda match: str(fields[match.group(1)]), template)
+
+
+async def ask_answer(ctx: Context, job: Any) -> str | None:
+    if job.status != protocol.STATUS_DONE:
+        return None
+    message = await ctx.store.queue.last_message(job.id, protocol.MSG_DONE)
+    return message.payload.get(protocol.PAYLOAD_TEXT) if message else None
+
+
+async def ask(
+    ctx: Context,
+    project: str = "",
+    template: str = "",
+    fields: dict[str, str] | None = None,
+    model: str = "",
+    wait: int = 0,
+    id: str = "",
+) -> Any:
+    if id:
+        job = await ctx.store.queue.get_job(id, ctx.job_owner())
+        return {"job": job_view(job, with_task=False), "answer": await ask_answer(ctx, job)}
+    if not 0 <= wait <= protocol.ASK_WAIT_MAX_S:
+        raise HubError("wait_range", limit=protocol.ASK_WAIT_MAX_S)
+    prompt = filled_prompt(template, fields or {})
+    names = {entry[protocol.MODEL_NAME] for entry in await ctx.store.models()}
+    if names and model.strip() not in names:
+        raise HubError("ask_model_missing", model=model.strip())
+    job = await ctx.store.queue.submit_ask(ctx.client, project, model, prompt, session=ctx.session)
+    if wait:
+        job = await ctx.store.queue.wait_terminal(job.id, wait)
+    return {"job": job_view(job, with_task=False), "answer": await ask_answer(ctx, job)}
+
+
 LIST_DEFAULT_LIMIT = 20
 LIST_MAX_LIMIT = 50
 
@@ -830,6 +871,18 @@ TOOLS: tuple[Tool, ...] = (
         test_log,
     ),
     Tool(
+        protocol.TOOL_ASK,
+        (
+            Param("project", "string"),
+            Param("template", "string"),
+            Param("fields", "object"),
+            Param("model", "string"),
+            Param("wait", "integer"),
+            Param("id", "string"),
+        ),
+        ask,
+    ),
+    Tool(
         protocol.TOOL_LIST,
         (
             Param("statuses", "array"),
@@ -976,6 +1029,7 @@ def visible_tools(granted: tuple[str, ...] = ()) -> tuple[Tool, ...]:
 
 TEXT_VALUES: dict[str, object] = {
     "test_wait_max": protocol.TEST_WAIT_MAX_S,
+    "ask_wait_max": protocol.ASK_WAIT_MAX_S,
     "list_default": LIST_DEFAULT_LIMIT,
     "list_max": LIST_MAX_LIMIT,
     "inbox_default": INBOX_DEFAULT_LIMIT,

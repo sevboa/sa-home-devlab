@@ -47,7 +47,8 @@ TRANSITIONS: dict[str, frozenset[str]] = {
 
 JOB_KIND_AGENT = "agent"
 JOB_KIND_TEST = "test"
-JOB_KINDS = (JOB_KIND_AGENT, JOB_KIND_TEST)
+JOB_KIND_ASK = "ask"
+JOB_KINDS = (JOB_KIND_AGENT, JOB_KIND_TEST, JOB_KIND_ASK)
 
 BASE_BRANCH_PREFIX = "base/"
 WIP_BRANCH_PREFIX = "wip/"
@@ -139,6 +140,7 @@ STEPS_MAX_BYTES = 8 * 1024 * 1024
 LOG_MAX_BYTES = 50 * 1024 * 1024
 LOG_TAIL_MAX_BYTES = 64 * 1024
 TEST_WAIT_MAX_S = 1800
+ASK_WAIT_MAX_S = 600
 TASK_LONG_CHARS = 1500
 
 DIRECTION_TO_CLIENT = "client"
@@ -329,6 +331,7 @@ TOOL_PROJECT_ADD = "devlab_project_add"
 TOOL_PROJECTS = "devlab_projects"
 TOOL_SUBMIT = "devlab_submit"
 TOOL_TEST = "devlab_test"
+TOOL_ASK = "devlab_ask"
 TOOL_TEST_LOG = "devlab_test_log"
 TOOL_LIST = "devlab_list"
 TOOL_STATUS = "devlab_status"

@@ -134,6 +134,8 @@ task_too_long = "The task was not submitted: the assembled text is $length chara
 check_file_missing = "Check: $file: the file is not in the base of branch '$base' nor in the tester tasks from depends_on; way out: $hint"
 model_not_in_catalog = "Model '$model' is not in the devlab_models catalog right now: the job will wait in the queue until a gateway with this model comes online."
 wait_range = "wait: from 0 to $limit seconds"
+ask_field_missing = "ask: the template needs the field '$field', which fields does not carry"
+ask_model_missing = "ask: the model '$model' is not in the devlab_models catalog, the question is not queued"
 log_file_not_for_job = "job $job_id ($job_kind) has log files: $allowed"
 log_file_absent = "job $job_id (status $job_status) has no file $file"
 statuses_unknown = "unknown statuses $unknown; known: $known"
@@ -211,6 +213,17 @@ description = "Delete your epic: the current job stops, the epic and its branch 
 
 [tools.devlab_epic_delete.params]
 id = "Epic number."
+
+[tools.devlab_ask]
+description = "A single question to a model, without an agent and without git: the template is filled with the fields, and the answer becomes the result of an ask job. Without id and with wait=0 the question is queued and the job is returned; with wait > 0 the call waits for the answer; with id the answer of that earlier ask job is returned."
+
+[tools.devlab_ask.params]
+project = "Name of a registered project."
+template = "The question text with fields in braces: \"{ topic } in the tone { tone }\". Needed unless id is given."
+fields = 'The values of the template fields: {"topic": "node swarm", "tone": "brief"}.'
+model = "A name from devlab_models; without one in the catalog the question is not queued."
+wait = "How many seconds to wait for the answer, up to $ask_wait_max. Default 0."
+id = "The number of an earlier ask job: return its answer instead of queueing a new question."
 
 [tools.devlab_test]
 description = "Run the project tests on the executor. Pass in ref a hub branch (for example agent/<id> or epic/<id>), a working-copy snapshot pushed to test/<your name>/<n>, or a sha. Test jobs run before agent jobs. With wait > 0 the call waits for the result up to that many seconds; otherwise (or on timeout) it returns the job, and the test_done result arrives in devlab_inbox."

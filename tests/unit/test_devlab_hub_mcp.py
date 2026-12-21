@@ -38,6 +38,7 @@ TOOL_NAMES = {
     protocol.TOOL_PROJECTS,
     protocol.TOOL_SUBMIT,
     protocol.TOOL_TEST,
+    protocol.TOOL_ASK,
     protocol.TOOL_TEST_LOG,
     protocol.TOOL_LIST,
     protocol.TOOL_STATUS,

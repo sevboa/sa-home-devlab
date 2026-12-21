@@ -14,6 +14,7 @@ from sa_home_devlab.agent.prompt_texts import use_prompt_texts
 from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor.agent_sandbox import SandboxFactory, podman_sandbox_factory
 from sa_home_devlab.executor.agent_worker import AgentSettings, AgentWorker, SlotRegistry
+from sa_home_devlab.executor.ask import AskRunner
 from sa_home_devlab.executor.busy import BusyTracker
 from sa_home_devlab.executor.hub import ExecutorHub
 from sa_home_devlab.executor.park import ParkMode
@@ -128,6 +129,7 @@ async def run_executor(
         heartbeat_interval_s=cfg.heartbeat_interval_s,
         specs_dir=Path(cfg.specs_dir).expanduser() if cfg.specs_dir else None,
         park=park,
+        ask_runner=AskRunner(models or gateways),
     )
     use_prompt_texts(ctx.content.file_text)
     tester = TestWorker(hub, runner, worker_settings, busy)

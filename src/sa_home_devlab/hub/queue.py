@@ -434,11 +434,14 @@ class HubQueue:
             and job.params.get(protocol.PARAM_PURPOSE) == protocol.PURPOSE_FIX
             and job.params.get(protocol.PARAM_FIX_MODEL, "")
         ):
-            await HubQueue._insert_test_job(
+            await HubQueue._insert_job(
                 conn,
-                job.client,
-                job.project,
-                {
+                kind=protocol.JOB_KIND_TEST,
+                client=job.client,
+                project=job.project,
+                model="",
+                task="",
+                params={
                     protocol.FIELD_REF: protocol.AGENT_BRANCH_PREFIX + job.id,
                     protocol.FIELD_CMD: "",
                     protocol.FIELD_ARGS: [],
@@ -544,21 +547,64 @@ class HubQueue:
             await self._check_deps(conn, client, deps)
             if deps:
                 params[protocol.PARAM_DEPENDS_ON] = deps
-            return await HubQueue._insert_test_job(conn, client, project, params)
+            return await HubQueue._insert_job(
+                conn,
+                kind=protocol.JOB_KIND_TEST,
+                client=client,
+                project=project,
+                model="",
+                task="",
+                params=params,
+            )
+
+    async def submit_ask(
+        self,
+        client: str,
+        project: str,
+        model: str,
+        prompt: str,
+        session: str = "",
+    ) -> Job:
+        if not model.strip() or not prompt.strip():
+            raise HubError("job_model_task_required")
+        params: dict[str, Any] = {}
+        if session:
+            params[protocol.PARAM_SESSION] = session
+        async with self._tx() as conn:
+            cur = await conn.execute("SELECT 1 FROM projects WHERE name = ?", (project,))
+            if not await cur.fetchone():
+                raise HubError("project_unknown", project=project)
+            return await HubQueue._insert_job(
+                conn,
+                kind=protocol.JOB_KIND_ASK,
+                client=client,
+                project=project,
+                model=model.strip(),
+                task=prompt,
+                params=params,
+            )
 
     @staticmethod
-    async def _insert_test_job(
-        conn: aiosqlite.Connection, client: str, project: str, params: dict[str, Any]
+    async def _insert_job(
+        conn: aiosqlite.Connection,
+        kind: str,
+        client: str,
+        project: str,
+        model: str,
+        task: str,
+        params: dict[str, Any],
     ) -> Job:
         job_id = await HubQueue._free_id(conn)
         await conn.execute(
             "INSERT INTO jobs (id, kind, project, client, model, task, base_branch, priority,"
-            " status, created, params) VALUES (?, ?, ?, ?, '', '', '', 0, ?, ?, ?)",
+            " status, created, params) VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?, ?)",
             (
                 job_id,
-                protocol.JOB_KIND_TEST,
+                kind,
                 project,
                 client,
+                model,
+                task,
                 protocol.STATUS_QUEUED,
                 utc_now().isoformat(),
                 json.dumps(params, ensure_ascii=False),
@@ -757,6 +803,9 @@ class HubQueue:
         if protocol.JOB_KIND_TEST in kinds:
             fits.append("kind = ?")
             args.append(protocol.JOB_KIND_TEST)
+        if protocol.JOB_KIND_ASK in kinds:
+            fits.append("kind = ?")
+            args.append(protocol.JOB_KIND_ASK)
         if protocol.JOB_KIND_AGENT in kinds and models:
             free_base = f" AND base_branch NOT IN ({_in(busy_bases)})" if busy_bases else ""
             fits.append(f"(kind = ? AND model IN ({_in(models)}){free_base})")
