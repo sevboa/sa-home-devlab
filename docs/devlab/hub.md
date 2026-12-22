@@ -202,7 +202,10 @@ MCP отдаёт их на языке `tools_lang` из `resources/tools.<lang>.
   снимки — обычные файлы SQLite в `journal_mode=DELETE`).
 - Голые git-репозитории: в `hub/repos.py`, `REPO_CONFIG` добавлено
   `"core.fsync": "objects,derived-metadata,reference"`. На старте хаба `repos.ensure_repo_config`
-  дописывает недостающие настройки в существующие репозитории; `repos.fsck_all` выполняет
-  `git fsck --connectivity-only` при старте хаба, при повреждениях пишет `ERROR` в лог и рассылает
+  дописывает недостающие настройки в существующие репозитории. Проверка `repos.fsck_all`
+  (`git fsck --connectivity-only`) запускается фоновой задачей `hub/app.py`, `fsck_loop` уже после
+  поднятия HTTP (задержка 5 мин, не чаще раза в сутки по отметке `<data_dir>/git.fsck.last`,
+  приоритет `ionice -c3` / `nice -n 19` при наличии, таймаут 15 мин). Таймаут пишется как `WARNING`
+  и не считается повреждением; при реальных повреждениях пишется `ERROR` и уходит одно событие
   `protocol.EVENT_HUB_GIT_CORRUPT` (`devlab_hub_git_corrupt`) владельцам (`bot/notify.py`,
   `render_git_corrupt`).

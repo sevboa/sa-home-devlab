@@ -22,7 +22,7 @@ from sa_home_devlab.bot.spec import BOT
 from sa_home_devlab.config import DevlabHubConfig
 from sa_home_devlab.ctl import CTL_COMMANDS
 from sa_home_devlab.hub import repos
-from sa_home_devlab.hub.app import _notify_corrupt_db, run_hub
+from sa_home_devlab.hub.app import FSCK_STAMP_NAME, _notify_corrupt_db, fsck_loop, run_hub
 from sa_home_devlab.hub.backup import take_backup
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.sqlite_backup import (
@@ -296,9 +296,30 @@ async def test_ctl_restore_backup_denies_running_hub_regardless_of_cwd(
     assert verify_sqlite_file(store.db_path)
 
 
-async def test_run_hub_fsck_all_logs_error_and_alerts_without_blocking_start(tmp_path: Path, caplog):
+async def test_run_hub_does_not_run_fsck_during_startup(tmp_path: Path, monkeypatch):
     data_dir = tmp_path / "data"
     backup_dir = tmp_path / "backups"
+    called = False
+
+    async def fail_if_called(_git_root):
+        nonlocal called
+        called = True
+        raise AssertionError("fsck должен идти в фоне после старта")
+
+    monkeypatch.setattr(repos, "fsck_all", fail_if_called)
+    cfg = _make_hub_config(data_dir, tmp_path / "hub.sock", backup_dir, port=18728)
+    ctx = _make_ctx(tmp_path, cfg)
+    task = asyncio.create_task(run_hub(ctx))
+    await asyncio.sleep(0.4)
+    assert not task.done(), task.exception()
+    assert called is False
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
+async def test_fsck_loop_alerts_once_on_single_path_and_writes_stamp(tmp_path: Path, caplog):
+    data_dir = tmp_path / "data"
     store = HubStore(data_dir)
     await store.open()
     repo = await repos.init_bare(store.git_root, "demo")
@@ -308,25 +329,80 @@ async def test_run_hub_fsck_all_logs_error_and_alerts_without_blocking_start(tmp
     objects[0].chmod(0o644)
     objects[0].write_bytes(b"corrupted object bytes")
 
-    alerts: list[tuple[str, dict]] = []
+    broadcast_calls: list[tuple[str, dict]] = []
 
     async def broadcast(event_type: str, data: dict) -> int:
-        alerts.append((event_type, data))
+        broadcast_calls.append((event_type, data))
         return 1
 
-    cfg = _make_hub_config(data_dir, tmp_path / "hub.sock", backup_dir, port=18728)
-    ctx = _make_ctx(tmp_path, cfg, broadcast=broadcast)
+    server = SimpleNamespace(broadcast_event=AsyncMock(return_value=1))
+    ctx = SimpleNamespace(broadcast=broadcast)
     with caplog.at_level(logging.ERROR):
-        task = asyncio.create_task(run_hub(ctx))
-        await asyncio.sleep(0.5)
-        assert not task.done(), task.exception()
+        task = asyncio.create_task(
+            fsck_loop(ctx, server, data_dir, store.git_root, initial_delay_s=0.0, interval_s=3600.0)
+        )
+        await asyncio.sleep(0.3)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
-    assert len(alerts) == 1
-    assert alerts[0][0] == protocol.EVENT_HUB_GIT_CORRUPT
-    assert "demo.git" in alerts[0][1]["repos"]
+    assert len(broadcast_calls) == 1
+    assert broadcast_calls[0][0] == protocol.EVENT_HUB_GIT_CORRUPT
+    assert "demo.git" in broadcast_calls[0][1]["repos"]
+    server.broadcast_event.assert_not_awaited()
+    assert (data_dir / FSCK_STAMP_NAME).is_file()
     assert "git fsck" in caplog.text
+
+    (data_dir / FSCK_STAMP_NAME).unlink()
+    ctx_no_broadcast = SimpleNamespace(broadcast=None)
+    server_only = SimpleNamespace(broadcast_event=AsyncMock(return_value=1))
+    task2 = asyncio.create_task(
+        fsck_loop(
+            ctx_no_broadcast,
+            server_only,
+            data_dir,
+            store.git_root,
+            initial_delay_s=0.0,
+            interval_s=3600.0,
+        )
+    )
+    await asyncio.sleep(0.3)
+    task2.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task2
+    server_only.broadcast_event.assert_awaited_once()
+
+
+async def test_fsck_loop_skips_when_stamp_is_fresh(tmp_path: Path, monkeypatch):
+    data_dir = tmp_path / "data"
+    git_root = data_dir / "git"
+    data_dir.mkdir(parents=True)
+    (data_dir / FSCK_STAMP_NAME).write_text("1000.000\n", encoding="utf-8")
+    called = False
+
+    async def fail_if_called(_git_root):
+        nonlocal called
+        called = True
+        return {}
+
+    monkeypatch.setattr(repos, "fsck_all", fail_if_called)
+    server = SimpleNamespace(broadcast_event=AsyncMock(return_value=1))
+    ctx = SimpleNamespace(broadcast=None)
+    task = asyncio.create_task(
+        fsck_loop(
+            ctx,
+            server,
+            data_dir,
+            git_root,
+            initial_delay_s=0.0,
+            interval_s=3600.0,
+            now_fn=lambda: 1500.0,
+        )
+    )
+    await asyncio.sleep(0.1)
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert called is False
 
 
 async def test_bot_event_routes_send_alerts_to_owners_only():

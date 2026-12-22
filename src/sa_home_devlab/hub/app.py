@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import socket
 import sqlite3
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +43,9 @@ from sa_home_devlab.sqlite_backup import (
 log = logging.getLogger(__name__)
 
 PURGE_INTERVAL_S = 24 * 3600.0
+FSCK_INTERVAL_S = 24 * 3600.0
+FSCK_INITIAL_DELAY_S = 300.0
+FSCK_STAMP_NAME = "git.fsck.last"
 ALERT_CONNECT_TIMEOUT_S = 5.0
 ALERT_POLL_S = 0.05
 RECOVERY_CMD = "nodectl stop devlab_hub && nodectl devlab restore-backup && nodectl start devlab_hub"
@@ -188,6 +193,28 @@ def build_hub_app(
     return app
 
 
+def _read_fsck_stamp(data_dir: Path) -> float | None:
+    stamp_path = data_dir / FSCK_STAMP_NAME
+    if not stamp_path.is_file():
+        return None
+    try:
+        return float(stamp_path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _write_fsck_stamp(data_dir: Path, timestamp: float) -> None:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    stamp_path = data_dir / FSCK_STAMP_NAME
+    tmp_path = stamp_path.with_name(f"{stamp_path.name}.tmp")
+    try:
+        tmp_path.write_text(f"{timestamp:.3f}\n", encoding="utf-8")
+        os.replace(tmp_path, stamp_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 async def _check_git_repos(ctx: Any, server: ProtoServer, git_root: Path) -> None:
     broken_repos = await repos.fsck_all(git_root)
     if not broken_repos:
@@ -198,9 +225,38 @@ async def _check_git_repos(ctx: Any, server: ProtoServer, git_root: Path) -> Non
     try:
         if ctx.broadcast is not None:
             await ctx.broadcast(protocol.EVENT_HUB_GIT_CORRUPT, git_payload)
-        await server.broadcast_event(protocol.EVENT_HUB_GIT_CORRUPT, git_payload)
+        else:
+            await server.broadcast_event(protocol.EVENT_HUB_GIT_CORRUPT, git_payload)
     except Exception:
         log.exception("Не удалось отправить оповещение о повреждённых git-репозиториях")
+
+
+async def fsck_loop(
+    ctx: Any,
+    server: ProtoServer,
+    data_dir: Path,
+    git_root: Path,
+    *,
+    interval_s: float = FSCK_INTERVAL_S,
+    initial_delay_s: float = FSCK_INITIAL_DELAY_S,
+    now_fn: Callable[[], float] = time.time,
+) -> None:
+    if initial_delay_s > 0:
+        await asyncio.sleep(initial_delay_s)
+    while True:
+        try:
+            last = await asyncio.to_thread(_read_fsck_stamp, data_dir)
+            now = now_fn()
+            if last is not None and now - last < interval_s:
+                await asyncio.sleep(max(1.0, interval_s - (now - last)))
+                continue
+            await _check_git_repos(ctx, server, git_root)
+            await asyncio.to_thread(_write_fsck_stamp, data_dir, now_fn())
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Фоновая проверка git fsck не удалась")
+        await asyncio.sleep(interval_s)
 
 
 async def run_hub(ctx) -> None:
@@ -254,7 +310,6 @@ async def run_hub(ctx) -> None:
         server = ProtoServer(cfg.socket, HubService(store, nodes), token=ctx.swarm_token)
         await server.start()
         emitter.bind(server)
-        await _check_git_repos(ctx, server, store.git_root)
         content_dir = Path(cfg.content_dir) if cfg.content_dir else None
         runner = web.AppRunner(
             build_hub_app(
@@ -274,7 +329,8 @@ async def run_hub(ctx) -> None:
         purge_task = asyncio.create_task(purge_loop(store.queue, cfg.mailbox_retention_days))
         wake_task = asyncio.create_task(wake_loop(waker))
         stall_task = asyncio.create_task(stall_loop(store, cfg.stalled_after_min * 60.0, cfg.stall_check_s))
-        tasks = [purge_task, wake_task, stall_task]
+        fsck_task = asyncio.create_task(fsck_loop(ctx, server, cfg.data_dir, store.git_root))
+        tasks = [purge_task, wake_task, stall_task, fsck_task]
         if cfg.backup_interval_s > 0:
             tasks.append(
                 asyncio.create_task(

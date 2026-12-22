@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import shlex
+import shutil
 import stat
 import sys
 from pathlib import Path
@@ -14,7 +16,10 @@ from sa_home_devlab import protocol
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.refpolicy import ZERO_SHA
 
+log = logging.getLogger(__name__)
+
 GIT_TIMEOUT_S = 60.0
+FSCK_TIMEOUT_S = 900.0
 HOOK_NAME = "pre-receive"
 HOOK_MODULE = "sa_home_devlab.hub.refpolicy"
 DEFAULT_BRANCH = "master"
@@ -75,13 +80,29 @@ async def ensure_repo_config(git_root: Path) -> list[str]:
     return updated
 
 
-async def fsck_all(git_root: Path) -> dict[str, str]:
+def _low_priority_prefix() -> list[str]:
+    prefix: list[str] = []
+    ionice = shutil.which("ionice")
+    if ionice is not None:
+        prefix.extend([ionice, "-c3"])
+    nice = shutil.which("nice")
+    if nice is not None:
+        prefix.extend([nice, "-n", "19"])
+    return prefix
+
+
+async def fsck_all(git_root: Path, *, timeout_s: float = FSCK_TIMEOUT_S) -> dict[str, str]:
     broken: dict[str, str] = {}
+    prefix = _low_priority_prefix()
     for repo in await asyncio.to_thread(_bare_repos, git_root):
-        result = await run(
-            ["git", "--git-dir", str(repo), "fsck", "--connectivity-only"],
-            timeout=GIT_TIMEOUT_S,
-        )
+        try:
+            result = await run(
+                [*prefix, "git", "--git-dir", str(repo), "fsck", "--connectivity-only"],
+                timeout=timeout_s,
+            )
+        except TimeoutError:
+            log.warning("git fsck для %s превысил таймаут %.0f с — пропущен", repo.name, timeout_s)
+            continue
         if result.returncode != 0:
             detail = (result.stderr_text or result.stdout_text).strip() or f"код {result.returncode}"
             broken[repo.name] = detail
