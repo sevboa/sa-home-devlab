@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import re
 import tomllib
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from sa_home_devlab.hygiene.checker import DEFAULT_MAX_WHY, DEFAULT_MAX_WHY_LEN
 
 SPEC_FILE = ".devlab.toml"
 DEFAULT_TIMEOUT_S = 1800.0
@@ -56,12 +59,36 @@ class AgentSection(BaseModel):
     output_chars: int = Field(default=DEFAULT_OUTPUT_CHARS, gt=0)
 
 
+class HygieneSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    public: bool = False
+    forbid_regex: str = ""
+    forbid_hint: str = ""
+    max_why: int = Field(default=DEFAULT_MAX_WHY, ge=0)
+    max_why_len: int = Field(default=DEFAULT_MAX_WHY_LEN, gt=0)
+    exclude_parts: list[str] = Field(default_factory=list)
+    py_only: bool = False
+
+    @field_validator("forbid_regex")
+    @classmethod
+    def _validate_forbid_regex(cls, value: str) -> str:
+        if value.strip():
+            try:
+                re.compile(value, re.IGNORECASE)
+            except re.error as exc:
+                raise ValueError(f"некорректное выражение forbid_regex: {exc}") from exc
+        return value
+
+
 class ProjectSpec(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     project: str = ""
     test: TestSection = Field(default_factory=TestSection)
     agent: AgentSection = Field(default_factory=AgentSection)
+    hygiene: HygieneSection = Field(default_factory=HygieneSection)
 
 
 def parse_spec(data: bytes | None) -> ProjectSpec:

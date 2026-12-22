@@ -62,3 +62,23 @@
 - `grep` по голому имени из кода один раз за прогон подсказывает `definition`/`callers`/`importers`.
 - В описании инструмента выполнения и в роли исполнителя вопросы о коде отправлены к графу,
   `grep` — для текста.
+
+## 2026-12-22: встроенный страж гигиены (hygiene)
+
+Проверка комментариев, докстрингов, аннотаций `# WHY:` / `# INVARIANT:` и запрещённых слов
+перенесена в пакет без внешних зависимостей и выполняется на стороне исполнителя.
+
+- `src/sa_home_devlab/hygiene/checker.py`: разбор текста/байтов (`check_text`, `check_bytes`,
+  `should_check_path`), обход путей (`check_paths`) и сравнение с базой (`diff_findings` по ключу
+  `(path, code, message)` без номера строки; для `too_many_why` уменьшение или сохранение числа
+  аннотаций относительно базы пропускается). Синтаксические ошибки, ошибки токенизации и не-UTF-8
+  `.py`-файлы превращаются в нарушения вместо исключения.
+- `src/sa_home_devlab/hygiene/cli.py`: запуск вручную `python -m sa_home_devlab.hygiene` с флагами
+  `--public`, `--forbid-regex`, `--forbid-file`, `--forbid-hint`, `--max-why`, `--max-why-len`,
+  `--exclude-part`, `--py-only`, `--stats-json`.
+- `src/sa_home_devlab/executor/spec.py:HygieneSection` и `src/sa_home_devlab/agent/spec.py:HygieneSpec`:
+  секция `[hygiene]` проекта с валидацией `forbid_regex`; регулярное выражение остаётся в приватной
+  спецификации и в контейнер песочницы или текст отказа не попадает.
+- `src/sa_home_devlab/agent/guard.py:FinishGuard._hygiene_failure`: вызывается из `_checks`
+  (покрывает `verify`, `verify_green` и `verify_step`), читает только изменённые файлы песочницы и
+  сравнивает нарушения с базой при непустом результате.

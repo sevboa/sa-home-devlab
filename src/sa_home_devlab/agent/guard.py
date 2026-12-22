@@ -12,6 +12,7 @@ from sa_home_devlab.agent.markup import task_paths
 from sa_home_devlab.agent.sandbox import (
     ExecResult,
     Sandbox,
+    SandboxPathError,
     clip_tail,
     failed_test_ids,
     reported_failures,
@@ -20,6 +21,13 @@ from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.tools import changed_test_files, is_test_file, without_xdist
 from sa_home_devlab.hub.epic_plan import PlanTask, check_plan, plan_test_files
 from sa_home_devlab.hub.task_parts import compose_task, part_reasons
+from sa_home_devlab.hygiene.checker import (
+    Finding,
+    check_bytes,
+    diff_findings,
+    load_forbid_patterns,
+    should_check_path,
+)
 from sa_home_devlab.protocol import RED_TESTS_ITEM, RED_TESTS_MARKER
 
 VERDICT_ACCEPTED = "ВЕРДИКТ: принято"
@@ -499,6 +507,80 @@ class FinishGuard:
         note = f"новые: {len(new_lines)}" + (f", старых на базе пропущено: {excused}" if excused else "")
         return f"страж {' '.join(scoped)} красный ({note}):\n{details}"
 
+    async def _hygiene_failure(self) -> str | None:
+        hygiene = self._spec.hygiene
+        if not hygiene.enabled:
+            return None
+        regexes = (hygiene.forbid_regex,) if hygiene.forbid_regex.strip() else ()
+        patterns = load_forbid_patterns(
+            public=hygiene.public,
+            regexes=regexes,
+            files=(),
+            env_regex="",
+        )
+        digests = await self._sandbox.changed_digests()
+        alive_paths = sorted(path for path, digest in digests.items() if digest)
+        new_findings: list[Finding] = []
+        excused = 0
+        for path in alive_paths:
+            if not should_check_path(
+                path,
+                has_patterns=bool(patterns),
+                py_only=hygiene.py_only,
+                exclude_parts=hygiene.exclude_parts,
+            ):
+                continue
+            try:
+                cur_raw = await self._sandbox.read_bytes(path)
+            except SandboxPathError:
+                continue
+            if cur_raw is None:
+                continue
+            cur_findings, cur_stats = check_bytes(
+                cur_raw,
+                path,
+                patterns=patterns,
+                forbid_hint=hygiene.forbid_hint,
+                max_why=hygiene.max_why,
+                max_why_len=hygiene.max_why_len,
+                py_only=hygiene.py_only,
+                exclude_parts=hygiene.exclude_parts,
+            )
+            if not cur_findings:
+                continue
+            try:
+                base_raw = await self._sandbox.base_bytes(path)
+            except SandboxPathError:
+                base_raw = None
+            if base_raw is None:
+                new_findings.extend(cur_findings)
+                continue
+            base_findings, base_stats = check_bytes(
+                base_raw,
+                path,
+                patterns=patterns,
+                forbid_hint=hygiene.forbid_hint,
+                max_why=hygiene.max_why,
+                max_why_len=hygiene.max_why_len,
+                py_only=hygiene.py_only,
+                exclude_parts=hygiene.exclude_parts,
+            )
+            delta, skipped = diff_findings(
+                cur_findings,
+                base_findings,
+                current_stats=cur_stats,
+                base_stats=base_stats,
+            )
+            new_findings.extend(delta)
+            excused += skipped
+        if not new_findings:
+            return None
+        details = clip_tail("\n".join(item.format() for item in new_findings), self._spec.output_chars)
+        note = f"новые: {len(new_findings)}" + (
+            f", старых на базе пропущено: {excused}" if excused else ""
+        )
+        return f"страж гигиены красный ({note}):\n{details}"
+
     async def _checks(self) -> list[str]:
         spec = self._spec
         failures: list[str] = []
@@ -511,4 +593,7 @@ class FinishGuard:
                 failure = await self._check_failure(scoped, result)
                 if failure is not None:
                     failures.append(failure)
+        hygiene_failure = await self._hygiene_failure()
+        if hygiene_failure is not None:
+            failures.append(hygiene_failure)
         return failures

@@ -10,11 +10,38 @@ from sa_home_devlab.executor.spec import (
     DEFAULT_COMMAND_TIMEOUT_S,
     DEFAULT_NARROW_TEST_TIMEOUT_S,
     DEFAULT_OUTPUT_CHARS,
+    HygieneSection,
     ProjectSpec,
 )
+from sa_home_devlab.hygiene.checker import DEFAULT_MAX_WHY, DEFAULT_MAX_WHY_LEN
 
 DEFAULT_TEST_TIMEOUT_S = 3600.0
 SCRIPT_TIMEOUT_EXTRA_S = 30.0
+
+
+@dataclass(frozen=True)
+class HygieneSpec:
+    enabled: bool = False
+    public: bool = False
+    forbid_regex: str = ""
+    forbid_hint: str = ""
+    max_why: int = DEFAULT_MAX_WHY
+    max_why_len: int = DEFAULT_MAX_WHY_LEN
+    exclude_parts: tuple[str, ...] = ()
+    py_only: bool = False
+
+    @classmethod
+    def from_section(cls, section: HygieneSection) -> HygieneSpec:
+        return cls(
+            enabled=section.enabled,
+            public=section.public,
+            forbid_regex=section.forbid_regex,
+            forbid_hint=section.forbid_hint,
+            max_why=section.max_why,
+            max_why_len=section.max_why_len,
+            exclude_parts=tuple(section.exclude_parts),
+            py_only=section.py_only,
+        )
 
 
 @dataclass(frozen=True)
@@ -49,6 +76,7 @@ class AgentSpec:
     test_timeout_s: float = DEFAULT_TEST_TIMEOUT_S
     narrow_test_timeout_s: float = DEFAULT_NARROW_TEST_TIMEOUT_S
     output_chars: int = DEFAULT_OUTPUT_CHARS
+    hygiene: HygieneSpec = HygieneSpec()
 
     @property
     def chat_style(self) -> str:
@@ -80,4 +108,5 @@ class AgentSpec:
             test_timeout_s=test.timeout_s,
             narrow_test_timeout_s=section.narrow_test_timeout_s,
             output_chars=section.output_chars,
+            hygiene=HygieneSpec.from_section(project.hygiene),
         )
