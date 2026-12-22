@@ -11,7 +11,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from sa_home_devlab import protocol
 from sa_home_devlab.executor import mirror as mirror_module
 from sa_home_devlab.executor.hub import ExecutorHub, HubRequestError
-from sa_home_devlab.executor.mirror import GitError, ProjectMirror, remote_url
+from sa_home_devlab.executor.mirror import ProjectMirror, remote_url
 from sa_home_devlab.executor.runner import JUNIT_FILE
 from sa_home_devlab.executor.spec import external_spec, read_external_rule
 from sa_home_devlab.executor.state_io import load_model
@@ -25,6 +25,7 @@ from sa_home_devlab.executor.worker import (
     denied_as_final,
     send_heartbeat,
 )
+from sa_home_devlab.git_mirror import GitError
 from sa_home_devlab.hub import repos
 from sa_home_devlab.hub.app import build_hub_app
 from sa_home_devlab.hub.store import HubStore

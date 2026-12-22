@@ -294,7 +294,7 @@ class TestExecutorMirror:
         assert mirror.url == "https://example.com"
 
     def test_git_error_exists(self):
-        from sa_home_devlab.executor.mirror import GitError
+        from sa_home_devlab.git_mirror import GitError
         assert GitError is not None
 
     def test_check_project_name_valid(self):
@@ -303,7 +303,8 @@ class TestExecutorMirror:
         assert result == "valid-project"
 
     def test_check_project_name_invalid(self):
-        from sa_home_devlab.executor.mirror import GitError, check_project_name
+        from sa_home_devlab.executor.mirror import check_project_name
+        from sa_home_devlab.git_mirror import GitError
         with pytest.raises(GitError):
             check_project_name("invalid project")
 

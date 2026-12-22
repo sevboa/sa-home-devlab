@@ -10,6 +10,7 @@ from pathlib import Path
 from sa_home_node.process import run
 
 from sa_home_devlab import protocol
+from sa_home_devlab.git_mirror import GitError
 
 log = logging.getLogger(__name__)
 
@@ -19,10 +20,6 @@ FETCH_REFSPEC = f"+{protocol.HEADS_REF_PREFIX}*:{MIRROR_REFS}*"
 GIT_TIMEOUT_S = 300.0
 ARCHIVE_NAME = ".devlab-src.tar"
 SECRET_MASK = "***"
-
-
-class GitError(Exception):
-    pass
 
 
 class GitRunner:

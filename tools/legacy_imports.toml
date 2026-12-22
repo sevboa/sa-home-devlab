@@ -7,10 +7,6 @@ source = "agent/guard.py"
 target = "hub.task_parts"
 
 [[known]]
-source = "agent/repo.py"
-target = "executor.mirror"
-
-[[known]]
 source = "agent/resources.py"
 target = "executor.spec"
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sa_home_devlab import protocol
-from sa_home_devlab.executor.mirror import GitError, ProjectMirror
+from sa_home_devlab.git_mirror import GitError, Mirror
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ def agent_author(model: str) -> CommitAuthor:
 class AgentRepo:
     def __init__(
         self,
-        mirror: ProjectMirror,
+        mirror: Mirror,
         workdir: Path,
         git_dir: Path,
         job_id: str,

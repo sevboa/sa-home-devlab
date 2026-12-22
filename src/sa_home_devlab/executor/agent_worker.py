@@ -39,7 +39,6 @@ from sa_home_devlab.executor.agent_sandbox import SandboxFactory, SandboxRequest
 from sa_home_devlab.executor.busy import BusyTracker
 from sa_home_devlab.executor.hub import ExecutorHub, HubRequestError
 from sa_home_devlab.executor.mirror import (
-    GitError,
     ProjectMirror,
     check_project_name,
     remote_url,
@@ -59,6 +58,7 @@ from sa_home_devlab.executor.spec import (
 )
 from sa_home_devlab.executor.state_io import load_model, save_model
 from sa_home_devlab.executor.worker import WorkerLoops, WorkerSettings, denied_as_final
+from sa_home_devlab.git_mirror import GitError
 from sa_home_devlab.wire import Job, Message
 
 log = logging.getLogger(__name__)

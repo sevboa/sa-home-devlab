@@ -13,7 +13,8 @@ from sa_home_devlab.agent.repo import (
     agent_author,
 )
 from sa_home_devlab.executor import mirror as mirror_module
-from sa_home_devlab.executor.mirror import GitError, ProjectMirror, remote_url
+from sa_home_devlab.executor.mirror import ProjectMirror, remote_url
+from sa_home_devlab.git_mirror import GitError
 from tests.unit import test_devlab_executor_flow as executor_tests
 from tests.unit.test_devlab_git import arun_git, auth
 
