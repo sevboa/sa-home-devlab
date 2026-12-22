@@ -236,3 +236,32 @@ async def test_syntax_error_and_secret_path_handled_safely(tmp_path: Path) -> No
     assert len(failures) == 1
     assert "src/bad.py:1: синтаксическая ошибка" in failures[0]
     assert "secret.py" not in failures[0]
+
+
+async def test_cgnat_address_caught_and_doc_example_allowed(tmp_path: Path) -> None:
+    base_dir, work_dir = _make_pair(tmp_path, {"src/addr.py": 'HOST = "100.64.0.1"\n'})
+    sandbox = LocalSandbox(work_dir, base_root=base_dir)
+    spec = AgentSpec(
+        hygiene=HygieneSpec(
+            enabled=True,
+            public=True,
+            forbid_regex=r"secret-alpha|(?<![\d.])100\.(?!64\.0\.\d(?!\d))\d{1,3}\.\d{1,3}",
+        )
+    )
+    guard = FinishGuard(sandbox, spec)
+    target = work_dir / "src/addr.py"
+
+    target.write_text('HOST = "100.64.0.1"\nPORT = 80\n', encoding="utf-8")
+    assert await guard.verify_green() == []
+
+    target.write_text('HOST = "' + "100." + '12.34"\n', encoding="utf-8")
+    cgnat_failures = await guard.verify_green()
+    assert len(cgnat_failures) == 1
+    assert "новые: 1" in cgnat_failures[0]
+    assert "src/addr.py:1" in cgnat_failures[0]
+
+    target.write_text('HOST = "' + "100." + '64.0.12"\n', encoding="utf-8")
+    extended_failures = await guard.verify_green()
+    assert len(extended_failures) == 1
+    assert "новые: 1" in extended_failures[0]
+    assert "src/addr.py:1" in extended_failures[0]
