@@ -2,13 +2,15 @@ from __future__ import annotations
 
 from aiogram import F, Router
 from aiogram.filters import Command as AiogramCommand
+from sa_home_node.proto.wire import Envelope
 from sa_home_telegram.commands import Command
 from sa_home_telegram.context import BotContext
-from sa_home_telegram.spec import BotSpec, RouterSpec
+from sa_home_telegram.spec import BotSpec, EventRoute, RouterSpec
 
+from sa_home_devlab import protocol
 from sa_home_devlab.bot.handlers import handle_dl_callback, handle_jobs, handle_jobs_callback
 from sa_home_devlab.bot.jobs_view import CB_JOBS
-from sa_home_devlab.bot.notify import CB_PREFIX
+from sa_home_devlab.bot.notify import CB_PREFIX, render_db_corrupt
 
 
 def build_router(ctx: BotContext) -> Router:
@@ -50,6 +52,18 @@ async def _on_stop(ctx: BotContext) -> None:
         _notifier_instance = None
 
 
+async def _handle_db_corrupt(ctx: BotContext, env: Envelope) -> None:
+    data = env.payload.get("data") or {}
+    text = render_db_corrupt(data)
+    for sub in ctx.book.all():
+        if sub.is_owner:
+            await ctx.notifier.send_direct(
+                sub.chat_id,
+                text,
+                dedup_key=f"devlab-db-corrupt:{env.id}",
+            )
+
+
 BOT = BotSpec(
     commands=(
         Command(
@@ -63,6 +77,12 @@ BOT = BotSpec(
     ),
     routers=(
         RouterSpec(order=50, build=build_router),
+    ),
+    event_routes=(
+        EventRoute(
+            names=frozenset({protocol.EVENT_HUB_DB_CORRUPT}),
+            handle=_handle_db_corrupt,
+        ),
     ),
     on_start=_on_start,
     on_stop=_on_stop,

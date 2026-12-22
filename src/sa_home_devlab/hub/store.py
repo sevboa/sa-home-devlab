@@ -71,7 +71,8 @@ class HubStore:
     def __init__(
         self, data_dir: Path, bench_windows: Collection[str] = (), *, emitter: Any = None
     ) -> None:
-        self._db = Database(data_dir / HUB_DB_NAME)
+        self.db_path = data_dir / HUB_DB_NAME
+        self._db = Database(self.db_path)
         self.git_root = data_dir / GIT_DIR_NAME
         self.logs_root = data_dir / LOGS_DIR_NAME
         self.queue = queue.HubQueue(
@@ -86,7 +87,7 @@ class HubStore:
         return [str(row["watched_id"]) for row in await cur.fetchall()]
 
     async def open(self) -> None:
-        await self._db.open()
+        await self._db.open(synchronous="FULL", quick_check=True)
         await migrate(self._db)
 
     async def add_project(self, name: str) -> Path:

@@ -423,6 +423,7 @@ FIELD_REVIEWED = "reviewed"
 FIELD_BASE_BRANCH = "base_branch"
 
 EVENT_DEVLAB_JOB = "devlab_job"
+EVENT_HUB_DB_CORRUPT = "devlab_hub_db_corrupt"
 LEVEL_LOW = "low"
 LEVEL_HIGH = "high"
 LEVELS = (LEVEL_LOW, LEVEL_HIGH)

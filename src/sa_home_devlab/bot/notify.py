@@ -129,3 +129,17 @@ def facts_block(message: dict[str, Any], max_chars: int) -> str:
 
 def compose_text(message: dict[str, Any], max_chars: int) -> str:
     return f"{LEADS[message['kind']]}\n\n{facts_block(message, max_chars)}"
+
+
+def render_db_corrupt(data: dict[str, Any]) -> str:
+    db = html.escape(str(data.get("db", "")))
+    error = html.escape(str(data.get("error", "")))
+    backup_dir = html.escape(str(data.get("backup_dir", "")))
+    recovery = html.escape(str(data.get("recovery", "")))
+    return (
+        "🚨 БД devlab_hub не прошла проверку целостности — служба остановлена.\n\n"
+        f"Файл: {db}\n"
+        f"Ошибка: {error}\n"
+        f"Снимки: {backup_dir}\n"
+        f"Восстановление:\n<code>{recovery}</code>"
+    )

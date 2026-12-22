@@ -26,6 +26,7 @@ REPO_CONFIG = {
     "http.receivepack": "true",
     "receive.denyDeletes": "false",
     "receive.denyNonFastForwards": "false",
+    "core.fsync": "objects,derived-metadata,reference",
 }
 
 
@@ -52,6 +53,39 @@ def refresh_hooks(git_root: Path, python: str = sys.executable) -> list[str]:
             install_hook(repo, python)
             refreshed.append(repo.name)
     return refreshed
+
+
+def _bare_repos(git_root: Path) -> list[Path]:
+    if not git_root.is_dir():
+        return []
+    return [repo for repo in sorted(git_root.glob(f"*{protocol.GIT_REPO_SUFFIX}")) if repo.is_dir()]
+
+
+async def ensure_repo_config(git_root: Path) -> list[str]:
+    updated: list[str] = []
+    for repo in await asyncio.to_thread(_bare_repos, git_root):
+        changed = False
+        for key, expected in REPO_CONFIG.items():
+            current = await run(["git", "-C", str(repo), "config", "--get", key], timeout=GIT_TIMEOUT_S)
+            if current.returncode != 0 or current.stdout_text.strip() != expected:
+                await _git("-C", str(repo), "config", key, expected)
+                changed = True
+        if changed:
+            updated.append(repo.name)
+    return updated
+
+
+async def fsck_all(git_root: Path) -> dict[str, str]:
+    broken: dict[str, str] = {}
+    for repo in await asyncio.to_thread(_bare_repos, git_root):
+        result = await run(
+            ["git", "--git-dir", str(repo), "fsck", "--connectivity-only"],
+            timeout=GIT_TIMEOUT_S,
+        )
+        if result.returncode != 0:
+            detail = (result.stderr_text or result.stdout_text).strip() or f"код {result.returncode}"
+            broken[repo.name] = detail
+    return broken
 
 
 async def _git(*argv: str) -> None:

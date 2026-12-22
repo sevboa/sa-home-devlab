@@ -3,7 +3,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import concurrent.futures
+import socket
+import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 from sa_home_node.plugins import CtlCommand, CtlContext
@@ -20,6 +23,7 @@ from sa_home_devlab.snapshot import (
     WAIT_TIMEOUT_S,
     WATCH_INTERVAL_S,
 )
+from sa_home_devlab.sqlite_backup import HUB_DB_NAME, backup_dir_for, restore_sqlite_backup
 
 
 def _build_settings(ctx: CtlContext) -> SimpleNamespace:
@@ -32,6 +36,23 @@ def _build_settings(ctx: CtlContext) -> SimpleNamespace:
 def _run_sync(coro):
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         return pool.submit(asyncio.run, coro).result()
+
+
+def _socket_listening(endpoint: str) -> bool:
+    if not endpoint or "://" in endpoint:
+        return False
+    sock_path = Path(endpoint)
+    if not sock_path.exists():
+        return False
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(0.5)
+    try:
+        sock.connect(str(sock_path))
+    except OSError:
+        return False
+    finally:
+        sock.close()
+    return True
 
 
 async def _run(ctx: CtlContext, args: argparse.Namespace) -> int:
@@ -101,6 +122,28 @@ async def _run(ctx: CtlContext, args: argparse.Namespace) -> int:
         if code == 0:
             print(f"Перезапущено: {protocol.EXECUTOR_SERVICE}")
         return code
+    if args.devlab_command == "restore-backup":
+        if _socket_listening(settings.devlab_hub.socket):
+            print(
+                "Служба devlab_hub запущена — сначала остановите её (nodectl stop devlab_hub)",
+                file=sys.stderr,
+            )
+            return 1
+        data_dir = Path(settings.devlab_hub.data_dir)
+        backup_dir = backup_dir_for(data_dir, settings.devlab_hub.backup_dir)
+        source = Path(args.devlab_names[0]) if args.devlab_names else None
+        try:
+            chosen, quarantined = restore_sqlite_backup(
+                data_dir / HUB_DB_NAME, backup_dir, source=source
+            )
+        except (RuntimeError, OSError) as exc:
+            print(f"Ошибка восстановления: {exc}", file=sys.stderr)
+            return 1
+        print(f"Восстановлено из снимка: {chosen}")
+        if quarantined is not None:
+            print(f"Прежний файл сохранён в: {quarantined}")
+        print("Дальше: nodectl start devlab_hub")
+        return 0
     if args.devlab_command in ("base", "fetch", "drop"):
         return snapshot.branch_command(
             settings,
@@ -116,7 +159,16 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "devlab_command",
         choices=(
-            "connect", "snapshot", "wait", "watch", "reviews", "drain", "base", "fetch", "drop",
+            "connect",
+            "snapshot",
+            "wait",
+            "watch",
+            "reviews",
+            "drain",
+            "restore-backup",
+            "base",
+            "fetch",
+            "drop",
         ),
         help="подкоманда мастерской devlab",
     )

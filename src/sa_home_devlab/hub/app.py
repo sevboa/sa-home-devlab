@@ -4,16 +4,22 @@ import asyncio
 import contextlib
 import logging
 import socket
+import sqlite3
+import time
 from pathlib import Path
+from typing import Any
 
 from aiohttp import web
+from sa_home_node.proto.describe import ServiceDescription, ServiceInfo
 from sa_home_node.proto.server import ProtoServer
 from sa_home_node.proto.servicelink import ServiceLink
+from sa_home_node.proto.wire import ERR_UNKNOWN_ACTION, ProtoError
 from sa_home_node.wake.peers import MemoryWakeCache
 
 from sa_home_devlab import protocol
 from sa_home_devlab.address import resolve_bind_address
 from sa_home_devlab.hub import connect_http, executor_api, git_http, mcp_http, repos
+from sa_home_devlab.hub.backup import backup_loop
 from sa_home_devlab.hub.http import build_app
 from sa_home_devlab.hub.nodes import NodeDirectory, SwarmNodes
 from sa_home_devlab.hub.queue import HubQueue
@@ -23,10 +29,80 @@ from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG
 from sa_home_devlab.hub.waker import WAKE_STEP_INTERVAL_S, ExecutorWaker
 from sa_home_devlab.hub.webui import WebUiClient
 from sa_home_devlab.silence import SilenceService
+from sa_home_devlab.sqlite_backup import (
+    backup_dir_for,
+    clear_corrupt_marker,
+    corrupt_marker_path,
+    write_corrupt_marker,
+)
 
 log = logging.getLogger(__name__)
 
 PURGE_INTERVAL_S = 24 * 3600.0
+ALERT_CONNECT_TIMEOUT_S = 5.0
+ALERT_POLL_S = 0.05
+RECOVERY_CMD = "nodectl stop devlab_hub && nodectl devlab restore-backup && nodectl start devlab_hub"
+
+
+class _CorruptHubHandler:
+    def __init__(self, node: str, error: str) -> None:
+        self._node = node
+        self._error = error
+
+    def describe(self) -> ServiceDescription:
+        return ServiceDescription(
+            info=ServiceInfo(node=self._node, service=protocol.SERVICE_NAME, version="0")
+        )
+
+    async def get_state(self) -> dict[str, Any]:
+        return {"status": "corrupt", "error": self._error}
+
+    async def run_command(self, action: str, args: dict[str, Any]) -> dict[str, Any]:
+        raise ProtoError(ERR_UNKNOWN_ACTION, f"БД повреждена: {self._error}")
+
+
+async def _notify_corrupt_db(
+    ctx: Any,
+    cfg: Any,
+    db_path: Path,
+    backup_dir: Path,
+    error: Exception,
+    *,
+    connect_timeout_s: float = ALERT_CONNECT_TIMEOUT_S,
+) -> bool:
+    marker = corrupt_marker_path(cfg.data_dir)
+    if marker.exists():
+        log.error("Повторное оповещение о битой БД подавлено маркером %s", marker)
+        return False
+    payload = {
+        "db": str(db_path),
+        "backup_dir": str(backup_dir),
+        "error": str(error),
+        "recovery": RECOVERY_CMD,
+    }
+    sent = 0
+    if ctx.broadcast is not None:
+        sent = await ctx.broadcast(protocol.EVENT_HUB_DB_CORRUPT, payload)
+    elif ctx.node_socket:
+        node = ctx.node_id or socket.gethostname()
+        server = ProtoServer(
+            cfg.socket,
+            _CorruptHubHandler(node, str(error)),
+            token=ctx.swarm_token,
+        )
+        await server.start()
+        try:
+            deadline = time.monotonic() + connect_timeout_s
+            while server.connection_count == 0 and time.monotonic() < deadline:  # noqa: ASYNC110
+                await asyncio.sleep(ALERT_POLL_S)
+            if server.connection_count > 0:
+                sent = await server.broadcast_event(protocol.EVENT_HUB_DB_CORRUPT, payload)
+        finally:
+            await server.stop()
+    if sent > 0:
+        write_corrupt_marker(cfg.data_dir, str(error))
+        return True
+    return False
 
 
 class _ServerEmitter:
@@ -113,14 +189,27 @@ def build_hub_app(
 async def run_hub(ctx) -> None:
     cfg = ctx.sections["devlab_hub"]
     host = await resolve_bind_address(cfg.bind_host, cfg.address_command)
+    backup_dir = backup_dir_for(cfg.data_dir, cfg.backup_dir)
     emitter = _ServerEmitter()
     store = HubStore(cfg.data_dir, cfg.bench_windows, emitter=emitter)
-    await store.open()
+    try:
+        await store.open()
+    except (RuntimeError, sqlite3.DatabaseError) as exc:
+        log.critical("БД хаба %s не открылась: %s", store.db_path, exc)
+        try:
+            await _notify_corrupt_db(ctx, cfg, store.db_path, backup_dir, exc)
+        except Exception:
+            log.exception("Не удалось отправить оповещение о повреждённой БД")
+        raise
+    clear_corrupt_marker(cfg.data_dir)
     webui = WebUiClient(cfg.webui_url, cfg.webui_token, cfg.webui_model)
     store.queue.attach_chat_sender(webui)
     refreshed_hooks = repos.refresh_hooks(store.git_root)
     if refreshed_hooks:
         log.warning("Хуки pre-receive переписаны под текущий python: %s", ", ".join(refreshed_hooks))
+    updated_repos = await repos.ensure_repo_config(store.git_root)
+    if updated_repos:
+        log.info("Настройки git (включая core.fsync) обновлены: %s", ", ".join(updated_repos))
     await store.epics.resume_all()
     node_link = None
     if ctx.node_socket:
@@ -161,12 +250,19 @@ async def run_hub(ctx) -> None:
     purge_task = asyncio.create_task(purge_loop(store.queue, cfg.mailbox_retention_days))
     wake_task = asyncio.create_task(wake_loop(waker))
     stall_task = asyncio.create_task(stall_loop(store, cfg.stalled_after_min * 60.0, cfg.stall_check_s))
+    tasks = [purge_task, wake_task, stall_task]
+    if cfg.backup_interval_s > 0:
+        tasks.append(
+            asyncio.create_task(
+                backup_loop(store.db_path, backup_dir, cfg.backup_interval_s, cfg.backup_keep)
+            )
+        )
     try:
         await asyncio.Event().wait()
     finally:
-        for task in (purge_task, wake_task, stall_task):
+        for task in tasks:
             task.cancel()
-        for task in (purge_task, wake_task, stall_task):
+        for task in tasks:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
         await webui.close()
