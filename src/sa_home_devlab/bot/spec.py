@@ -10,7 +10,7 @@ from sa_home_telegram.spec import BotSpec, EventRoute, RouterSpec
 from sa_home_devlab import protocol
 from sa_home_devlab.bot.handlers import handle_dl_callback, handle_jobs, handle_jobs_callback
 from sa_home_devlab.bot.jobs_view import CB_JOBS
-from sa_home_devlab.bot.notify import CB_PREFIX, render_db_corrupt
+from sa_home_devlab.bot.notify import CB_PREFIX, render_db_corrupt, render_git_corrupt
 
 
 def build_router(ctx: BotContext) -> Router:
@@ -64,6 +64,18 @@ async def _handle_db_corrupt(ctx: BotContext, env: Envelope) -> None:
             )
 
 
+async def _handle_git_corrupt(ctx: BotContext, env: Envelope) -> None:
+    data = env.payload.get("data") or {}
+    text = render_git_corrupt(data)
+    for sub in ctx.book.all():
+        if sub.is_owner:
+            await ctx.notifier.send_direct(
+                sub.chat_id,
+                text,
+                dedup_key=f"devlab-git-corrupt:{env.id}",
+            )
+
+
 BOT = BotSpec(
     commands=(
         Command(
@@ -82,6 +94,10 @@ BOT = BotSpec(
         EventRoute(
             names=frozenset({protocol.EVENT_HUB_DB_CORRUPT}),
             handle=_handle_db_corrupt,
+        ),
+        EventRoute(
+            names=frozenset({protocol.EVENT_HUB_GIT_CORRUPT}),
+            handle=_handle_git_corrupt,
         ),
     ),
     on_start=_on_start,

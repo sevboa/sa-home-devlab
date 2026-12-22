@@ -187,14 +187,22 @@ MCP отдаёт их на языке `tools_lang` из `resources/tools.<lang>.
   оповещение владельцам с командой восстановления. Успешный `store.open()` снимает маркер.
 - Резервные копии: `sqlite_backup.py` (без внешних зависимостей) и обёртка `hub/backup.py`.
   Настройки `[devlab_hub]` (`config.py`, `DevlabHubConfig`): `backup_dir` (по умолчанию
-  `<data_dir>/backups`), `backup_interval_s` (`3600.0`, `0` отключает цикл), `backup_keep` (`7`).
-  Копии снимаются через `sqlite3.backup()`, синхронизируются `fsync`, проверяются `PRAGMA quick_check`
-  и ротируются по числу поколений.
-- Восстановление: `nodectl devlab restore-backup [путь_к_снимку]` (`ctl.py`). Команда отказывает,
-  если сокет `devlab_hub` принимает соединения; переносит битую БД в `hub.sqlite.corrupt.<utc>`,
-  удаляет устаревшие `-wal`/`-shm`, кладёт проверенный снимок и снимает `hub.corrupt.notified`.
+  `<data_dir>/backups`), `backup_interval_s` (`3600.0`, `0` отключает цикл), `backup_keep` (`48` —
+  двое суток почасовых снимков). Копии снимаются через `sqlite3.backup()`, переводятся в
+  `PRAGMA journal_mode=DELETE`, синхронизируются `fsync`, проверяются `PRAGMA quick_check` через
+  `?mode=ro&immutable=1` и ротируются по числу поколений.
+- Блокировка и восстановление: работающий `run_hub` держит `fcntl.flock`-блокировку на
+  `<data_dir>/hub.lock` (освобождается после закрытия БД или при ошибке старта). Команда
+  `nodectl devlab restore-backup [путь_к_снимку]` (`ctl.py`) берёт ту же блокировку (не зависит от
+  текущего рабочего каталога и пути к сокету) и отказывает, пока хаб запущен. Она проверяет снимок
+  до замены, переносит битую БД в `hub.sqlite.corrupt.<utc>`, удаляет устаревшие `-wal`/`-shm`,
+  кладёт проверенный снимок и снимает `hub.corrupt.notified`.
   Порядок: `nodectl stop devlab_hub && nodectl devlab restore-backup && nodectl start devlab_hub`.
+- Откат: код до шага 1.1c полностью совместим и с рабочей БД, и со снимками (схема остаётся `v2`,
+  снимки — обычные файлы SQLite в `journal_mode=DELETE`).
 - Голые git-репозитории: в `hub/repos.py`, `REPO_CONFIG` добавлено
   `"core.fsync": "objects,derived-metadata,reference"`. На старте хаба `repos.ensure_repo_config`
   дописывает недостающие настройки в существующие репозитории; `repos.fsck_all` выполняет
-  `git fsck --connectivity-only`.
+  `git fsck --connectivity-only` при старте хаба, при повреждениях пишет `ERROR` в лог и рассылает
+  `protocol.EVENT_HUB_GIT_CORRUPT` (`devlab_hub_git_corrupt`) владельцам (`bot/notify.py`,
+  `render_git_corrupt`).

@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import concurrent.futures
-import socket
 import sys
 import time
 from pathlib import Path
@@ -36,23 +35,6 @@ def _build_settings(ctx: CtlContext) -> SimpleNamespace:
 def _run_sync(coro):
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         return pool.submit(asyncio.run, coro).result()
-
-
-def _socket_listening(endpoint: str) -> bool:
-    if not endpoint or "://" in endpoint:
-        return False
-    sock_path = Path(endpoint)
-    if not sock_path.exists():
-        return False
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.settimeout(0.5)
-    try:
-        sock.connect(str(sock_path))
-    except OSError:
-        return False
-    finally:
-        sock.close()
-    return True
 
 
 async def _run(ctx: CtlContext, args: argparse.Namespace) -> int:
@@ -123,12 +105,6 @@ async def _run(ctx: CtlContext, args: argparse.Namespace) -> int:
             print(f"Перезапущено: {protocol.EXECUTOR_SERVICE}")
         return code
     if args.devlab_command == "restore-backup":
-        if _socket_listening(settings.devlab_hub.socket):
-            print(
-                "Служба devlab_hub запущена — сначала остановите её (nodectl stop devlab_hub)",
-                file=sys.stderr,
-            )
-            return 1
         data_dir = Path(settings.devlab_hub.data_dir)
         backup_dir = backup_dir_for(data_dir, settings.devlab_hub.backup_dir)
         source = Path(args.devlab_names[0]) if args.devlab_names else None

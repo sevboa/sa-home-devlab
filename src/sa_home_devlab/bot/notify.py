@@ -143,3 +143,16 @@ def render_db_corrupt(data: dict[str, Any]) -> str:
         f"Снимки: {backup_dir}\n"
         f"Восстановление:\n<code>{recovery}</code>"
     )
+
+
+def render_git_corrupt(data: dict[str, Any]) -> str:
+    git_root = html.escape(str(data.get("git_root", "")))
+    repos = data.get("repos") or {}
+    lines = [
+        "🚨 git fsck выявил повреждения bare-репозиториев devlab_hub.",
+        f"Каталог: {git_root}",
+    ]
+    for name in sorted(repos):
+        detail = html.escape(str(repos[name]))
+        lines.append(f"- {html.escape(str(name))}: {detail}")
+    return "\n".join(lines)

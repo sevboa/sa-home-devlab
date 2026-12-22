@@ -30,6 +30,8 @@ from sa_home_devlab.hub.waker import WAKE_STEP_INTERVAL_S, ExecutorWaker
 from sa_home_devlab.hub.webui import WebUiClient
 from sa_home_devlab.silence import SilenceService
 from sa_home_devlab.sqlite_backup import (
+    HubBusyError,
+    HubLock,
     backup_dir_for,
     clear_corrupt_marker,
     corrupt_marker_path,
@@ -186,90 +188,114 @@ def build_hub_app(
     return app
 
 
+async def _check_git_repos(ctx: Any, server: ProtoServer, git_root: Path) -> None:
+    broken_repos = await repos.fsck_all(git_root)
+    if not broken_repos:
+        return
+    summary = "; ".join(f"{name}: {detail}" for name, detail in sorted(broken_repos.items()))
+    log.error("git fsck выявил повреждения bare-репозиториев: %s", summary)
+    git_payload = {"git_root": str(git_root), "repos": broken_repos}
+    try:
+        if ctx.broadcast is not None:
+            await ctx.broadcast(protocol.EVENT_HUB_GIT_CORRUPT, git_payload)
+        await server.broadcast_event(protocol.EVENT_HUB_GIT_CORRUPT, git_payload)
+    except Exception:
+        log.exception("Не удалось отправить оповещение о повреждённых git-репозиториях")
+
+
 async def run_hub(ctx) -> None:
     cfg = ctx.sections["devlab_hub"]
     host = await resolve_bind_address(cfg.bind_host, cfg.address_command)
     backup_dir = backup_dir_for(cfg.data_dir, cfg.backup_dir)
-    emitter = _ServerEmitter()
-    store = HubStore(cfg.data_dir, cfg.bench_windows, emitter=emitter)
+    hub_lock = HubLock(cfg.data_dir)
+    if not await asyncio.to_thread(hub_lock.acquire):
+        raise HubBusyError("Служба devlab_hub уже запущена — сначала остановите её (nodectl stop devlab_hub)")
     try:
-        await store.open()
-    except (RuntimeError, sqlite3.DatabaseError) as exc:
-        log.critical("БД хаба %s не открылась: %s", store.db_path, exc)
+        emitter = _ServerEmitter()
+        store = HubStore(cfg.data_dir, cfg.bench_windows, emitter=emitter)
         try:
-            await _notify_corrupt_db(ctx, cfg, store.db_path, backup_dir, exc)
-        except Exception:
-            log.exception("Не удалось отправить оповещение о повреждённой БД")
-        raise
-    clear_corrupt_marker(cfg.data_dir)
-    webui = WebUiClient(cfg.webui_url, cfg.webui_token, cfg.webui_model)
-    store.queue.attach_chat_sender(webui)
-    refreshed_hooks = repos.refresh_hooks(store.git_root)
-    if refreshed_hooks:
-        log.warning("Хуки pre-receive переписаны под текущий python: %s", ", ".join(refreshed_hooks))
-    updated_repos = await repos.ensure_repo_config(store.git_root)
-    if updated_repos:
-        log.info("Настройки git (включая core.fsync) обновлены: %s", ", ".join(updated_repos))
-    await store.epics.resume_all()
-    node_link = None
-    if ctx.node_socket:
-        node_link = ServiceLink(ctx.node_socket, token=ctx.swarm_token, display_name="нода (devlab_hub)")
-        await node_link.start()
-    silence = SilenceService(store)
-    waker = ExecutorWaker(
-        store,
-        node_link,  # type: ignore
-        MemoryWakeCache(),
-        cfg.executor_node,
-        silence=silence,
-    )
-    nodes = SwarmNodes(
-        node_link.get_state if node_link else dict,  # type: ignore
-        ctx.node_id or socket.gethostname(),
-        host,
-    )
-    server = ProtoServer(cfg.socket, HubService(store, nodes), token=ctx.swarm_token)
-    await server.start()
-    emitter.bind(server)
-    content_dir = Path(cfg.content_dir) if cfg.content_dir else None
-    runner = web.AppRunner(
-        build_hub_app(
+            await store.open()
+        except (RuntimeError, sqlite3.DatabaseError) as exc:
+            log.critical("БД хаба %s не открылась: %s", store.db_path, exc)
+            try:
+                await _notify_corrupt_db(ctx, cfg, store.db_path, backup_dir, exc)
+            except Exception:
+                log.exception("Не удалось отправить оповещение о повреждённой БД")
+            raise
+        clear_corrupt_marker(cfg.data_dir)
+        webui = WebUiClient(cfg.webui_url, cfg.webui_token, cfg.webui_model)
+        store.queue.attach_chat_sender(webui)
+        refreshed_hooks = repos.refresh_hooks(store.git_root)
+        if refreshed_hooks:
+            log.warning("Хуки pre-receive переписаны под текущий python: %s", ", ".join(refreshed_hooks))
+        updated_repos = await repos.ensure_repo_config(store.git_root)
+        if updated_repos:
+            log.info("Настройки git (включая core.fsync) обновлены: %s", ", ".join(updated_repos))
+        await store.epics.resume_all()
+        node_link = None
+        if ctx.node_socket:
+            node_link = ServiceLink(
+                ctx.node_socket, token=ctx.swarm_token, display_name="нода (devlab_hub)"
+            )
+            await node_link.start()
+        silence = SilenceService(store)
+        waker = ExecutorWaker(
             store,
-            nodes,
-            ctx.swarm_token,
-            silence,
-            content_dir,
-            frozenset(cfg.all_jobs_clients),
-            cfg.upstreams,
-            cfg.tools_lang,
+            node_link,  # type: ignore
+            MemoryWakeCache(),
+            cfg.executor_node,
+            silence=silence,
         )
-    )
-    await runner.setup()
-    await web.TCPSite(runner, host, cfg.port).start()
-    log.info("Служба devlab_hub запущена: http://%s:%d, данные %s", host, cfg.port, cfg.data_dir)
-    purge_task = asyncio.create_task(purge_loop(store.queue, cfg.mailbox_retention_days))
-    wake_task = asyncio.create_task(wake_loop(waker))
-    stall_task = asyncio.create_task(stall_loop(store, cfg.stalled_after_min * 60.0, cfg.stall_check_s))
-    tasks = [purge_task, wake_task, stall_task]
-    if cfg.backup_interval_s > 0:
-        tasks.append(
-            asyncio.create_task(
-                backup_loop(store.db_path, backup_dir, cfg.backup_interval_s, cfg.backup_keep)
+        nodes = SwarmNodes(
+            node_link.get_state if node_link else dict,  # type: ignore
+            ctx.node_id or socket.gethostname(),
+            host,
+        )
+        server = ProtoServer(cfg.socket, HubService(store, nodes), token=ctx.swarm_token)
+        await server.start()
+        emitter.bind(server)
+        await _check_git_repos(ctx, server, store.git_root)
+        content_dir = Path(cfg.content_dir) if cfg.content_dir else None
+        runner = web.AppRunner(
+            build_hub_app(
+                store,
+                nodes,
+                ctx.swarm_token,
+                silence,
+                content_dir,
+                frozenset(cfg.all_jobs_clients),
+                cfg.upstreams,
+                cfg.tools_lang,
             )
         )
-    try:
-        await asyncio.Event().wait()
+        await runner.setup()
+        await web.TCPSite(runner, host, cfg.port).start()
+        log.info("Служба devlab_hub запущена: http://%s:%d, данные %s", host, cfg.port, cfg.data_dir)
+        purge_task = asyncio.create_task(purge_loop(store.queue, cfg.mailbox_retention_days))
+        wake_task = asyncio.create_task(wake_loop(waker))
+        stall_task = asyncio.create_task(stall_loop(store, cfg.stalled_after_min * 60.0, cfg.stall_check_s))
+        tasks = [purge_task, wake_task, stall_task]
+        if cfg.backup_interval_s > 0:
+            tasks.append(
+                asyncio.create_task(
+                    backup_loop(store.db_path, backup_dir, cfg.backup_interval_s, cfg.backup_keep)
+                )
+            )
+        try:
+            await asyncio.Event().wait()
+        finally:
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            await webui.close()
+            if node_link:
+                await node_link.stop()
+            log.info("Останов службы devlab_hub...")
+            await runner.cleanup()
+            await server.stop()
+            await store.close()
+            log.info("Служба devlab_hub остановлена чисто")
     finally:
-        for task in tasks:
-            task.cancel()
-        for task in tasks:
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-        await webui.close()
-        if node_link:
-            await node_link.stop()
-        log.info("Останов службы devlab_hub...")
-        await runner.cleanup()
-        await server.stop()
-        await store.close()
-        log.info("Служба devlab_hub остановлена чисто")
+        await asyncio.to_thread(hub_lock.release)

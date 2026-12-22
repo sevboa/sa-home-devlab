@@ -98,7 +98,7 @@ class DevlabHubConfig(BaseModel):
     webui_model: str = ""
     backup_dir: Path | None = None
     backup_interval_s: float = Field(default=3600.0, ge=0)
-    backup_keep: int = Field(default=7, ge=1)
+    backup_keep: int = Field(default=48, ge=1)
 
 
 class DevlabNotifyConfig(BaseModel):

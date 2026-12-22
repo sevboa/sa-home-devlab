@@ -5,41 +5,21 @@ import logging
 from pathlib import Path
 
 from sa_home_devlab.sqlite_backup import (
+    DEFAULT_BACKUP_KEEP,
     HUB_BACKUP_PREFIX,
-    HUB_DB_NAME,
     create_sqlite_backup,
-    latest_valid_backup,
-    restore_sqlite_backup,
 )
 
 log = logging.getLogger(__name__)
 
 
-async def take_backup(db_path: Path, backup_dir: Path, *, keep: int = 7) -> Path:
+async def take_backup(db_path: Path, backup_dir: Path, *, keep: int = DEFAULT_BACKUP_KEEP) -> Path:
     return await asyncio.to_thread(
         create_sqlite_backup,
         db_path,
         backup_dir,
         prefix=HUB_BACKUP_PREFIX,
         keep=keep,
-    )
-
-
-def select_latest_valid_backup(backup_dir: Path) -> Path | None:
-    return latest_valid_backup(backup_dir, prefix=HUB_BACKUP_PREFIX)
-
-
-def restore_hub_backup(
-    data_dir: Path,
-    backup_dir: Path,
-    *,
-    source: Path | None = None,
-) -> tuple[Path, Path | None]:
-    return restore_sqlite_backup(
-        data_dir / HUB_DB_NAME,
-        backup_dir,
-        prefix=HUB_BACKUP_PREFIX,
-        source=source,
     )
 
 

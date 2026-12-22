@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
-import socket
+import logging
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,14 +21,17 @@ from sa_home_devlab import protocol
 from sa_home_devlab.bot.spec import BOT
 from sa_home_devlab.config import DevlabHubConfig
 from sa_home_devlab.ctl import CTL_COMMANDS
+from sa_home_devlab.hub import repos
 from sa_home_devlab.hub.app import _notify_corrupt_db, run_hub
-from sa_home_devlab.hub.backup import restore_hub_backup, select_latest_valid_backup, take_backup
+from sa_home_devlab.hub.backup import take_backup
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.sqlite_backup import (
+    DEFAULT_BACKUP_KEEP,
     HUB_DB_NAME,
     backup_dir_for,
     corrupt_marker_path,
     create_sqlite_backup,
+    hub_lock_path,
     latest_valid_backup,
     restore_sqlite_backup,
     verify_sqlite_file,
@@ -65,6 +68,11 @@ def _make_ctx(
     )
 
 
+def test_default_backup_keep_is_48():
+    assert DEFAULT_BACKUP_KEEP == 48
+    assert DevlabHubConfig().backup_keep == 48
+
+
 async def test_hub_store_sets_full_synchronous_and_rejects_corrupt_db(tmp_path: Path):
     store = HubStore(tmp_path)
     await store.open()
@@ -98,7 +106,7 @@ async def test_backup_rotation_and_latest_valid_skip_corrupt(tmp_path: Path):
     assert len(kept) == 3
     assert kept == created[-3:]
     assert list(backup_dir.glob("*.tmp")) == []
-    assert select_latest_valid_backup(backup_dir) == created[-1]
+    assert latest_valid_backup(backup_dir) == created[-1]
 
     newest = backup_dir / "hub-99999999T999999999999Z.sqlite"
     newest.write_bytes(b"corrupt snapshot")
@@ -166,7 +174,7 @@ async def test_run_hub_corrupt_alerts_once_and_recovery_clears_marker(tmp_path: 
         await run_hub(ctx)
     assert len(alerts) == 1
 
-    restore_hub_backup(data_dir, backup_dir)
+    restore_sqlite_backup(data_dir / HUB_DB_NAME, backup_dir)
     assert not corrupt_marker_path(data_dir).exists()
 
     corrupt_marker_path(data_dir).write_text("stale", encoding="utf-8")
@@ -235,20 +243,32 @@ async def test_corrupt_alert_via_proto_server_and_no_marker_when_undelivered(tmp
     assert received[0].payload["event"] == protocol.EVENT_HUB_DB_CORRUPT
 
 
-async def test_ctl_restore_backup_and_running_socket_denial(tmp_path: Path, capsys):
+async def test_ctl_restore_backup_denies_running_hub_regardless_of_cwd(
+    tmp_path: Path, monkeypatch, capsys
+):
     data_dir = tmp_path / "data"
     backup_dir = backup_dir_for(data_dir)
+    other_dir = tmp_path / "elsewhere"
+    other_dir.mkdir()
     store = HubStore(data_dir)
     await store.open()
     await store.close()
     create_sqlite_backup(store.db_path, backup_dir, keep=3)
-    store.db_path.write_bytes(b"corrupt")
 
-    sock_path = tmp_path / "hub.sock"
+    cfg = _make_hub_config(data_dir, tmp_path / "hub.sock", backup_dir, port=18727)
+    hub_ctx = _make_ctx(tmp_path, cfg)
+    hub_task = asyncio.create_task(run_hub(hub_ctx))
+    for _ in range(40):
+        if await asyncio.to_thread(hub_lock_path(data_dir).exists):
+            break
+        await asyncio.sleep(0.05)
+    await asyncio.sleep(0.2)
+    assert not hub_task.done(), hub_task.exception()
+
     node_cfg = NodeConfig(
         path=tmp_path / "config.toml",
         node=NodeSection(id="test-node", plugins=["devlab"]),
-        sections={"devlab_hub": {"data_dir": str(data_dir), "socket": str(sock_path)}},
+        sections={"devlab_hub": {"data_dir": str(data_dir), "socket": "relative/missing.sock"}},
     )
     ctl_ctx = CtlContext(
         config=node_cfg,
@@ -261,22 +281,55 @@ async def test_ctl_restore_backup_and_running_socket_denial(tmp_path: Path, caps
     cmd.add_arguments(parser)
     args = parser.parse_args(["restore-backup"])
 
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        listener.bind(str(sock_path))
-        listener.listen(1)
+        monkeypatch.chdir(other_dir)
         assert await cmd.run(ctl_ctx, args) == 1
         assert "остановите" in capsys.readouterr().err
     finally:
-        listener.close()
-        sock_path.unlink(missing_ok=True)
+        hub_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await hub_task
 
+    store.db_path.write_bytes(b"corrupt")
+    monkeypatch.chdir(other_dir)
     assert await cmd.run(ctl_ctx, args) == 0
     assert verify_sqlite_file(store.db_path)
 
 
-async def test_bot_event_route_sends_corrupt_alert_to_owners_only():
-    route = next(r for r in BOT.event_routes if protocol.EVENT_HUB_DB_CORRUPT in r.names)
+async def test_run_hub_fsck_all_logs_error_and_alerts_without_blocking_start(tmp_path: Path, caplog):
+    data_dir = tmp_path / "data"
+    backup_dir = tmp_path / "backups"
+    store = HubStore(data_dir)
+    await store.open()
+    repo = await repos.init_bare(store.git_root, "demo")
+    await store.close()
+    objects = [p for p in (repo / "objects").rglob("*") if p.is_file() and "pack" not in p.parts]
+    assert objects
+    objects[0].chmod(0o644)
+    objects[0].write_bytes(b"corrupted object bytes")
+
+    alerts: list[tuple[str, dict]] = []
+
+    async def broadcast(event_type: str, data: dict) -> int:
+        alerts.append((event_type, data))
+        return 1
+
+    cfg = _make_hub_config(data_dir, tmp_path / "hub.sock", backup_dir, port=18728)
+    ctx = _make_ctx(tmp_path, cfg, broadcast=broadcast)
+    with caplog.at_level(logging.ERROR):
+        task = asyncio.create_task(run_hub(ctx))
+        await asyncio.sleep(0.5)
+        assert not task.done(), task.exception()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    assert len(alerts) == 1
+    assert alerts[0][0] == protocol.EVENT_HUB_GIT_CORRUPT
+    assert "demo.git" in alerts[0][1]["repos"]
+    assert "git fsck" in caplog.text
+
+
+async def test_bot_event_routes_send_alerts_to_owners_only():
     owner = SimpleNamespace(chat_id=101, is_owner=True)
     guest = SimpleNamespace(chat_id=202, is_owner=False)
     send_direct = AsyncMock()
@@ -284,7 +337,9 @@ async def test_bot_event_route_sends_corrupt_alert_to_owners_only():
         book=SimpleNamespace(all=lambda: [owner, guest]),
         notifier=SimpleNamespace(send_direct=send_direct),
     )
-    env = make_event(
+
+    db_route = next(r for r in BOT.event_routes if protocol.EVENT_HUB_DB_CORRUPT in r.names)
+    db_env = make_event(
         protocol.EVENT_HUB_DB_CORRUPT,
         {
             "db": "/data/hub.sqlite",
@@ -294,9 +349,24 @@ async def test_bot_event_route_sends_corrupt_alert_to_owners_only():
         },
         src=Address(node="test-node", service=protocol.SERVICE_NAME),
     )
-    await route.handle(ctx, env)
+    await db_route.handle(ctx, db_env)
     send_direct.assert_awaited_once()
-    call_args = send_direct.await_args
-    assert call_args.args[0] == 101
-    assert "malformed" in call_args.args[1]
-    assert "restore-backup" in call_args.args[1]
+    assert send_direct.await_args.args[0] == 101
+    assert "malformed" in send_direct.await_args.args[1]
+    assert "restore-backup" in send_direct.await_args.args[1]
+
+    send_direct.reset_mock()
+    git_route = next(r for r in BOT.event_routes if protocol.EVENT_HUB_GIT_CORRUPT in r.names)
+    git_env = make_event(
+        protocol.EVENT_HUB_GIT_CORRUPT,
+        {
+            "git_root": "/data/git",
+            "repos": {"demo.git": "missing blob"},
+        },
+        src=Address(node="test-node", service=protocol.SERVICE_NAME),
+    )
+    await git_route.handle(ctx, git_env)
+    send_direct.assert_awaited_once()
+    assert send_direct.await_args.args[0] == 101
+    assert "demo.git" in send_direct.await_args.args[1]
+    assert "missing blob" in send_direct.await_args.args[1]
