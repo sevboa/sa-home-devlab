@@ -85,6 +85,7 @@ class WebUiClient:
         headers: dict[str, str],
     ) -> None:
         body = {
+            "id": str(uuid.uuid4()),
             "model": self._model,
             "stream": True,
             "chat_id": chat_id,

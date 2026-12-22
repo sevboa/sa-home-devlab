@@ -120,10 +120,12 @@ MCP отдаёт их на языке `tools_lang` из `resources/tools.<lang>.
 при пустом `webui_url` не отправляет ничего; иначе ставит фоновую задачу `WebUiClient._deliver`
 и сразу возвращает `True`, так что очередь заданий и эпики не ждут чат. Задача читает
 `GET /api/v1/chats/<chat_id>`, берёт `chat.history.currentId` как `parent_id` и шлёт
-`POST /api/chat/completions` с телом из ровно семи ключей: `model`, `stream = true`, `chat_id`,
-`parent_id`, `session_id = "devlab:<event_id>"`, `messages = [{"role": "user", "content": <текст>}]`
+`POST /api/chat/completions` с телом из ровно восьми ключей: `id = <новый uuid4>`, `model`,
+`stream = true`, `chat_id`, `parent_id`, `session_id = "devlab:<event_id>"`,
+`messages = [{"role": "user", "content": <текст>}]`
 и `user_message = {id: <новый uuid4>, parentId: parent_id, role: "user", content: <текст>}` —
-такой вид Open WebUI 0.14.0 показывает в чате. Bearer-токен идёт в обоих запросах, новый чат не
+такой вид Open WebUI 0.14.0 показывает в чате. `id` — идентификатор ответа модели, он свой у каждого
+события и не совпадает с `user_message.id`; без него Open WebUI 0.14.0 отвергает событие с HTTP 409. Bearer-токен идёт в обоих запросах, новый чат не
 создаётся, тело ответа (поток) не читается. Ошибки `WebUiClient._deliver` только логируются, а
 `WebUiClient.close` дождётся всех поставленных задач (`_delivery_tasks`) и закрывает сессию.
 

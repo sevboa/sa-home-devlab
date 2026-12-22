@@ -20,7 +20,16 @@ PARENT_ID = "parent-message-1"
 CHATS_PATH = "/api/v1/chats"
 COMPLETIONS_PATH = "/api/chat/completions"
 CHAT_PAYLOAD = {"chat": {"history": {"currentId": PARENT_ID}}}
-BODY_KEYS = {"model", "stream", "chat_id", "parent_id", "session_id", "messages", "user_message"}
+BODY_KEYS = {
+    "model",
+    "stream",
+    "chat_id",
+    "parent_id",
+    "session_id",
+    "messages",
+    "user_message",
+    "id",
+}
 CALL_TIMEOUT = 3.0
 
 
@@ -168,6 +177,12 @@ def user_message_of(body: dict) -> dict:
     return body["user_message"]
 
 
+def reply_id_of(body: dict) -> str:
+    reply_id = body["id"]
+    assert isinstance(reply_id, str)
+    return reply_id
+
+
 async def test_send_returns_true_before_the_chat_read_and_the_post(client, session):
     assert await send_event(client) is True
     assert session.requests == []
@@ -224,6 +239,22 @@ async def test_send_gives_every_event_its_own_fresh_user_message_id(client, sess
     user_message_ids = [user_message_of(body)["id"] for body in bodies]
     assert [uuid.UUID(user_message_id).version for user_message_id in user_message_ids] == [4, 4]
     assert user_message_ids[0] != user_message_ids[1]
+
+
+async def test_send_gives_every_event_its_own_fresh_reply_id(client, session):
+    assert await send_event(client) is True
+    assert await send_event(client, OTHER_EVENT_ID, OTHER_EVENT_TEXT) is True
+    bodies = await deliver_queued_send(client, session)
+    reply_ids = [reply_id_of(body) for body in bodies]
+    assert [uuid.UUID(reply_id).version for reply_id in reply_ids] == [4, 4]
+    assert reply_ids[0] != reply_ids[1]
+
+
+async def test_send_sets_the_reply_id_differently_from_the_user_message_id(client, session):
+    await send_event(client)
+    await deliver_queued_send(client, session)
+    body = post_body_of(session)
+    assert reply_id_of(body) != user_message_of(body)["id"]
 
 
 async def test_send_keeps_the_session_id_of_the_event(client, session):
