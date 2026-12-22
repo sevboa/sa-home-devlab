@@ -760,6 +760,23 @@ async def show_diff(
     }
 
 
+def check_watch_ids(ids: list[str]) -> None:
+    if not ids:
+        raise HubError("watch_ids_empty")
+
+
+async def watch(ctx: Context, chat_id: str, ids: list[str]) -> Any:
+    check_watch_ids(ids)
+    await ctx.store.watches.watch(chat_id, ids)
+    return {protocol.FIELD_WATCHING: await ctx.store.watching(chat_id)}
+
+
+async def unwatch(ctx: Context, chat_id: str, ids: list[str]) -> Any:
+    check_watch_ids(ids)
+    await ctx.store.watches.unwatch(chat_id, ids)
+    return {protocol.FIELD_WATCHING: await ctx.store.watching(chat_id)}
+
+
 async def guide(ctx: Context) -> str:
     guide_file = f"{protocol.TOOL_GUIDE}.{ctx.tools_lang}.md"
     if ctx.content_dir is not None and (path := ctx.content_dir / guide_file).is_file():
@@ -1010,6 +1027,22 @@ TOOLS: tuple[Tool, ...] = (
             Param("max_chars", "integer"),
         ),
         show_diff,
+    ),
+    Tool(
+        protocol.TOOL_WATCH,
+        (
+            Param("chat_id", "string", required=True),
+            Param("ids", "array", required=True),
+        ),
+        watch,
+    ),
+    Tool(
+        protocol.TOOL_UNWATCH,
+        (
+            Param("chat_id", "string", required=True),
+            Param("ids", "array", required=True),
+        ),
+        unwatch,
     ),
 )
 

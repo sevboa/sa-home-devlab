@@ -19,8 +19,11 @@ from sa_home_devlab.hub.epics import HubEpics
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.poll_memory import PollMemory
 from sa_home_devlab.hub.schema import migrate
+from sa_home_devlab.hub.watch import HubWatch
 
 log = logging.getLogger(__name__)
+
+WATCHING_SQL = "SELECT watched_id FROM watch_subscriptions WHERE chat_id = ? ORDER BY watched_id"
 
 HUB_DB_NAME = "hub.sqlite"
 GIT_DIR_NAME = "git"
@@ -75,7 +78,12 @@ class HubStore:
             self._db, self.logs_root, self.git_root, bench_windows, emitter=emitter
         )
         self.epics = HubEpics(self._db, self.queue, self.git_root)
+        self.watches = HubWatch(self._db)
         self.poll_memory = PollMemory()
+
+    async def watching(self, chat_id: str) -> list[str]:
+        cur = await self._db.conn.execute(WATCHING_SQL, (chat_id,))
+        return [str(row["watched_id"]) for row in await cur.fetchall()]
 
     async def open(self) -> None:
         await self._db.open()

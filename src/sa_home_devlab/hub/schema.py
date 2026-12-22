@@ -7,7 +7,7 @@ from sa_home_node.time import utc_now
 
 from sa_home_devlab import protocol
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 Migration = Callable[[Database], Awaitable[None]]
 
@@ -134,6 +134,14 @@ ADD_ACTIVE_COLUMNS = (
 
 OPEN_RUNNING_ACTIVE = "UPDATE jobs SET active_since = ? WHERE status = ?"
 
+WATCHES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS watch_subscriptions (
+    chat_id TEXT NOT NULL,
+    watched_id TEXT NOT NULL,
+    PRIMARY KEY (chat_id, watched_id)
+);
+"""
+
 LEGACY_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("jobs", "params", "TEXT NOT NULL DEFAULT '{}'"),
     ("tokens", "tools", "TEXT NOT NULL DEFAULT ''"),
@@ -184,7 +192,16 @@ async def _migrate_v0_to_v1(db: Database) -> None:
     await db.conn.commit()
 
 
-MIGRATIONS: tuple[tuple[int, Migration], ...] = ((1, _migrate_v0_to_v1),)
+async def _migrate_v1_to_v2(db: Database) -> None:
+    async with db.transaction():
+        await db.conn.execute(WATCHES_SCHEMA)
+        await db.conn.execute("PRAGMA user_version = 2")
+
+
+MIGRATIONS: tuple[tuple[int, Migration], ...] = (
+    (1, _migrate_v0_to_v1),
+    (2, _migrate_v1_to_v2),
+)
 
 
 async def migrate(db: Database) -> int:

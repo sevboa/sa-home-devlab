@@ -4,6 +4,7 @@ import pytest
 from sa_home_node.db import Database
 
 from sa_home_devlab.hub import schema
+from sa_home_devlab.hub.watch import HubWatch
 
 EXPECTED_TABLES = {
     "tokens",
@@ -17,6 +18,7 @@ EXPECTED_TABLES = {
     "reviews",
     "epics",
     "epic_tasks",
+    "watch_subscriptions",
 }
 EXPECTED_INDEXES = {"jobs_queue", "messages_job"}
 
@@ -47,20 +49,20 @@ async def _user_version(db: Database) -> int:
     return int(row[0])
 
 
-async def _dump_all(db: Database) -> dict[str, list[tuple]]:
+async def _dump_all(db: Database, tables: set[str] | None = None) -> dict[str, list[tuple]]:
     dump: dict[str, list[tuple]] = {}
-    for table in sorted(EXPECTED_TABLES):
+    for table in sorted(EXPECTED_TABLES if tables is None else tables):
         cur = await db.conn.execute(f"SELECT * FROM {table} ORDER BY rowid")
         dump[table] = [tuple(row) for row in await cur.fetchall()]
     return dump
 
 
-async def test_fresh_db_migrates_to_v1_with_all_tables_and_indexes(tmp_path):
+async def test_fresh_db_migrates_to_v2_with_all_tables_and_indexes(tmp_path):
     db = Database(tmp_path / "hub.sqlite")
     await db.open()
     try:
-        assert await schema.migrate(db) == 1
-        assert await _user_version(db) == 1
+        assert await schema.migrate(db) == 2
+        assert await _user_version(db) == 2
         assert await _tables(db) == EXPECTED_TABLES
         assert await _indexes(db) == EXPECTED_INDEXES
         assert "carried_red" in await _columns(db, "epics")
@@ -70,18 +72,18 @@ async def test_fresh_db_migrates_to_v1_with_all_tables_and_indexes(tmp_path):
         await db.close()
 
 
-async def test_migrate_v1_is_idempotent_noop(tmp_path, monkeypatch):
+async def test_migrate_v2_is_idempotent_noop(tmp_path, monkeypatch):
     db = Database(tmp_path / "hub.sqlite")
     await db.open()
     try:
-        assert await schema.migrate(db) == 1
+        assert await schema.migrate(db) == 2
 
         async def boom(_db: Database) -> None:
-            raise AssertionError("migration must not run on v1")
+            raise AssertionError("migration must not run on v2")
 
-        monkeypatch.setattr(schema, "MIGRATIONS", ((1, boom),))
-        assert await schema.migrate(db) == 1
-        assert await _user_version(db) == 1
+        monkeypatch.setattr(schema, "MIGRATIONS", ((1, boom), (2, boom)))
+        assert await schema.migrate(db) == 2
+        assert await _user_version(db) == 2
     finally:
         await db.close()
 
@@ -143,18 +145,20 @@ async def test_v0_full_db_emulating_live_migrates_byte_for_byte(tmp_path):
         )
         await db.conn.execute("PRAGMA user_version = 0")
         await db.conn.commit()
-        before = await _dump_all(db)
+        legacy_tables = await _tables(db)
+        before = await _dump_all(db, legacy_tables)
 
-        assert await schema.migrate(db) == 1
-        assert await _user_version(db) == 1
-        assert await _dump_all(db) == before
+        assert await schema.migrate(db) == 2
+        assert await _user_version(db) == 2
+        assert await _dump_all(db, legacy_tables) == before
+        assert await _dump_all(db, {"watch_subscriptions"}) == {"watch_subscriptions": []}
         assert (await db.fetch_one("PRAGMA integrity_check")) == {"integrity_check": "ok"}
         assert await db.fetch_all("PRAGMA foreign_key_check") == []
     finally:
         await db.close()
 
 
-async def test_legacy_v0_missing_columns_and_old_pk_migrates_to_v1(tmp_path):
+async def test_legacy_v0_missing_columns_and_old_pk_migrates_to_v2(tmp_path):
     db = Database(tmp_path / "hub.sqlite")
     await db.open()
     try:
@@ -254,8 +258,8 @@ async def test_legacy_v0_missing_columns_and_old_pk_migrates_to_v1(tmp_path):
         await db.conn.execute("PRAGMA user_version = 0")
         await db.conn.commit()
 
-        assert await schema.migrate(db) == 1
-        assert await _user_version(db) == 1
+        assert await schema.migrate(db) == 2
+        assert await _user_version(db) == 2
         tables = await _tables(db)
         assert tables == EXPECTED_TABLES
         assert not any(name.endswith("_legacy") for name in tables)
@@ -311,5 +315,95 @@ async def test_newer_schema_version_refuses_migration(tmp_path):
         with pytest.raises(RuntimeError, match="99"):
             await schema.migrate(db)
         assert await _user_version(db) == 99
+    finally:
+        await db.close()
+
+
+async def _build_v1_db(tmp_path) -> Database:
+    db = Database(tmp_path / "hub_v1.sqlite")
+    await db.open()
+    await db.conn.executescript(schema.SCHEMA)
+    await db.conn.execute("INSERT INTO state (key, value) VALUES ('k1', 'v1')")
+    await db.conn.execute(
+        "INSERT INTO projects (name, created) VALUES ('demo', '2026-12-01T00:00:00+00:00')"
+    )
+    await db.conn.execute(
+        "INSERT INTO epics (id, client, project, base_branch, branch, status, question,"
+        " created) VALUES ('e1', 'c1', 'demo', 'main', 'epic/e1', 'active', '',"
+        " '2026-12-01T00:00:00+00:00')"
+    )
+    await db.conn.execute("PRAGMA user_version = 1")
+    await db.conn.commit()
+    return db
+
+
+async def _pk_columns(db: Database, table: str) -> set[str]:
+    cur = await db.conn.execute(f"PRAGMA table_info({table})")
+    return {row["name"] for row in await cur.fetchall() if row["pk"]}
+
+
+async def test_v1_upgrade_to_v2_creates_working_watch_subscriptions_keeps_rows(tmp_path):
+    db = await _build_v1_db(tmp_path)
+    try:
+        assert await schema.migrate(db) == schema.SCHEMA_VERSION
+        assert await _user_version(db) == 2
+        assert await _tables(db) == EXPECTED_TABLES
+        assert await _pk_columns(db, "watch_subscriptions") == {"chat_id", "watched_id"}
+
+        watch = HubWatch(db)
+        await watch.watch("chat1", ["e1"])
+        rows = await db.fetch_all(
+            "SELECT chat_id, watched_id FROM watch_subscriptions"
+            " ORDER BY chat_id, watched_id"
+        )
+        assert [(row["chat_id"], row["watched_id"]) for row in rows] == [("chat1", "e1")]
+        assert await watch.watchers("job0", "e1") == [{"chat_id": "chat1", "ids": ["e1"]}]
+
+        assert await db.fetch_one("SELECT key, value FROM state") == {"key": "k1", "value": "v1"}
+        assert await db.fetch_one("SELECT name FROM projects") == {"name": "demo"}
+        assert await db.fetch_one("SELECT id, status FROM epics") == {"id": "e1", "status": "active"}
+
+        assert (await db.fetch_one("PRAGMA integrity_check")) == {"integrity_check": "ok"}
+        assert await db.fetch_all("PRAGMA foreign_key_check") == []
+    finally:
+        await db.close()
+
+
+async def test_v1_to_v2_creates_watch_table_without_executescript(tmp_path, monkeypatch):
+    db = await _build_v1_db(tmp_path)
+    try:
+        calls: list[str] = []
+        original = db.conn.executescript
+
+        async def spy(script, *args, **kwargs):
+            calls.append(script)
+            return await original(script, *args, **kwargs)
+
+        monkeypatch.setattr(db.conn, "executescript", spy)
+        assert await schema.migrate(db) == schema.SCHEMA_VERSION
+        assert calls == []
+        assert await _pk_columns(db, "watch_subscriptions") == {"chat_id", "watched_id"}
+    finally:
+        await db.close()
+
+
+async def test_migrate_database_already_at_version_left_as_is(tmp_path):
+    db = await _build_v1_db(tmp_path)
+    try:
+        assert await schema.migrate(db) == schema.SCHEMA_VERSION
+        watch = HubWatch(db)
+        await watch.watch("chat1", ["e1", "j2"])
+        before_tables = await _tables(db)
+        before_watches = await db.fetch_all(
+            "SELECT chat_id, watched_id FROM watch_subscriptions"
+            " ORDER BY chat_id, watched_id"
+        )
+        assert await schema.migrate(db) == schema.SCHEMA_VERSION
+        assert await _user_version(db) == 2
+        assert await _tables(db) == before_tables
+        assert await db.fetch_all(
+            "SELECT chat_id, watched_id FROM watch_subscriptions"
+            " ORDER BY chat_id, watched_id"
+        ) == before_watches
     finally:
         await db.close()

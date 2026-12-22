@@ -38,6 +38,7 @@ base_name = "name: a-z, 0-9, точка, дефис, подчёркивание,
 no_tool = "нет инструмента '$tool'"
 no_access = "$tool: у токена '$client' нет доступа к этому инструменту"
 inbox_range = "since не меньше 0, limit от 1 до $limit_max"
+watch_ids_empty = "ids пуст: передай хотя бы один id задания (devlab_status) или эпика"
 bad_date = "$field: '$value' — не дата; формат YYYY-MM-DD или YYYY-MM-DDTHH:MM (UTC, если смещение не указано)"
 spend_not_number = "расход: tokens и cost_usd — неотрицательные числа"
 test_done_exit_code = "test_done: exit_code — целое"
@@ -356,6 +357,20 @@ ref = "Ветка с работой: agent/<id> или epic/<id>."
 base = "Ветка базы задания: base/<имя>."
 paths = "Только эти пути или каталоги."
 max_chars = "Предел patch, по умолчанию $diff_chars_default, не больше $diff_chars_max."
+
+[tools.devlab_watch]
+description = "Подписать этот чат на события devlab: хаб пишет в чат статус каждого задания из ids, ревью задания и сообщение о готовом эпике из ids. Подписка на эпик покрывает его задания. Ответ: watching — id, на которые чат подписан сейчас."
+
+[tools.devlab_watch.params]
+chat_id = "Идентификатор чата в Open WebUI, который хаб пишет."
+ids = "Id заданий и эпики, на которые подписаться."
+
+[tools.devlab_unwatch]
+description = "Больше не писать в чат события этих id: devlab_unwatch снимает подписку чата, а для id эпика — и подписку его заданий. Ответ: watching — id, на которые чат ещё подписан."
+
+[tools.devlab_unwatch.params]
+chat_id = "Идентификатор чата в Open WebUI, который хаб пишет."
+ids = "Id заданий и эпики, с которых снять подписку."
 
 [tools.devlab_guide]
 description = "Как ставить задачи в мастерскую: ветка базы, модели, что требуют goal, bounds, example и sources, эпики, проверка результата. Прочитай перед первым devlab_submit."

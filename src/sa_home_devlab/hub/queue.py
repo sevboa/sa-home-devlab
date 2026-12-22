@@ -20,6 +20,8 @@ from sa_home_devlab import protocol
 from sa_home_devlab.hub import joblogs, repos
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.transitions import check_transition, transition_job
+from sa_home_devlab.hub.watch import HubWatch
+from sa_home_devlab.hub.watch_push import ChatSender, HubWatchPush
 from sa_home_devlab.wire import Job, Message
 
 log = logging.getLogger(__name__)
@@ -169,6 +171,7 @@ class HubQueue:
         emitter: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
     ) -> None:
         self.observers: list[Callable[[str], Awaitable[None]]] = []
+        self._chat_sender: HubWatchPush | None = None
         self._db = db
         self.logs_root = logs_root
         self._git_root = git_root
@@ -177,6 +180,25 @@ class HubQueue:
         in_windows(self._bench_windows, time(0, 0))
         self._lock = asyncio.Lock()
         self._finish_events: dict[str, asyncio.Event] = {}
+
+    def attach_chat_sender(self, sender: ChatSender) -> None:
+        self._chat_sender = HubWatchPush(HubWatch(self._db), sender)
+
+    async def push_watch(self, job_id: str, status: str, reason: str) -> None:
+        if self._chat_sender is None:
+            return
+        try:
+            await self._chat_sender.on_job(job_id, status, reason)
+        except Exception:
+            log.exception("Статус %s задания %s не дошёл до чатов", status, job_id)
+
+    async def push_review(self, job_id: str, verdict: str) -> None:
+        if self._chat_sender is None:
+            return
+        try:
+            await self._chat_sender.on_review(job_id, verdict)
+        except Exception:
+            log.exception("Ревью %s задания %s не дошло до чатов", verdict, job_id)
 
     @asynccontextmanager
     async def _tx(self) -> AsyncGenerator[aiosqlite.Connection, None]:
@@ -803,6 +825,11 @@ class HubQueue:
         await self._emit_job(
             job, kind, payload.get(protocol.PAYLOAD_TEXT, "")
         )
+        await self.push_watch(
+            job_id,
+            protocol.MESSAGE_TARGET_STATUS.get(kind) or "",
+            payload.get(protocol.PAYLOAD_TEXT, ""),
+        )
         return message
 
     async def _observe(self, job_id: str) -> None:
@@ -960,6 +987,8 @@ class HubQueue:
         self._wake_waiters(job_id)
         if observe:
             await self._observe(job_id)
+        if kind == protocol.MSG_STOP:
+            await self.push_watch(job_id, protocol.STATUS_STOPPED, "")
         return message
 
     async def add_review(
@@ -1000,7 +1029,8 @@ class HubQueue:
             row = await self._select_reviews(conn, "WHERE r.job_id = ?", (job_id,))
             if not row:
                 raise HubError("review_not_saved", job_id=job_id)
-            return self._review_view(row[0])
+        await self.push_review(job_id, verdict)
+        return self._review_view(row[0])
 
     @staticmethod
     def _review_view(row: aiosqlite.Row) -> dict[str, Any]:

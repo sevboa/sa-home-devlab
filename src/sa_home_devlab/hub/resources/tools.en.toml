@@ -34,6 +34,7 @@ project_missing = "no project '$project'; see devlab_projects"
 ref_missing = "$field: the hub has no '$ref'; see devlab_branches"
 from_ref_missing = "from_ref '$ref' is neither on the hub nor in the main repository; see devlab_branches"
 from_ref_no_upstream = "from_ref '$ref': no such hub branch, and no main repository is configured for '$project'; see devlab_branches"
+watch_ids_empty = "ids is empty: pass at least one job id (devlab_status) or epic id"
 base_name = "name: a-z, 0-9, dot, hyphen, underscore, up to 64 characters, without base/"
 no_tool = "no tool '$tool'"
 no_access = "$tool: token '$client' has no access to this tool"
@@ -356,6 +357,20 @@ ref = "Branch with the work: agent/<id> or epic/<id>."
 base = "The job's base branch: base/<name>."
 paths = "Only these paths or directories."
 max_chars = "Limit for patch, default $diff_chars_default, at most $diff_chars_max."
+
+[tools.devlab_watch]
+description = "Subscribe this chat to devlab events: the hub writes to the chat the status of each job id, the review of it, and the message of a ready epic id. Watching an epic covers the jobs of that epic. Reply: watching — the ids this chat watches now."
+
+[tools.devlab_watch.params]
+chat_id = "Identifier of the chat in Open WebUI that the hub writes to."
+ids = "Job ids and epic ids to watch."
+
+[tools.devlab_unwatch]
+description = "Stop writing events of these ids to the chat: devlab_unwatch removes the subscription of the chat, and for an epic id it also removes the subscription of its jobs. Reply: watching — the ids this chat still watches."
+
+[tools.devlab_unwatch.params]
+chat_id = "Identifier of the chat in Open WebUI that the hub writes to."
+ids = "Job ids and epic ids to stop watching."
 
 [tools.devlab_guide]
 description = "How to set tasks in the workshop: base branch, models, what goal, bounds, example and sources need, epics, review of results. Read it before the first devlab_submit."

@@ -93,6 +93,9 @@ class DevlabHubConfig(BaseModel):
     upstreams: dict[str, str] = Field(default_factory=dict)
     tools_lang: Literal["en", "ru"] = "en"
     bench_windows: list[str] = Field(default_factory=list)
+    webui_url: str = ""
+    webui_token: str = ""
+    webui_model: str = ""
 
 
 class DevlabNotifyConfig(BaseModel):

@@ -870,6 +870,7 @@ class HubEpics:
                 return
             if current is None:
                 await self._set_epic(epic_id, protocol.EPIC_DONE, finished=utc_now().isoformat())
+                await self._announce_done(epic_id)
                 return
             if current.job_id is None:
                 await self._enqueue(epic, current, tasks)
@@ -893,6 +894,15 @@ class HubEpics:
                 continue
             await self._react(epic, current, tasks, job)
             return
+
+    async def _announce_done(self, epic_id: str) -> None:
+        push = self._queue._chat_sender
+        if push is None:
+            return
+        try:
+            await push.on_epic_done(epic_id)
+        except Exception:
+            log.exception("Готовность эпика %s не дошла до чатов", epic_id)
 
     async def _merge(self, epic: Epic, task: EpicTask, job: Job) -> bool:
         source = protocol.AGENT_BRANCH_PREFIX + job.id

@@ -113,6 +113,57 @@ MCP отдаёт их на языке `tools_lang` из `resources/tools.<lang>.
 (`protocol.PROGRESS_COUNTER_FIELDS`: `active_s`, `tokens`, `cost_usd`, живые поля) в отпечаток `devlab_status`
 не входят, иначе бегущее задание всегда выглядело бы изменившимся. Долгого ожидания нет.
 
+## 2026-12-22: хаб пишет в чат Open WebUI
+
+Настройки `[devlab_hub]` (`config.py`, `DevlabHubConfig`): `webui_url`, `webui_token`, `webui_model`,
+по умолчанию пустые. Отправка в чат — `hub/webui.py`, `WebUiClient.send(chat_id, event_id, text)`:
+при пустом `webui_url` не отправляет ничего; иначе ставит фоновую задачу `WebUiClient._deliver`
+и сразу возвращает `True`, так что очередь заданий и эпики не ждут чат. Задача читает
+`GET /api/v1/chats/<chat_id>`, берёт `chat.history.currentId` как `parent_id` и шлёт
+`POST /api/chat/completions` с телом из ровно семи ключей: `model`, `stream = true`, `chat_id`,
+`parent_id`, `session_id = "devlab:<event_id>"`, `messages = [{"role": "user", "content": <текст>}]`
+и `user_message = {id: <новый uuid4>, parentId: parent_id, role: "user", content: <текст>}` —
+такой вид Open WebUI 0.14.0 показывает в чате. Bearer-токен идёт в обоих запросах, новый чат не
+создаётся, тело ответа (поток) не читается. Ошибки `WebUiClient._deliver` только логируются, а
+`WebUiClient.close` дождётся всех поставленных задач (`_delivery_tasks`) и закрывает сессию.
+
+## 2026-12-22: Watching-чат получает статусы и ревью без опроса
+
+Задание в `waiting_owner`, `failed`, `stopped` или `done` и записанное ревью пишутся в чат Open WebUI,
+который смотрит на задание или на эпик этого задания. Отправкой ведёт `hub/watch_push.py`:
+`HubWatchPush.on_job(job_id, status, reason)` и `HubWatchPush.on_review(job_id, verdict)` берут чаты у
+`hub/watch.py`, `HubWatch.epic_of_job` (эпик задания) и `HubWatch.watchers`, текст начинается с
+`[devlab] <job_id>:`. Идентификатор события — `job:<job_id>:<status>` или `review:<job_id>:<verdict>`,
+он уходит в `WebUiClient.send` как `session_id`, поэтому повтор того же события Open WebUI не удваивает.
+Подписка на эпик покрывает его задачи, отписка снимает и их.
+
+## 2026-12-22: готовый эпик доходит до чата, который на него смотрит
+
+Когда эпик переходит в `done` (`hub/epics.py`, `HubEpics._advance` при отсутствии незавершённой
+задачи), хаб пишет в чат Open WebUI сообщение `[devlab] <epic_id>: эпик готов` с идентификатором
+события `epic:<epic_id>:done`. Отправкой ведёт `hub/watch_push.py`, `HubWatchPush.on_epic_done`,
+а список чатов берёт `hub/watch.py`, `HubWatch.epic_watchers` — только подписки на сам id эпика и
+только пока эпик стоит в статусе `protocol.EPIC_DONE`, поэтому остановленный эпик ничего не шлёт.
+Сообщение уходит один раз: `event_id` стабилен, а `_advance` при статусе `done` сразу выходит.
+Сбой отправки (`False` или исключение) не роняет эпик: ошибка логируется в `HubWatchPush._notify`
+и в `HubEpics._announce_done`, статус эпика остаётся записанным.
+
+Очередь держит отправителя: `hub/queue.py`, `HubQueue.attach_chat_sender` (собирает `HubWatchPush`),
+`HubQueue.push_watch` и `HubQueue.push_review` вызываются **после** коммита изменения статуса
+(`post_from_executor`, `post_from_client` для `MSG_STOP`, `add_review`) и задержку коммита не вносят.
+Сбой или `False` от `send` не роняет задание: ошибка логируется, статус остаётся записанным.
+Отправитель собирает `hub/app.py`, `run_hub`, из `[devlab_hub]` (`webui_url`, `webui_token`,
+`webui_model`); при пустом `webui_url` `WebUiClient.send` не отправляет ничего.
+
+## 2026-12-22: devlab_watch и devlab_unwatch — подписка чата из MCP
+
+Чат Open WebUI сам записывается на события: `devlab_watch chat_id ids` (`mcp_tools.watch`) и
+`devlab_unwatch chat_id ids` (`mcp_tools.unwatch`). Пустой `ids` — ошибка `watch_ids_empty`.
+Оба возвращают `{"watching": [...]}` — id, на которые чат подписан после вызова; список берёт
+`hub/store.py`, `HubStore.watching` (SQL `WATCHING_SQL`). Подписки хранит `hub/watch.py`, `HubWatch`,
+через `hub/store.py`, `HubStore.watches`: подписка на эпик покрывает его задания, отписка эпика
+снимает и их. Описания инструментов — `resources/tools.en.toml` и `tools.ru.toml`.
+
 ## 2026-12-20: хуки pre-receive переписываются при старте
 
 Хук `pre-receive` в голых репо хаба запускает `sa_home_devlab.hub.refpolicy` тем python, которым

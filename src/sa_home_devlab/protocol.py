@@ -209,6 +209,7 @@ FIELD_CONTEXT_LIMIT = "context_limit"
 FIELD_FOLDS = "folds"
 FIELD_EPICS = "epics"
 FIELD_EPIC_TOTAL = "epic_total"
+FIELD_WATCHING = "watching"
 LIVE_VIEW_FIELDS = (
     FIELD_MODEL_STEPS,
     FIELD_SEGMENT_TOKENS,
@@ -357,6 +358,8 @@ TOOL_BRANCHES = "devlab_branches"
 TOOL_BASE = "devlab_base"
 TOOL_FILE = "devlab_file"
 TOOL_DIFF = "devlab_diff"
+TOOL_WATCH = "devlab_watch"
+TOOL_UNWATCH = "devlab_unwatch"
 
 RESOURCE_TASK_TEMPLATE = "devlab://task-template"
 RESOURCE_USAGE = "devlab://usage"

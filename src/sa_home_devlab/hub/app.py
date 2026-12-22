@@ -21,6 +21,7 @@ from sa_home_devlab.hub.service import HubService
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG
 from sa_home_devlab.hub.waker import WAKE_STEP_INTERVAL_S, ExecutorWaker
+from sa_home_devlab.hub.webui import WebUiClient
 from sa_home_devlab.silence import SilenceService
 
 log = logging.getLogger(__name__)
@@ -115,6 +116,8 @@ async def run_hub(ctx) -> None:
     emitter = _ServerEmitter()
     store = HubStore(cfg.data_dir, cfg.bench_windows, emitter=emitter)
     await store.open()
+    webui = WebUiClient(cfg.webui_url, cfg.webui_token, cfg.webui_model)
+    store.queue.attach_chat_sender(webui)
     refreshed_hooks = repos.refresh_hooks(store.git_root)
     if refreshed_hooks:
         log.warning("Хуки pre-receive переписаны под текущий python: %s", ", ".join(refreshed_hooks))
@@ -124,8 +127,18 @@ async def run_hub(ctx) -> None:
         node_link = ServiceLink(ctx.node_socket, token=ctx.swarm_token, display_name="нода (devlab_hub)")
         await node_link.start()
     silence = SilenceService(store)
-    waker = ExecutorWaker(store, node_link, MemoryWakeCache(), cfg.executor_node, silence=silence)
-    nodes = SwarmNodes(node_link.get_state if node_link else dict, ctx.node_id or socket.gethostname(), host)
+    waker = ExecutorWaker(
+        store,
+        node_link,  # type: ignore
+        MemoryWakeCache(),
+        cfg.executor_node,
+        silence=silence,
+    )
+    nodes = SwarmNodes(
+        node_link.get_state if node_link else dict,  # type: ignore
+        ctx.node_id or socket.gethostname(),
+        host,
+    )
     server = ProtoServer(cfg.socket, HubService(store, nodes), token=ctx.swarm_token)
     await server.start()
     emitter.bind(server)
@@ -156,6 +169,7 @@ async def run_hub(ctx) -> None:
         for task in (purge_task, wake_task, stall_task):
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        await webui.close()
         if node_link:
             await node_link.stop()
         log.info("Останов службы devlab_hub...")

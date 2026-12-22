@@ -59,6 +59,8 @@ TOOL_NAMES = {
     protocol.TOOL_BASE,
     protocol.TOOL_FILE,
     protocol.TOOL_DIFF,
+    protocol.TOOL_WATCH,
+    protocol.TOOL_UNWATCH,
 }
 
 
