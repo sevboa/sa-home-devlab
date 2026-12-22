@@ -30,13 +30,18 @@ async def test_ensure_repo_config_patches_existing_bare_repo(tmp_path: Path):
     assert await repos.ensure_repo_config(tmp_path) == []
 
 
+def _corrupt_object(path: Path) -> None:
+    path.chmod(0o644)
+    path.write_bytes(b"corrupted object bytes")
+
+
 async def test_fsck_all_reports_healthy_and_corrupted_repos(tmp_path: Path):
     repo = await repos.init_bare(tmp_path, "demo")
     assert await repos.fsck_all(tmp_path) == {}
-    objects = [p for p in (repo / "objects").rglob("*") if p.is_file() and "pack" not in p.parts]
-    assert objects
-    objects[0].chmod(0o644)
-    objects[0].write_bytes(b"corrupted object bytes")
+    head = (await asyncio.to_thread(_git, "-C", str(repo), "rev-parse", "HEAD")).stdout.strip()
+    commit_obj = repo / "objects" / head[:2] / head[2:]
+    assert await asyncio.to_thread(commit_obj.is_file)
+    await asyncio.to_thread(_corrupt_object, commit_obj)
     broken = await repos.fsck_all(tmp_path)
     assert "demo.git" in broken
     assert broken["demo.git"]
