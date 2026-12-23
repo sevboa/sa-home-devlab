@@ -1277,11 +1277,10 @@ def _count_test_funcs(path, data=None):
 
 def _account(relative, data, content_changed):
     needs_tests = _CONFIG.get("draft_needs_tests", False)
-    is_test_file = relative.startswith("tests/") and (
-        relative.endswith(".py") and (
-            os.path.basename(relative).startswith("test_")
-            or os.path.basename(relative).endswith("_test.py")
-        )
+    file_name = os.path.basename(relative)
+    is_test_file = "tests" in relative.split("/")[:-1] and (
+        file_name.startswith("test_") and file_name.endswith(".py")
+        or file_name.endswith("_test.py")
     )
     drafted_now = False
     if needs_tests and is_test_file:

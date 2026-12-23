@@ -109,3 +109,24 @@ async def test_architect_stub_write_lifts_restriction(project):
     assert FIRST_ARCHITECT in await run(box, "read('src/a.py')")
     await run(box, "write('plans/p.md', 'заглушка без тестов')")
     assert FIRST_ARCHITECT not in await run(box, "read('src/a.py')")
+
+
+@pytest.mark.parametrize(
+    ("path", "lifts"),
+    [
+        ("plugins/research/tests/test_draft.py", True),
+        ("plugins/research/tests/draft_test.py", True),
+        ("plugins/research/test_draft.py", False),
+    ],
+)
+async def test_plugin_test_files_lift_restriction(project, path, lifts):
+    box = toolbox(
+        project,
+        write_prefixes=("tests/", "plugins/"),
+        draft_after_reads=2,
+        expect_red=True,
+    )
+    await run(box, "read('src/a.py')\nread('src/a.py')")
+    assert FIRST in await run(box, "read('src/a.py')")
+    await run(box, f"write({path!r}, {ONE_TEST!r})")
+    assert (FIRST not in await run(box, "read('src/a.py')")) is lifts
