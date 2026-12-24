@@ -496,10 +496,10 @@ def test_catalog_entry_from_hub_call_adapter():
             "text_bracket",
             "text",
         ),
+        (DevlabProfileConfig(code_mode=True, call_adapter="tool"), "text_bracket", "tool"),
         (DevlabProfileConfig(code_mode=True, protocol="text"), "text_bracket", "text_bracket"),
+        (DevlabProfileConfig(code_mode=True, protocol="tool"), "text_bracket", "text_bracket"),
         (DevlabProfileConfig(code_mode=True, protocol="text"), "tool", "text"),
-        (DevlabProfileConfig(code_mode=True, call_adapter="text"), "text_bracket", "text"),
-        (DevlabProfileConfig(code_mode=True, protocol="tool"), "text_bracket", "tool"),
     ],
 )
 def test_effective_call_adapter_precedence(profile, passport_adapter, expected):
