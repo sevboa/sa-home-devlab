@@ -25,6 +25,7 @@ CONTINUATION_TITLE = (
 )
 STEPS_TITLE = "Журнал шагов (уже сделано и принято):"
 REMARKS_TITLE = "Замечания владельца к этой работе:"
+REVIEW_DIFF_TITLE = "Дифф для ревью (файл в рабочей копии):"
 CONTINUATION_LIMIT = 100
 
 
@@ -93,6 +94,7 @@ def build_system(
     prompt_set: str = protocol.DEFAULT_PROMPT_SET,
     include_setting: bool = False,
     use_prompt_style: bool = False,
+    call_format: str = "",
 ) -> str:
     if style == STYLE_CB_V5:
         lang = EN
@@ -110,6 +112,8 @@ def build_system(
             )
         ]
     if code_mode:
+        if call_format.strip():
+            parts.append(call_format.strip())
         parts.append(code_mode_setting(commands, today or date.today(), lang))
     elif include_setting:
         parts.append(plain_setting(prompt_set, commands, today or date.today()))
@@ -124,12 +128,15 @@ def build_task(
     changed: Sequence[str],
     steps: Sequence[str] = (),
     remarks: str = "",
+    review_diff: str = "",
 ) -> str:
     parts = [task]
     if steps:
         parts += [STEPS_TITLE, "\n".join(f"{n}. {title}" for n, title in enumerate(steps, 1))]
     if remarks.strip():
         parts += [REMARKS_TITLE, remarks.strip()]
+    if review_diff.strip():
+        parts += [REVIEW_DIFF_TITLE, review_diff.strip()]
     if changed:
         shown = [f"- {path}" for path in changed[:CONTINUATION_LIMIT]]
         if len(changed) > CONTINUATION_LIMIT:

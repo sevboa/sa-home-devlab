@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 import shutil
 import time
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 from sa_home_node.content import ContentError
 
 from sa_home_devlab import protocol, task_template
+from sa_home_devlab.agent.adapters import AdapterChat, CallAdapter, resolve_call_adapter
 from sa_home_devlab.agent.context import estimate_tokens
 from sa_home_devlab.agent.dialog import Dialog
 from sa_home_devlab.agent.guard import FinishGuard
@@ -31,7 +33,6 @@ from sa_home_devlab.agent.sandbox import LocalSandbox, ManagedSandbox
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.spend import JobSpend, MeteredChat, SpendState
 from sa_home_devlab.agent.task_paths import draft_path, free_read_paths
-from sa_home_devlab.agent.textmode import PROTOCOL_TEXT, TextProtocolChat
 from sa_home_devlab.agent.tools import ToolBox, read_max_lines
 from sa_home_devlab.agent.trace import StepTrace
 from sa_home_devlab.config import DevlabProfileConfig
@@ -184,6 +185,26 @@ def _check_prompt_set(model: str, passport: ModelPassport) -> None:
                     prompt_set=passport.prompt_set, model=model, missing=f"{key} ({exc})"
                 )
             ) from None
+
+
+def _write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def _effective_call_adapter(
+    profile: DevlabProfileConfig | None, passport: ModelPassport
+) -> str:
+    if profile is None or not profile.code_mode:
+        return protocol.CALL_ADAPTER_TOOL
+    return profile.call_adapter or profile.protocol or passport.call_adapter
+
+
+def _resolve_adapter(model: str, adapter_name: str) -> CallAdapter:
+    try:
+        return resolve_call_adapter(adapter_name)
+    except ValueError as exc:
+        raise ModelUnavailable(f"модель {model!r}: {exc}") from None
 
 
 class ParkedEntry(BaseModel):
@@ -563,11 +584,14 @@ class AgentWorker(WorkerLoops):
             job, project, code_mode=bool(profile and profile.code_mode)
         )
         passport = resolve_passport(checked_entries)
+        adapter_name = _effective_call_adapter(profile, passport)
+        adapter = _resolve_adapter(job.model, adapter_name)
         if profile is not None:
             spec = replace(
                 spec,
                 write_prefixes=tuple(profile.write_prefixes),
                 allow_no_changes=profile.allow_no_changes,
+                allow_ask_owner=profile.allow_ask_owner,
                 expect_red=profile.expect_red,
                 write_new_only=profile.write_new_only,
                 plan_check=profile.plan_check,
@@ -583,6 +607,7 @@ class AgentWorker(WorkerLoops):
             prompt_set=passport.prompt_set,
             include_setting=passport.include_setting,
             use_prompt_style=passport.use_prompt_style,
+            call_adapter=adapter.name,
             locked_paths=tuple(job.params.get(protocol.PARAM_EPIC_LOCKED) or ()),
             skip_tests=tuple(job.params.get(protocol.PARAM_EPIC_SKIP_TESTS) or ()),
             free_reads=tuple(sorted(free_read_paths(job.task))),
@@ -593,6 +618,12 @@ class AgentWorker(WorkerLoops):
         await self._warn_closed_tracked(run, repo.base, spec)
         baseline = await self._baseline(run, repo.base)
         base_dir = run.root / BASE_DIR
+        resumed = job.id in self._parked_sandboxes or (run.root / DIALOG_FILE).exists()
+        review_diff = await self._prepare_review_diff(
+            run, repo, base_dir, baseline, resumed=resumed
+        )
+        if review_diff:
+            spec = replace(spec, free_reads=tuple(sorted({*spec.free_reads, review_diff})))
         held = self._parked_sandboxes.pop(job.id, None)
         sandbox = held or self._sandboxes(
             SandboxRequest(job.id, repo.workdir, project, spec, baseline, base_dir)
@@ -614,8 +645,8 @@ class AgentWorker(WorkerLoops):
             spec.prompt_set,
             spec.use_prompt_style,
         )
-        if profile is not None and profile.code_mode and profile.protocol == PROTOCOL_TEXT:
-            chat = TextProtocolChat(chat)
+        if spec.code_mode:
+            chat = AdapterChat(chat, adapter)
         loop = AgentLoop(
             MeteredChat(chat, spend),
             ToolBox(
@@ -654,6 +685,7 @@ class AgentWorker(WorkerLoops):
             prompt_set=spec.prompt_set,
             include_setting=spec.include_setting,
             use_prompt_style=spec.use_prompt_style,
+            call_format=adapter.format_hint(spec.prompt_lang) if spec.code_mode else "",
         )
         if role_text is not None:
             system = system + "\n\n" + role_text
@@ -670,6 +702,7 @@ class AgentWorker(WorkerLoops):
                 await sandbox.changed_paths(),
                 await repo.milestones(),
                 job.params.get(protocol.PARAM_REMARKS, ""),
+                review_diff=review_diff,
             )
             return await loop.run(system, task)
         finally:
@@ -789,6 +822,31 @@ class AgentWorker(WorkerLoops):
         shutil.rmtree(target, ignore_errors=True)
         await run.mirror.export(base, target)
         return await asyncio.to_thread(LocalSandbox(target).snapshot)
+
+    async def _prepare_review_diff(
+        self,
+        run: JobRun,
+        repo: AgentRepo,
+        base_dir: Path,
+        baseline: dict[str, str],
+        *,
+        resumed: bool = False,
+    ) -> str:
+        compare_ref = run.job.params.get(protocol.PARAM_COMPARE_REF, "")
+        if not isinstance(compare_ref, str) or not compare_ref.strip():
+            return ""
+        rel = f"{protocol.REVIEW_DIFF_DIR}/{run.job.id}.diff"
+        existing = repo.workdir / rel
+        if resumed and existing.is_file():
+            patch = await asyncio.to_thread(existing.read_bytes)
+            await asyncio.to_thread(_write_bytes, base_dir / rel, patch)
+        else:
+            patch = await run.mirror.diff_refs(compare_ref.strip(), repo.base)
+            await asyncio.to_thread(_write_bytes, existing, patch)
+            await asyncio.to_thread(_write_bytes, base_dir / rel, patch)
+        baseline[rel] = hashlib.sha256(patch).hexdigest()
+        await repo.exclude_path(rel)
+        return rel
 
     async def _rules(
         self, run: JobRun, project: ProjectSpec, base: str, external: Path | None

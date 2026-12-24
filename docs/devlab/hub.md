@@ -209,3 +209,22 @@ MCP отдаёт их на языке `tools_lang` из `resources/tools.<lang>.
   и не считается повреждением; при реальных повреждениях пишется `ERROR` и уходит одно событие
   `protocol.EVENT_HUB_GIT_CORRUPT` (`devlab_hub_git_corrupt`) владельцам (`bot/notify.py`,
   `render_git_corrupt`).
+
+## 2026-12-24: задание-ревью с compare_ref
+
+`devlab_submit(..., compare_ref=...)` (`hub/mcp_tools.py:submit`) и
+`hub/queue.py:HubQueue.submit` принимают необязательный параметр `compare_ref`, который
+сохраняется в параметрах задания под ключом `protocol.PARAM_COMPARE_REF` (`"compare_ref"`).
+При постановке значение обрезается через `strip()`; пустое не сохраняется.
+
+- В `hub/mcp_tools.py:submit` непустой `compare_ref` проверяется как ветка хаба: отвергается `..`,
+  вызывается `check_ref_name(compare_ref, "compare_ref")` (ошибка `ref_name_invalid`), а если проект
+  уже зарегистрирован в хабе — `repos.branch_exists(...)` (ошибка `ref_missing`).
+- В `hub/queue.py:HubQueue.submit` непустой `compare_ref` проверяется так же: отвергаются значения,
+  начинающиеся с `-`, содержащие `..` или не совпадающие с `BRANCH_TAIL_RE` (ошибка
+  `ref_name_invalid`).
+- На стороне исполнителя `executor/agent_worker.py:_prepare_review_diff` материализует
+  унифицированный дифф относительно базового коммита задания (`compare_ref...<base>`) в
+  `<protocol.REVIEW_DIFF_DIR>/<job_id>.diff` (`plans/review/<job_id>.diff`) одновременно в рабочей
+  копии и в baseline, добавляет путь в `info/exclude`, чтобы `diff()` оставался пустым и файл диффа
+  никогда не попадал в коммит, и сохраняет его при возобновлении задания (`agent_worker.py`).

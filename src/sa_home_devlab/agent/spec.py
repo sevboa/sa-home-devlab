@@ -70,6 +70,8 @@ class AgentSpec:
     prompt_style: str = "cb_v3"
     remote_style: str = DEFAULT_REMOTE_STYLE
     prompt_set: str = protocol.DEFAULT_PROMPT_SET
+    call_adapter: str = protocol.DEFAULT_CALL_ADAPTER
+    allow_ask_owner: bool = True
     include_setting: bool = False
     use_prompt_style: bool = False
     command_timeout_s: float = DEFAULT_COMMAND_TIMEOUT_S
@@ -85,6 +87,10 @@ class AgentSpec:
             if self.remote_style in (REMOTE_R2, REMOTE_R3)
             else self.prompt_style
         )
+
+    @property
+    def ask_owner_enabled(self) -> bool:
+        return self.allow_ask_owner and not self.expect_red
 
     @property
     def script_timeout_s(self) -> float:

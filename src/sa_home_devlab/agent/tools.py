@@ -44,6 +44,8 @@ from sa_home_devlab.agent.sandbox import (
     safe_relative,
 )
 from sa_home_devlab.agent.script import (
+    ASK_OWNER_DENIED,
+    ASK_OWNER_PROFILE_DENIED,
     SCRIPT_API,
     SCRIPT_API_R2,
     SCRIPT_CLIPPED_HINT,
@@ -343,6 +345,43 @@ EXECUTE_DEFINITION_R2_EN = _schema(
 )
 
 
+def _without_ask_owner(api: tuple[tuple[str, str, str], ...]) -> tuple[tuple[str, str, str], ...]:
+    return tuple(entry for entry in api if entry[0] != TOOL_ASK_OWNER)
+
+
+def _strip_ask_owner_head(text: str) -> str:
+    return text.replace(
+        "finish() and ask_owner() end the script", "finish() ends the script"
+    ).replace(
+        "finish() и ask_owner() завершают скрипт", "finish() завершает скрипт"
+    )
+
+
+def _execute_without_ask_owner(
+    definition: dict[str, Any], api: tuple[tuple[str, str, str], ...]
+) -> dict[str, Any]:
+    description = definition["function"]["description"]
+    head = _strip_ask_owner_head(description.removesuffix(api_stubs("", api)))
+    code_desc = definition["function"]["parameters"]["properties"]["code"]["description"]
+    return _schema(
+        TOOL_EXECUTE,
+        head + api_stubs("", _without_ask_owner(api)),
+        code=_text(code_desc),
+    )
+
+
+TOOL_DEFINITIONS_NO_ASK = [d for d in TOOL_DEFINITIONS if d["function"]["name"] != TOOL_ASK_OWNER]
+EXECUTE_DEFINITION_NO_ASK = _execute_without_ask_owner(EXECUTE_DEFINITION, SCRIPT_API)
+EXECUTE_DEFINITION_EN_NO_ASK = _execute_without_ask_owner(EXECUTE_DEFINITION_EN, SCRIPT_API_EN)
+EXECUTE_DEFINITION_R2_NO_ASK = _execute_without_ask_owner(EXECUTE_DEFINITION_R2, SCRIPT_API_R2)
+EXECUTE_DEFINITION_R2_EN_NO_ASK = _execute_without_ask_owner(
+    EXECUTE_DEFINITION_R2_EN, SCRIPT_API_R2_EN
+)
+EXECUTE_DEFINITION_CB_V5_NO_ASK = _execute_without_ask_owner(
+    EXECUTE_DEFINITION_CB_V5, SCRIPT_API_CB_V5_EN
+)
+
+
 def _argument(args: dict[str, Any], key: str, kind: type, default: Any = None) -> Any:
     value = args.get(key, default)
     if value is None and default is None and kind is not int:
@@ -390,7 +429,9 @@ class ToolBox:
         self._calls = 0
         self._read_lines = read_lines
         self._script_names = api_functions(
-            claude_read=self._repeats is not None, compact=self._remote_r2
+            claude_read=self._repeats is not None,
+            compact=self._remote_r2,
+            allow_ask_owner=spec.ask_owner_enabled,
         )
         self._step_gate: StepGate | None = None
         self._handlers = {
@@ -429,20 +470,50 @@ class ToolBox:
         return self._spec.code_mode
 
     @property
+    def ask_owner_enabled(self) -> bool:
+        return self._spec.ask_owner_enabled
+
+    @property
+    def ask_owner_denied_text(self) -> str:
+        return ASK_OWNER_DENIED if self._spec.expect_red else ASK_OWNER_PROFILE_DENIED
+
+    @property
     def definitions(self) -> list[dict[str, Any]]:
         if self._remote_r2:
             if self._spec.prompt_lang == EN:
-                return [SEARCH_DEFINITION_EN, EXECUTE_DEFINITION_R2_EN]
-            return [SEARCH_DEFINITION, EXECUTE_DEFINITION_R2]
+                execute = (
+                    EXECUTE_DEFINITION_R2_EN
+                    if self._spec.ask_owner_enabled
+                    else EXECUTE_DEFINITION_R2_EN_NO_ASK
+                )
+                return [SEARCH_DEFINITION_EN, execute]
+            execute = (
+                EXECUTE_DEFINITION_R2
+                if self._spec.ask_owner_enabled
+                else EXECUTE_DEFINITION_R2_NO_ASK
+            )
+            return [SEARCH_DEFINITION, execute]
         if self._repeats is not None:
             if self._spec.expect_red:
                 return [SEARCH_DEFINITION_EN, EXECUTE_DEFINITION_CB_V5_RED]
+            if not self._spec.ask_owner_enabled:
+                return [SEARCH_DEFINITION_EN, EXECUTE_DEFINITION_CB_V5_NO_ASK]
             return [SEARCH_DEFINITION_EN, EXECUTE_DEFINITION_CB_V5]
         if self._spec.code_mode:
             if self._spec.prompt_lang == EN:
-                return [SEARCH_DEFINITION_EN, EXECUTE_DEFINITION_EN]
-            return [SEARCH_DEFINITION, EXECUTE_DEFINITION]
-        return TOOL_DEFINITIONS
+                execute = (
+                    EXECUTE_DEFINITION_EN
+                    if self._spec.ask_owner_enabled
+                    else EXECUTE_DEFINITION_EN_NO_ASK
+                )
+                return [SEARCH_DEFINITION_EN, execute]
+            execute = (
+                EXECUTE_DEFINITION
+                if self._spec.ask_owner_enabled
+                else EXECUTE_DEFINITION_NO_ASK
+            )
+            return [SEARCH_DEFINITION, execute]
+        return TOOL_DEFINITIONS if self._spec.ask_owner_enabled else TOOL_DEFINITIONS_NO_ASK
 
     def knows(self, name: str) -> bool:
         if self._spec.code_mode and (name in self._script_names or name in PLAIN_TOOLS):
@@ -685,6 +756,8 @@ class ToolBox:
             api = SCRIPT_API_R2_EN if self._spec.prompt_lang == EN else SCRIPT_API_R2
         elif self._repeats is not None:
             api = SCRIPT_API_CB_V5_RED_EN if self._spec.expect_red else SCRIPT_API_CB_V5_EN
+        if not self._spec.ask_owner_enabled:
+            api = _without_ask_owner(api)
         return api_stubs(_argument(args, "query", str, ""), api) or SEARCH_EMPTY
 
     def _script_config(self) -> dict[str, Any]:
@@ -706,6 +779,7 @@ class ToolBox:
             "markup": self._markup is not None,
             "claude_read": self._repeats is not None,
             "expect_red": spec.expect_red,
+            "allow_ask_owner": spec.ask_owner_enabled,
             "write_new_only": spec.write_new_only,
             "resources": resources_config(spec.resources),
         }

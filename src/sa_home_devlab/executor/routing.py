@@ -61,6 +61,7 @@ class CatalogEntry:
     prompt_set: str = protocol.DEFAULT_PROMPT_SET
     include_setting: bool = False
     use_prompt_style: bool = False
+    call_adapter: str = protocol.DEFAULT_CALL_ADAPTER
 
     @classmethod
     def from_hub(cls, data: dict[str, Any]) -> CatalogEntry:
@@ -79,6 +80,7 @@ class CatalogEntry:
             prompt_set=data.get(protocol.MODEL_PROMPT_SET) or protocol.DEFAULT_PROMPT_SET,
             include_setting=bool(data.get(protocol.MODEL_INCLUDE_SETTING, False)),
             use_prompt_style=bool(data.get(protocol.MODEL_USE_PROMPT_STYLE, False)),
+            call_adapter=data.get(protocol.MODEL_CALL_ADAPTER) or protocol.DEFAULT_CALL_ADAPTER,
         )
 
     def price(self, tokens_in: int, tokens_out: int) -> float:
@@ -92,6 +94,7 @@ class ModelPassport:
     prompt_set: str = protocol.DEFAULT_PROMPT_SET
     include_setting: bool = False
     use_prompt_style: bool = False
+    call_adapter: str = protocol.DEFAULT_CALL_ADAPTER
 
 
 def resolve_passport(entries: Sequence[CatalogEntry]) -> ModelPassport:
@@ -102,6 +105,7 @@ def resolve_passport(entries: Sequence[CatalogEntry]) -> ModelPassport:
         prompt_set=chosen.prompt_set,
         include_setting=chosen.include_setting,
         use_prompt_style=chosen.use_prompt_style,
+        call_adapter=chosen.call_adapter,
     )
 
 

@@ -16,6 +16,7 @@ from sa_home_devlab.agent.tools import (
     EXECUTE_DEFINITION_CB_V5,
     EXECUTE_DEFINITION_EN,
     EXECUTE_DEFINITION_R2_EN,
+    SEARCH_DEFINITION_EN,
     TOOL_EXECUTE,
 )
 from sa_home_devlab.usage import reasoning_tokens, usage_cost
@@ -36,7 +37,12 @@ def _has_execute(tools: list[dict[str, Any]]) -> bool:
 
 
 def _prompt_lang(tools: list[dict[str, Any]]) -> str:
-    english = (EXECUTE_DEFINITION_EN, EXECUTE_DEFINITION_CB_V5, EXECUTE_DEFINITION_R2_EN)
+    english = (
+        SEARCH_DEFINITION_EN,
+        EXECUTE_DEFINITION_EN,
+        EXECUTE_DEFINITION_CB_V5,
+        EXECUTE_DEFINITION_R2_EN,
+    )
     return EN if any(definition in tools for definition in english) else "ru"
 
 

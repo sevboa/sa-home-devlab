@@ -26,6 +26,7 @@ class DevlabProfileConfig(BaseModel):
     max_tokens: int | None = Field(default=None, ge=1)
     write_prefixes: list[str] = Field(default_factory=list)
     allow_no_changes: bool = False
+    allow_ask_owner: bool = True
     expect_red: bool = False
     write_new_only: bool = False
     plan_check: bool = False
@@ -35,7 +36,8 @@ class DevlabProfileConfig(BaseModel):
     prompt_lang: Literal["ru", "en"] = "ru"
     prompt_style: Literal["cb_v1", "cb_v2", "cb_v3", "cb_v4", "cb_v5"] = "cb_v3"
     remote_style: Literal["r1", "r2", "r3"] = "r3"
-    protocol: Literal["tool", "text"] = "tool"
+    protocol: Literal["tool", "text"] | None = None
+    call_adapter: Literal["tool", "text", "text_bracket"] | None = None
     quick_steps: int = Field(default=0, ge=0)
     quick_params: dict[str, Any] = Field(default_factory=dict)
     params: dict[str, Any] = Field(default_factory=dict)
@@ -137,6 +139,7 @@ class DevlabModelConfig(BaseModel):
     prompt_set: str = Field(default="plain", pattern=r"^[a-z0-9][a-z0-9_-]*$")
     include_setting: bool = False
     use_prompt_style: bool = False
+    call_adapter: Literal["tool", "text", "text_bracket"] = "tool"
 
     @model_validator(mode="before")
     @classmethod
