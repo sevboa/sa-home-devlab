@@ -3,6 +3,7 @@ import sys
 import pytest
 
 from sa_home_devlab.agent import tools as tools_module
+from sa_home_devlab.agent.adapters import AdapterChat, TextCallAdapter
 from sa_home_devlab.agent.loop import CODE_NUDGE_TEXT, AgentLimits, AgentStatus
 from sa_home_devlab.agent.model import ModelError, ModelReply
 from sa_home_devlab.agent.script import worker_argv
@@ -11,7 +12,6 @@ from sa_home_devlab.agent.textmode import (
     FUNCTIONS_HEAD,
     NO_CODE_TEXT,
     OBSERVATION,
-    TextProtocolChat,
     reply_code,
     text_messages,
 )
@@ -87,7 +87,10 @@ async def test_text_protocol_runs_code_blocks_and_finishes(tmp_path):
     )
     spec = AgentSpec(test_argv=GREEN_TEST, diff_prefixes=("src/",), code_mode=True)
     loop, _ = make_loop(
-        tmp_path, TextProtocolChat(inner), spec=spec, files={"src/app.py": "VALUE = 1\n"}
+        tmp_path,
+        AdapterChat(inner, TextCallAdapter()),
+        spec=spec,
+        files={"src/app.py": "VALUE = 1\n"},
     )
 
     result = await loop.run("правила", "задача")
@@ -130,7 +133,7 @@ async def test_red_crane_counts_only_runs_without_progress(tmp_path, values, sto
     }
     loop, _ = make_loop(
         tmp_path,
-        TextProtocolChat(inner),
+        AdapterChat(inner, TextCallAdapter()),
         spec=spec,
         files=files,
         limits=AgentLimits(max_red_runs=3),

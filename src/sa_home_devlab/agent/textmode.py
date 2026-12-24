@@ -7,10 +7,9 @@ from dataclasses import replace
 from typing import Any
 
 from sa_home_devlab.agent.loop import CODE_NUDGE_TEXT, TEXT_CALL_TEXT
-from sa_home_devlab.agent.model import ChatModel, ModelReply, ToolCall
+from sa_home_devlab.agent.model import ModelReply, ToolCall
 from sa_home_devlab.agent.tools import TOOL_EXECUTE
 
-PROTOCOL_TEXT = "text"
 OBSERVATION = "Observation:"
 FUNCTIONS_HEAD = "## Functions inside the python code block"
 NO_CODE_TEXT = (
@@ -156,19 +155,3 @@ def text_reply(reply: ModelReply, step: int) -> ModelReply:
         return reply
     call = ToolCall(f"text_{step}", TOOL_EXECUTE, json.dumps({"code": code}, ensure_ascii=False))
     return replace(reply, tool_calls=(call,))
-
-
-class TextProtocolChat:
-    def __init__(self, inner: ChatModel) -> None:
-        self._inner = inner
-
-    async def complete(
-        self,
-        messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]],
-        *,
-        extra: dict[str, Any] | None = None,
-    ) -> ModelReply:
-        params = {**(extra or {}), "stop": [OBSERVATION]}
-        reply = await self._inner.complete(text_messages(messages, tools), [], extra=params)
-        return text_reply(reply, len(messages))

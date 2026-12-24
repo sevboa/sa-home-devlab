@@ -14,6 +14,7 @@ import pytest
 from pydantic import ValidationError
 
 from sa_home_devlab import protocol
+from sa_home_devlab.agent import textmode
 from sa_home_devlab.agent import tools as tools_module
 from sa_home_devlab.agent.adapters import (
     CALL_ADAPTERS,
@@ -30,7 +31,7 @@ from sa_home_devlab.agent.model import ModelReply, ToolCall
 from sa_home_devlab.agent.prompt import build_system
 from sa_home_devlab.agent.script import worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.textmode import FUNCTIONS_HEAD, OBSERVATION, reply_code
+from sa_home_devlab.agent.textmode import FUNCTIONS_HEAD, NO_CODE_TEXT, OBSERVATION, reply_code
 from sa_home_devlab.agent.tools import TOOL_EXECUTE
 from sa_home_devlab.config import DevlabModelConfig, DevlabProfileConfig
 from sa_home_devlab.executor import agent_worker as agent_worker_module
@@ -133,6 +134,23 @@ def test_call_adapter_registry_resolve_and_format_hints():
 
     with pytest.raises(ValueError, match="unknown"):
         resolve_call_adapter("unknown")
+
+
+def test_text_hints_match_no_code_contract_and_drop_dead_protocol_symbols():
+    hint_en = TextCallAdapter().format_hint("en")
+    for text in (hint_en, NO_CODE_TEXT):
+        assert "Thought:" in text
+        assert "python" in text
+        assert "one" in text
+
+    bracket_adapter = BracketTextCallAdapter()
+    for lang in ("en", "ru"):
+        hint = bracket_adapter.format_hint(lang)
+        assert "[TOOL_CALLS]" not in hint
+        assert "[ARGS]" not in hint
+
+    assert not hasattr(textmode, "PROTOCOL_TEXT")
+    assert not hasattr(textmode, "TextProtocolChat")
 
 
 async def test_tool_call_adapter_leaves_request_reply_and_omitted_extra_untouched():
