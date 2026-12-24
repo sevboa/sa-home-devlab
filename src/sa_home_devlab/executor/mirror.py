@@ -92,6 +92,13 @@ class ProjectMirror:
             return out.decode().strip()
         raise GitError(f"ref {ref!r} не найден в репозитории проекта")
 
+    async def diff_refs(self, compare_ref: str, target_sha: str) -> bytes:
+        compare_sha = await self.resolve(compare_ref)
+        try:
+            return await self._git("diff", f"{compare_sha}...{target_sha}")
+        except GitError:
+            return await self._git("diff", f"{compare_sha}..{target_sha}")
+
     async def read_file(self, sha: str, path: str) -> bytes | None:
         try:
             return await self._git("show", f"{sha}:{path}")

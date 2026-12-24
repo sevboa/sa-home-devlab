@@ -76,6 +76,26 @@ class AgentRepo:
     def pushed(self) -> str:
         return self._pushed
 
+    async def exclude_path(self, rel_path: str) -> None:
+        cleaned = rel_path.lstrip("/")
+        if not cleaned:
+            return
+        pattern = f"/{cleaned}"
+        exclude_file = self._git_dir / "info" / "exclude"
+
+        def _update() -> None:
+            exclude_file.parent.mkdir(parents=True, exist_ok=True)
+            lines = (
+                exclude_file.read_text(encoding="utf-8").splitlines()
+                if exclude_file.exists()
+                else []
+            )
+            if pattern not in lines:
+                lines.append(pattern)
+                exclude_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        await asyncio.to_thread(_update)
+
     async def _git(self, *argv: str, extra_env: dict[str, str] | None = None) -> str:
         out = await self._mirror.runner.run(
             *argv, git_dir=self._git_dir, work_tree=self._workdir, extra_env=extra_env

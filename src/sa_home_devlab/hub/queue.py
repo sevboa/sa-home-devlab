@@ -359,6 +359,7 @@ class HubQueue:
         depends_on: Collection[str] = (),
         fallback: str = "",
         session: str = "",
+        compare_ref: str = "",
     ) -> Job:
         if not model.strip() or not task.strip():
             raise HubError("job_model_task_required")
@@ -384,6 +385,13 @@ class HubQueue:
         fallback = fallback.strip()
         if fallback and fallback == model.strip():
             raise HubError("fallback_same_as_model")
+        compare_ref = compare_ref.strip()
+        if compare_ref and (
+            compare_ref.startswith("-")
+            or ".." in compare_ref
+            or not BRANCH_TAIL_RE.fullmatch(compare_ref)
+        ):
+            raise HubError("ref_name_invalid", field="compare_ref", ref=compare_ref)
         async with self._tx() as conn:
             cur = await conn.execute("SELECT 1 FROM projects WHERE name = ?", (project,))
             if not await cur.fetchone():
@@ -392,6 +400,8 @@ class HubQueue:
             extra: dict[str, Any] = {}
             if session:
                 extra[protocol.PARAM_SESSION] = session
+            if compare_ref:
+                extra[protocol.PARAM_COMPARE_REF] = compare_ref
             return await HubQueue._insert_agent_job(
                 conn,
                 client,

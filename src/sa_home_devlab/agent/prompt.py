@@ -25,6 +25,7 @@ CONTINUATION_TITLE = (
 )
 STEPS_TITLE = "Журнал шагов (уже сделано и принято):"
 REMARKS_TITLE = "Замечания владельца к этой работе:"
+REVIEW_DIFF_TITLE = "Дифф для ревью (файл в рабочей копии):"
 CONTINUATION_LIMIT = 100
 
 
@@ -127,12 +128,15 @@ def build_task(
     changed: Sequence[str],
     steps: Sequence[str] = (),
     remarks: str = "",
+    review_diff: str = "",
 ) -> str:
     parts = [task]
     if steps:
         parts += [STEPS_TITLE, "\n".join(f"{n}. {title}" for n, title in enumerate(steps, 1))]
     if remarks.strip():
         parts += [REMARKS_TITLE, remarks.strip()]
+    if review_diff.strip():
+        parts += [REVIEW_DIFF_TITLE, review_diff.strip()]
     if changed:
         shown = [f"- {path}" for path in changed[:CONTINUATION_LIMIT]]
         if len(changed) > CONTINUATION_LIMIT:

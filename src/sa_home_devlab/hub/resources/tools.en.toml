@@ -177,6 +177,7 @@ profile = "Agent role profile: executor (default), executor-code, executor-xs, t
 purpose = "Purpose: fix (urgent fix, runs before dev), dev (development, default) or bench (benchmark on the stand, yields to dev)."
 depends_on = "Ids of tasks that must finish (done) before this one starts."
 fallback = "Fallback remote model: used when the main one is busy or unavailable."
+compare_ref = "Optional hub branch for a review job: the executor writes the unified diff against the job base into plans/review/<job_id>.diff inside the sandbox."
 
 [tools.devlab_epic_submit]
 description = "Submit an epic: a plan of tasks that run strictly one after another in the branch epic/<id> started from base_branch. Each done task is merged into the epic branch, the next one starts from its new head. The plan is first checked by code (task length, depends_on graph, paths, unique test files); a rejection lists the reasons. A failed task stops the epic: it waits for the owner, the question arrives in the inbox (epic_waiting)."

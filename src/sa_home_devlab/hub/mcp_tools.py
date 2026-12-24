@@ -185,6 +185,7 @@ async def submit(
     depends_on: list[str] | None = None,
     fallback: str = "",
     title: str = "",
+    compare_ref: str = "",
 ) -> Any:
     parts = {
         protocol.TASK_GOAL: goal,
@@ -211,6 +212,15 @@ async def submit(
             branch=base_branch,
             git_path=f"{protocol.HTTP_GIT_PREFIX}{project}{protocol.GIT_REPO_SUFFIX}",
         )
+    compare_ref = compare_ref.strip()
+    if compare_ref:
+        if ".." in compare_ref:
+            raise HubError("ref_name_invalid", field="compare_ref", ref=compare_ref)
+        check_ref_name(compare_ref, "compare_ref")
+        if await ctx.store.queue.has_project(project) and not await repos.branch_exists(
+            ctx.store.git_root, project, compare_ref
+        ):
+            raise HubError("ref_missing", field="compare_ref", ref=compare_ref)
     deps = depends_on or []
     files = check_files_of(bounds) if profile in CHECK_PROFILES else []
     for file in files:
@@ -244,6 +254,7 @@ async def submit(
         depends_on=depends_on or (),
         fallback=fallback,
         session=ctx.session,
+        compare_ref=compare_ref,
     )
     return {
         "job": job_view(job, with_task=False),
@@ -826,6 +837,7 @@ TOOLS: tuple[Tool, ...] = (
             Param("purpose", "string"),
             Param("depends_on", "array"),
             Param("fallback", "string"),
+            Param("compare_ref", "string"),
         ),
         submit,
         retired={protocol.FIELD_TASK: LEGACY_TASK_HINT},
