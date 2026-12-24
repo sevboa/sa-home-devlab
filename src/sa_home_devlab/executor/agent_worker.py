@@ -192,12 +192,22 @@ def _write_bytes(path: Path, data: bytes) -> None:
     path.write_bytes(data)
 
 
+TEXT_FAMILY_ADAPTERS = frozenset({protocol.CALL_ADAPTER_TEXT, protocol.CALL_ADAPTER_TEXT_BRACKET})
+
+
 def _effective_call_adapter(
     profile: DevlabProfileConfig | None, passport: ModelPassport
 ) -> str:
     if profile is None or not profile.code_mode:
         return protocol.CALL_ADAPTER_TOOL
-    return profile.call_adapter or profile.protocol or passport.call_adapter
+    if profile.call_adapter is not None:
+        return profile.call_adapter
+    if (
+        profile.protocol == protocol.CALL_ADAPTER_TEXT
+        and passport.call_adapter in TEXT_FAMILY_ADAPTERS
+    ):
+        return passport.call_adapter
+    return profile.protocol or passport.call_adapter
 
 
 def _resolve_adapter(model: str, adapter_name: str) -> CallAdapter:

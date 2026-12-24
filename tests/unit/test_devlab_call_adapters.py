@@ -496,13 +496,25 @@ def test_catalog_entry_from_hub_call_adapter():
             "text_bracket",
             "text",
         ),
-        (DevlabProfileConfig(code_mode=True, protocol="text"), "text_bracket", "text"),
+        (DevlabProfileConfig(code_mode=True, protocol="text"), "text_bracket", "text_bracket"),
+        (DevlabProfileConfig(code_mode=True, protocol="text"), "tool", "text"),
+        (DevlabProfileConfig(code_mode=True, call_adapter="text"), "text_bracket", "text"),
         (DevlabProfileConfig(code_mode=True, protocol="tool"), "text_bracket", "tool"),
     ],
 )
 def test_effective_call_adapter_precedence(profile, passport_adapter, expected):
     passport = ModelPassport(call_adapter=passport_adapter)
     assert _effective_call_adapter(profile, passport) == expected
+
+
+def test_bracket_adapter_parses_bracket_call_after_inline_fence_prose():
+    content = 'Thought: calling ls. ```python and call [TOOL_CALLS]ls[ARGS]{"prefix": "src/"}\n```'
+    reply = BracketTextCallAdapter().parse_reply(ModelReply(content), 0)
+    assert len(reply.tool_calls) == 1
+    call = reply.tool_calls[0]
+    assert call.id == "text_0"
+    assert call.name == TOOL_EXECUTE
+    assert json.loads(call.arguments) == {"code": "print(ls(prefix='src/'))"}
 
 
 def test_build_system_inserts_call_format_only_in_code_mode():
@@ -545,7 +557,7 @@ def test_build_system_inserts_call_format_only_in_code_mode():
     [
         (True, "text_bracket", None, None, "en", "text_bracket"),
         (True, "text_bracket", "tool", "text", "ru", "tool"),
-        (True, "text_bracket", None, "text", "en", "text"),
+        (True, "text_bracket", None, "text", "en", "text_bracket"),
         (False, "text_bracket", None, None, "ru", "tool"),
     ],
 )
