@@ -82,3 +82,39 @@
 - `src/sa_home_devlab/agent/guard.py:FinishGuard._hygiene_failure`: вызывается из `_checks`
   (покрывает `verify`, `verify_green` и `verify_step`), читает только изменённые файлы песочницы и
   сравнивает нарушения с базой при непустом результате.
+
+## 2026-12-24: адаптеры вызова моделей, разбор блока кода, plugins/*/src и allow_ask_owner
+
+Выбор формата вызова кода вынесен из хардкода протокола в паспорт модели и адаптеры, разбор
+текстовых ответов устойчив к тройным обратным кавычкам внутри строковых литералов и формату
+`[TOOL_CALLS]...[ARGS]{json}`, скрипт видит пакеты из `plugins/*/src`, а профиль может отключать
+`ask_owner`.
+
+- `src/sa_home_devlab/agent/adapters.py`: протокол `CallAdapter` (`format_hint`,
+  `prepare_request`, `parse_reply`), реализации `ToolCallAdapter` (`tool`), `TextCallAdapter`
+  (`text`) и `BracketTextCallAdapter` (`text_bracket`), реестр `resolve_call_adapter` и обёртка
+  `AdapterChat`. `BracketTextCallAdapter` разбирает блок кода, ответы `[TOOL_CALLS]...[ARGS]{json}`
+  (включая вызов имени с аргументами из JSON-словаря) и резервный формат тегов вызова.
+- `src/sa_home_devlab/config.py`: поле `DevlabModelConfig.call_adapter` (по умолчанию `tool`) и
+  поля профиля `DevlabProfileConfig.call_adapter`, `protocol` и `allow_ask_owner` (по умолчанию
+  `True`).
+- `src/sa_home_devlab/models/gateway.py:Gateway.heartbeat_body` и
+  `src/sa_home_devlab/hub/store.py:HubStore.models`: передача `call_adapter` в паспорте модели и
+  проверка расхождения паспортов между шлюзами.
+- `src/sa_home_devlab/executor/routing.py`: `CatalogEntry`, `ModelPassport` и `resolve_passport`
+  пробрасывают `call_adapter` из каталога хаба.
+- `src/sa_home_devlab/executor/agent_worker.py`: `_effective_call_adapter` (для не-`code_mode`
+  всегда `tool`, иначе `profile.call_adapter or profile.protocol or passport.call_adapter`) и
+  `_resolve_adapter`, вызываемые до старта песочницы с переводом неизвестного имени в
+  `ModelUnavailable`; в `AgentSpec` передаются `allow_ask_owner` и `call_adapter`; в `code_mode`
+  чат оборачивается в `AdapterChat`, а в `build_system` передаётся `call_format` из
+  `adapter.format_hint(spec.prompt_lang)`.
+- `src/sa_home_devlab/agent/textmode.py`: `CODE_BLOCK`, `_extract_blocks` и `reply_code` проверяют
+  кандидата через `ast.parse` и продолжают до следующей закрывающей ограды, если тройные обратные
+  кавычки встретились внутри строкового литерала.
+- `src/sa_home_devlab/agent/script.py`: `PROLOGUE` добавляет существующие каталоги `plugins/*/src`
+  в `sys.path`; добавлен текст отказа `ASK_OWNER_PROFILE_DENIED`.
+- `src/sa_home_devlab/agent/tools.py`: `ToolBox.ask_owner_enabled` скрывает `ask_owner` из схем
+  инструментов, описания `execute`, API скрипта и блокирует прямой вызов, когда
+  `allow_ask_owner = false` (или при `expect_red`); `src/sa_home_devlab/agent/model.py:_prompt_lang`
+  учитывает английские определения инструментов при выборе языка напоминания.

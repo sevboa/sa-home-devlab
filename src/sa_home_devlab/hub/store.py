@@ -252,7 +252,7 @@ class HubStore:
             (protocol.ROLE_GATEWAY, border),
         )
         catalog: list[dict[str, Any]] = []
-        seen_passports: dict[str, tuple[str, tuple[str, bool, bool]]] = {}
+        seen_passports: dict[str, tuple[str, tuple[str, bool, bool, str]]] = {}
         for row in await cur.fetchall():
             data = json.loads(row["data"])
             limits = data.get(protocol.FIELD_LIMITS)
@@ -264,6 +264,7 @@ class HubStore:
                     model.get(protocol.MODEL_PROMPT_SET) or protocol.DEFAULT_PROMPT_SET,
                     bool(model.get(protocol.MODEL_INCLUDE_SETTING, False)),
                     bool(model.get(protocol.MODEL_USE_PROMPT_STYLE, False)),
+                    model.get(protocol.MODEL_CALL_ADAPTER) or protocol.DEFAULT_CALL_ADAPTER,
                 )
                 prev = seen_passports.get(model_name)
                 if prev is None:

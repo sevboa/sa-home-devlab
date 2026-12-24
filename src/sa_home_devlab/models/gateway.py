@@ -105,6 +105,8 @@ class Gateway:
                 entry[protocol.MODEL_INCLUDE_SETTING] = True
             if spec.use_prompt_style:
                 entry[protocol.MODEL_USE_PROMPT_STYLE] = True
+            if spec.call_adapter != protocol.DEFAULT_CALL_ADAPTER:
+                entry[protocol.MODEL_CALL_ADAPTER] = spec.call_adapter
             models.append(entry)
             left = None
             if spec.rpd:

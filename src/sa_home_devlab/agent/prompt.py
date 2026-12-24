@@ -93,6 +93,7 @@ def build_system(
     prompt_set: str = protocol.DEFAULT_PROMPT_SET,
     include_setting: bool = False,
     use_prompt_style: bool = False,
+    call_format: str = "",
 ) -> str:
     if style == STYLE_CB_V5:
         lang = EN
@@ -110,6 +111,8 @@ def build_system(
             )
         ]
     if code_mode:
+        if call_format.strip():
+            parts.append(call_format.strip())
         parts.append(code_mode_setting(commands, today or date.today(), lang))
     elif include_setting:
         parts.append(plain_setting(prompt_set, commands, today or date.today()))

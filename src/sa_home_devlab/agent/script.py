@@ -20,6 +20,7 @@ SCRIPT_CLIPPED_HINT = (
     "; печатай только нужное: grep() и ls() возвращают список строк, срез [:n] режет строки"
 )
 ASK_OWNER_DENIED = "ask_owner недоступен профилю тестера: вопрос не отправлен"
+ASK_OWNER_PROFILE_DENIED = "ask_owner недоступен этому профилю: вопрос не отправлен"
 BASE_TEST_NOTE_RED = (
     "упал тест, существовавший до правок задания; у профиля тестера запись открыта "
     "только в tests/"
@@ -251,8 +252,14 @@ _IGNORED = frozenset(_CONFIG["ignored"])
 _EMPTY_SEARCH_HINT_AFTER = 2
 _HARD_READ_LIMIT_FACTOR = 2
 _ROOT = os.getcwd()
+_PLUGINS_DIR = os.path.join(_ROOT, "plugins")
+if os.path.isdir(_PLUGINS_DIR):
+    for _entry in sorted(os.listdir(_PLUGINS_DIR), reverse=True):
+        _plugin_src = os.path.join(_PLUGINS_DIR, _entry, "src")
+        if os.path.isdir(_plugin_src) and _plugin_src not in sys.path:
+            sys.path.insert(0, _plugin_src)
 for _path in (os.path.join(_ROOT, "src"), _ROOT):
-    if os.path.isdir(_path):
+    if os.path.isdir(_path) and _path not in sys.path:
         sys.path.insert(0, _path)
 
 _real_popen_init = subprocess.Popen.__init__
@@ -1791,16 +1798,30 @@ def api_stubs(query: str = "", api: tuple[tuple[str, str, str], ...] = SCRIPT_AP
     )
 
 
-def api_functions(claude_read: bool = False, compact: bool = False) -> frozenset[str]:
+def api_functions(
+    claude_read: bool = False,
+    compact: bool = False,
+    *,
+    allow_ask_owner: bool = True,
+) -> frozenset[str]:
     names = {name for name, stub, _ in SCRIPT_API if stub.startswith("def ")}
     if claude_read:
-        return frozenset(names | {"todo"})
+        names.add("todo")
     if compact:
-        return frozenset(names | {"check"})
+        names.add("check")
+    if not allow_ask_owner:
+        names.discard(CONTROL_ASK_OWNER)
     return frozenset(names)
 
 
 def worker_argv(config: dict[str, object], python: str = "python") -> list[str]:
+    ask_denied = (
+        ASK_OWNER_DENIED
+        if config.get("expect_red")
+        else ASK_OWNER_PROFILE_DENIED
+        if not config.get("allow_ask_owner", True)
+        else ""
+    )
     full = {
         **config,
         "ignored": sorted(IGNORED_DIRS),
@@ -1809,7 +1830,7 @@ def worker_argv(config: dict[str, object], python: str = "python") -> list[str]:
         "max_bytes": SCRIPT_GREP_MAX_FILE_BYTES,
         "max_matches": SCRIPT_GREP_MAX_MATCHES,
         "max_graph_lines": SCRIPT_CODE_GRAPH_MAX_LINES,
-        "ask_denied": ASK_OWNER_DENIED if config.get("expect_red") else "",
+        "ask_denied": ask_denied,
         "base_test_note": BASE_TEST_NOTE_RED if config.get("expect_red") else "",
         "names": [name for name, _, _ in SCRIPT_API]
         + ["Result", "EditError"]

@@ -626,6 +626,9 @@ class AgentLoop:
         if call.name == TOOL_STEP_DONE:
             return await self._step_done(args, seg), None
         if call.name == TOOL_ASK_OWNER:
+            if not getattr(self._tools, "ask_owner_enabled", True):
+                denied = getattr(self._tools, "ask_owner_denied_text", "ask_owner недоступен")
+                return f"ошибка: {denied}", None
             return self._ask(args, seg), None
         if not self._tools.knows(call.name):
             return self._unknown_tool(call.name, seg), None
