@@ -105,7 +105,7 @@ async def read_head(stdout: asyncio.StreamReader) -> tuple[bytes, bytes]:
 async def handle_git(request: web.Request) -> web.StreamResponse:
     tail = request.match_info["tail"]
     parsed = split_repo_path(tail)
-    if parsed is None or not await request.app[STORE_KEY].queue.projects.has_project(parsed[0]):
+    if parsed is None or not await request.app[STORE_KEY].queue.projects.has(parsed[0]):
         raise web.HTTPNotFound()
     async with request.app[LIMIT_KEY]:
         proc = await asyncio.create_subprocess_exec(

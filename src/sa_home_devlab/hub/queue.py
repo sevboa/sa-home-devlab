@@ -80,7 +80,7 @@ class HubQueue:
             self.transactions, self.events, self.projects, logs_root, git_root
         )
         self.inbox = QueueInbox(self.transactions, self.events)
-        self.review_log = QueueReviews(self.transactions, self.events)
+        self.reviews = QueueReviews(self.transactions, self.events)
         self.lookup = QueueLookup(db)
 
     async def submit(

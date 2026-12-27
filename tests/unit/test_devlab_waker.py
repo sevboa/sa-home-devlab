@@ -22,7 +22,7 @@ S = protocol
 async def store(tmp_path):
     hub_store = HubStore(tmp_path)
     await hub_store.open()
-    await hub_store.queue.projects.add_project(PROJECT)
+    await hub_store.queue.projects.add(PROJECT)
     yield hub_store
     await hub_store.close()
 

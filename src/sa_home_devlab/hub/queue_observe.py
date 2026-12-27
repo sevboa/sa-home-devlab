@@ -250,7 +250,7 @@ class QueueObservation:
         return removed
 
     async def _sweep_wip(self, border: str) -> None:
-        for project in await self._projects.projects():
+        for project in await self._projects.names():
             for job_id in await repos.list_wip_branches(self._git_root, project):
                 if await self._wip_abandoned(job_id, border):
                     await repos.delete_branch(

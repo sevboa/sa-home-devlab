@@ -68,7 +68,7 @@ async def submit(
         raise HubError("base_required", project=project)
     if (
         base_branch
-        and await ctx.store.queue.projects.has_project(project)
+        and await ctx.store.queue.projects.has(project)
         and not await repos.branch_exists(ctx.store.git_root, project, base_branch)
     ):
         raise HubError(
@@ -82,7 +82,7 @@ async def submit(
         if ".." in compare_ref:
             raise HubError("ref_name_invalid", field="compare_ref", ref=compare_ref)
         check_ref_name(compare_ref, "compare_ref")
-        if await ctx.store.queue.projects.has_project(project) and not await repos.branch_exists(
+        if await ctx.store.queue.projects.has(project) and not await repos.branch_exists(
             ctx.store.git_root, project, compare_ref
         ):
             raise HubError("ref_missing", field="compare_ref", ref=compare_ref)
@@ -151,7 +151,7 @@ async def test(
         raise HubError("wait_range", limit=protocol.TEST_WAIT_MAX_S)
     if (
         not depends_on
-        and await ctx.store.queue.projects.has_project(project)
+        and await ctx.store.queue.projects.has(project)
         and not await repos.ref_exists(ctx.store.git_root, project, ref)
     ):
         raise HubError(
@@ -314,8 +314,8 @@ async def review(
     fix_commit: str = "",
     tests: str = "",
 ) -> Any:
-    return await ctx.store.queue.review_log.add_review(ctx.client, id, verdict, issues or [], fix_commit, tests)
+    return await ctx.store.queue.reviews.add(ctx.client, id, verdict, issues or [], fix_commit, tests)
 
 
 async def reviews(ctx: Context, model: str = "", since: str = "") -> Any:
-    return {"reviews": await ctx.store.queue.review_log.reviews(model, since)}
+    return {"reviews": await ctx.store.queue.reviews.select(model, since)}

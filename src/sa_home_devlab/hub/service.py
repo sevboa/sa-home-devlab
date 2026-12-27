@@ -170,7 +170,7 @@ class HubService:
             return {protocol.FIELD_MESSAGES: [], protocol.FIELD_CURSOR: await queue.inbox.max_seq()}
         if limit < 1:
             raise HubError("limit не меньше 1")
-        pairs = await queue.inbox.inbox_all(since, min(limit, OWNER_INBOX_MAX_LIMIT))
+        pairs = await queue.inbox.for_all_clients(since, min(limit, OWNER_INBOX_MAX_LIMIT))
         epic_task_titles = await self._store.epics.task_titles_by_job([job.id for _, job in pairs])
         messages = [
             {

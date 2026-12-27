@@ -57,7 +57,7 @@ async def _seed_job(
     active_seconds: float = 0.0,
     active_since: str | None = None,
 ) -> Job:
-    await store.queue.projects.add_project("demo")
+    await store.queue.projects.add("demo")
     await store._db.conn.execute(
         "INSERT INTO jobs (id, kind, project, client, model, task, base_branch, priority,"
         " status, executor, created, started, finished, tokens, cost_usd, params,"

@@ -41,7 +41,7 @@ async def store(tmp_path):
     hub_store = HubStore(tmp_path)
     await hub_store.open()
     await init_bare(hub_store.git_root, PROJECT)
-    await hub_store.queue.projects.add_project(PROJECT)
+    await hub_store.queue.projects.add(PROJECT)
     await git(
         hub_store,
         "update-ref",
@@ -220,7 +220,7 @@ async def test_question_after_architect_limit_goes_to_client(store):
     assert view["status"] == S.EPIC_RUNNING
     job = await store.queue.lookup.get_job(job.id)
     assert job.status == S.STATUS_WAITING_OWNER
-    inbox = await store.queue.inbox.inbox(CLIENT)
+    inbox = await store.queue.inbox.for_client(CLIENT)
     questions = [
         m for m in inbox if m.kind == S.MSG_QUESTION and m.payload[S.PAYLOAD_TEXT] == QUESTION_LAST
     ]
@@ -271,7 +271,7 @@ async def test_architect_answer_after_stop_waits_for_owner(store):
     view = await store.epics.view(CLIENT, view["id"])
     assert view["status"] == S.EPIC_WAITING_OWNER
     assert view["question"] == ANSWER
-    inbox = await store.queue.inbox.inbox(CLIENT)
+    inbox = await store.queue.inbox.for_client(CLIENT)
     waiting = [m for m in inbox if m.kind == S.MSG_EPIC_WAITING]
     assert len(waiting) == 1
     assert waiting[0].payload[S.PAYLOAD_TEXT] == ANSWER
@@ -297,7 +297,7 @@ async def test_stop_after_architect_limit_waits_for_owner(store):
     view = await store.epics.view(CLIENT, view["id"])
     assert view["status"] == S.EPIC_WAITING_OWNER
     assert "остановлено" in view["question"]
-    inbox = await store.queue.inbox.inbox(CLIENT)
+    inbox = await store.queue.inbox.for_client(CLIENT)
     waiting = [
         m
         for m in inbox
@@ -343,7 +343,7 @@ async def test_architect_answer_after_failure_waits_for_owner(store):
     view = await store.epics.view(CLIENT, view["id"])
     assert view["status"] == S.EPIC_WAITING_OWNER
     assert view["question"] == ANSWER
-    inbox = await store.queue.inbox.inbox(CLIENT)
+    inbox = await store.queue.inbox.for_client(CLIENT)
     waiting = [m for m in inbox if m.kind == S.MSG_EPIC_WAITING]
     assert len(waiting) == 1
     assert waiting[0].payload[S.PAYLOAD_TEXT] == ANSWER
@@ -377,7 +377,7 @@ async def test_failure_after_architect_limit_waits_for_owner(store):
     view = await store.epics.view(CLIENT, view["id"])
     assert view["status"] == S.EPIC_WAITING_OWNER
     assert "провал 2 раз подряд" in view["question"]
-    inbox = await store.queue.inbox.inbox(CLIENT)
+    inbox = await store.queue.inbox.for_client(CLIENT)
     waiting = [
         m
         for m in inbox
@@ -402,7 +402,7 @@ async def test_merge_conflict_keeps_waiting_owner_without_architect(store):
     assert "слить" in view["question"]
     assert view["tasks"][1]["job_id"] is None
     assert not await architect_jobs(store)
-    inbox = await store.queue.inbox.inbox(CLIENT)
+    inbox = await store.queue.inbox.for_client(CLIENT)
     waiting = [m for m in inbox if m.kind == S.MSG_EPIC_WAITING]
     assert len(waiting) == 1
     assert "слить" in waiting[0].payload[S.PAYLOAD_TEXT]

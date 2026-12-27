@@ -24,7 +24,7 @@ class QueueInbox:
         self._transactions = transactions
         self._events = events
 
-    async def inbox(self, client: str, since: int = 0, limit: int = DEFAULT_PAGE) -> list[Message]:
+    async def for_client(self, client: str, since: int = 0, limit: int = DEFAULT_PAGE) -> list[Message]:
         cur = await self._transactions.db.conn.execute(
             "SELECT m.* FROM messages m JOIN jobs j ON j.id = m.job_id"
             " WHERE j.client = ? AND m.direction = ? AND m.seq > ? ORDER BY m.seq LIMIT ?",
@@ -85,7 +85,7 @@ class QueueInbox:
         row = await cur.fetchone()
         return row["n"] if row else 0
 
-    async def inbox_all(
+    async def for_all_clients(
         self, since: int = 0, limit: int = DEFAULT_PAGE
     ) -> list[tuple[Message, Job]]:
         cur = await self._transactions.db.conn.execute(

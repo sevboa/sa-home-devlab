@@ -100,8 +100,6 @@ OVERFLOW_REASON = (
 )
 
 
-
-
 class AgentLoop:
     def __init__(
         self,
@@ -128,7 +126,6 @@ class AgentLoop:
         self._on_change = on_change
         self._spend = spend
         self._tokens = tokens
-        self._trace = trace
         self._clock = clock
         self._overflow_hint = overflow_hint
         self._script_calls = 0
@@ -209,7 +206,7 @@ class AgentLoop:
                 )
             before = (
                 estimate_tokens(messages)
-                if self._trace is not None or self._on_fold is not None
+                if self._journal.enabled or self._on_fold is not None
                 else 0
             )
             window = fold_old_results(

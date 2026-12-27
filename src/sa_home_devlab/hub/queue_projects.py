@@ -14,7 +14,7 @@ class QueueProjects:
     def __init__(self, transactions: QueueTransactions) -> None:
         self._transactions = transactions
 
-    async def add_project(self, name: str) -> str:
+    async def add(self, name: str) -> str:
         name = name.strip()
         if not PROJECT_NAME_RE.match(name):
             raise HubError("project_name_invalid")
@@ -27,16 +27,16 @@ class QueueProjects:
             )
         return name
 
-    async def has_project(self, name: str) -> bool:
+    async def has(self, name: str) -> bool:
         cur = await self._transactions.db.conn.execute(
             "SELECT 1 FROM projects WHERE name = ?", (name,)
         )
         return await cur.fetchone() is not None
 
-    async def remove_project(self, name: str) -> None:
+    async def remove(self, name: str) -> None:
         async with self._transactions.transaction() as conn:
             await conn.execute("DELETE FROM projects WHERE name = ?", (name,))
 
-    async def projects(self) -> list[str]:
+    async def names(self) -> list[str]:
         cur = await self._transactions.db.conn.execute("SELECT name FROM projects ORDER BY name")
         return [row["name"] for row in await cur.fetchall()]

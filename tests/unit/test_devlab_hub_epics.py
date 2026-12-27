@@ -56,7 +56,7 @@ async def store(tmp_path):
     hub_store = HubStore(tmp_path)
     await hub_store.open()
     await init_bare(hub_store.git_root, PROJECT)
-    await hub_store.queue.projects.add_project(PROJECT)
+    await hub_store.queue.projects.add(PROJECT)
     await git(
         hub_store,
         "update-ref",
@@ -233,7 +233,7 @@ async def test_first_failure_retries_second_stops_epic(store):
     assert now["tasks"][0]["failures"] == 2
     assert now["tasks"][1]["job_id"] is None
     assert await store.queue.dispatch.claim(EXECUTOR, [MODEL]) is None
-    inbox = await store.queue.inbox.inbox(CLIENT)
+    inbox = await store.queue.inbox.for_client(CLIENT)
     waiting = [m for m in inbox if m.kind == S.MSG_EPIC_WAITING]
     assert len(waiting) == 1
     assert view["id"] in waiting[0].payload[S.PARAM_EPIC]

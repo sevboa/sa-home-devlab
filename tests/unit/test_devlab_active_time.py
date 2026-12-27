@@ -50,7 +50,7 @@ def clock(monkeypatch):
 async def store(tmp_path, clock):
     hub = HubStore(tmp_path)
     await hub.open()
-    await hub.queue.projects.add_project(PROJECT)
+    await hub.queue.projects.add(PROJECT)
     yield hub
     await hub.close()
 
@@ -112,7 +112,7 @@ async def test_old_database_gets_columns(tmp_path, clock):
     await first.close()
     second = HubStore(tmp_path)
     await second.open()
-    await second.queue.projects.add_project(PROJECT)
+    await second.queue.projects.add(PROJECT)
     job = await second.queue.submit(CLIENT, PROJECT, MODEL, "# цель\nсделать", 0)
     assert (await second.queue.lookup.get_job(job.id)).active_seconds == 0
     assert len(ADD_ACTIVE_COLUMNS) == 2

@@ -48,6 +48,10 @@ class LoopJournal:
     def __init__(self, trace: TraceSink | None) -> None:
         self._trace = trace
 
+    @property
+    def enabled(self) -> bool:
+        return self._trace is not None
+
     def emit(self, **entry: Any) -> None:
         if self._trace is not None:
             self._trace({"t": int(time.time()), **entry})

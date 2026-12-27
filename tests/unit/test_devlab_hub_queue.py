@@ -45,7 +45,7 @@ async def queue(tmp_path):
     _, HubStore = _import_store()
     store = HubStore(tmp_path)
     await store.open()
-    await store.queue.projects.add_project(PROJECT)
+    await store.queue.projects.add(PROJECT)
     yield store.queue
     await store.close()
 
@@ -70,7 +70,7 @@ async def bench_queue(tmp_path):
     _, HubStore = _import_store()
     store = HubStore(tmp_path, bench_windows=["01:00-07:00"])
     await store.open()
-    await store.queue.projects.add_project(PROJECT)
+    await store.queue.projects.add(PROJECT)
     yield store.queue
     await store.close()
 
@@ -211,10 +211,10 @@ async def test_submit_defaults_and_validation(queue):
     with pytest.raises(HubError):
         await queue.submit(CLIENT, PROJECT, " ", TASK)
     with pytest.raises(HubError):
-        await queue.projects.add_project(PROJECT)
+        await queue.projects.add(PROJECT)
     with pytest.raises(HubError):
-        await queue.projects.add_project("Плохое имя")
-    assert await queue.projects.projects() == [PROJECT]
+        await queue.projects.add("Плохое имя")
+    assert await queue.projects.names() == [PROJECT]
 
 
 @pytest.mark.parametrize(
@@ -407,7 +407,7 @@ async def test_dependency_failed_notifies_dependents(queue, fail_via, expected_s
     else:
         await queue.post_from_client(CLIENT, a.id, S.MSG_STOP)
 
-    inbox = await queue.inbox.inbox(CLIENT)
+    inbox = await queue.inbox.for_client(CLIENT)
     dep_msgs = [m for m in inbox if m.kind == S.MSG_DEPENDENCY_FAILED]
     assert len(dep_msgs) == 1
     msg = dep_msgs[0]
@@ -565,10 +565,10 @@ async def test_question_answer_cycle_and_inbox_cursor(queue):
     question = await queue.post_from_executor(job.id, S.MSG_QUESTION, {S.PAYLOAD_TEXT: "как?"})
     answer = await queue.post_from_client(CLIENT, job.id, S.MSG_ANSWER, {S.PAYLOAD_TEXT: "так"})
     await queue.post_from_executor(job.id, S.MSG_DONE)
-    inbox = await queue.inbox.inbox(CLIENT)
+    inbox = await queue.inbox.for_client(CLIENT)
     assert [m.kind for m in inbox] == [S.MSG_STARTED, S.MSG_QUESTION, S.MSG_DONE]
     assert inbox[1].payload == {S.PAYLOAD_TEXT: "как?"}
-    assert [m.kind for m in await queue.inbox.inbox(CLIENT, since=question.seq)] == [S.MSG_DONE]
+    assert [m.kind for m in await queue.inbox.for_client(CLIENT, since=question.seq)] == [S.MSG_DONE]
     assert answer.direction == S.DIRECTION_TO_EXECUTOR
     assert answer.seq > question.seq
 
@@ -580,11 +580,11 @@ async def test_inbox_isolated_between_clients_and_ack(queue):
     await queue.post_from_executor(mine.id, S.MSG_STARTED)
     await queue.post_from_executor(other.id, S.MSG_STARTED)
     step = await queue.post_from_executor(mine.id, S.MSG_STEP_DONE)
-    assert {m.job_id for m in await queue.inbox.inbox(CLIENT)} == {mine.id}
+    assert {m.job_id for m in await queue.inbox.for_client(CLIENT)} == {mine.id}
     assert await queue.inbox.ack(OTHER_CLIENT, step.seq) == 1
     assert await queue.inbox.ack(CLIENT, step.seq) == 2
     assert await queue.inbox.ack(CLIENT, step.seq) == 0
-    assert all(m.read for m in await queue.inbox.inbox(CLIENT))
+    assert all(m.read for m in await queue.inbox.for_client(CLIENT))
     with pytest.raises(HubError):
         await queue.post_from_client(OTHER_CLIENT, mine.id, S.MSG_STOP)
 
@@ -597,15 +597,15 @@ async def test_inbox_all_spans_clients_and_keeps_read_state(queue):
     first = await queue.post_from_executor(mine.id, S.MSG_STARTED)
     await queue.post_from_executor(other.id, S.MSG_QUESTION, {S.PAYLOAD_TEXT: "?"})
     last = await queue.post_from_client(OTHER_CLIENT, other.id, S.MSG_ANSWER, {S.PAYLOAD_TEXT: "a"})
-    pairs = await queue.inbox.inbox_all()
+    pairs = await queue.inbox.for_all_clients()
     assert [(m.job_id, j.client, j.status) for m, j in pairs] == [
         (mine.id, CLIENT, S.STATUS_RUNNING),
         (other.id, OTHER_CLIENT, S.STATUS_RUNNING),
     ]
-    assert [m.seq for m, _ in await queue.inbox.inbox_all(since=first.seq)] == [pairs[1][0].seq]
-    assert len(await queue.inbox.inbox_all(limit=1)) == 1
+    assert [m.seq for m, _ in await queue.inbox.for_all_clients(since=first.seq)] == [pairs[1][0].seq]
+    assert len(await queue.inbox.for_all_clients(limit=1)) == 1
     assert await queue.inbox.max_seq() == last.seq
-    assert not any(m.read for m, _ in await queue.inbox.inbox_all())
+    assert not any(m.read for m, _ in await queue.inbox.for_all_clients())
 
 
 async def test_poll_by_job_and_executor_marks_read(queue):
@@ -674,7 +674,7 @@ async def test_late_stopped_after_resume_keeps_job_queued(queue):
 async def test_stop_queued_notifies_client_without_executor(queue):
     job = await submit(queue)
     await queue.post_from_client(CLIENT, job.id, S.MSG_STOP)
-    assert [m.kind for m in await queue.inbox.inbox(CLIENT)] == [S.MSG_STOPPED]
+    assert [m.kind for m in await queue.inbox.for_client(CLIENT)] == [S.MSG_STOPPED]
     assert (await queue.lookup.get_job(job.id)).finished is not None
 
 
@@ -683,7 +683,7 @@ async def test_stop_running_goes_to_executor_and_confirmation_is_recorded(queue)
     await queue.post_from_client(CLIENT, job.id, S.MSG_STOP)
     assert [m.kind for m in await queue.inbox.poll(job_id=job.id)] == [S.MSG_STOP]
     await queue.post_from_executor(job.id, S.MSG_STOPPED, executor=EXECUTOR)
-    assert [m.kind for m in await queue.inbox.inbox(CLIENT)] == [S.MSG_STOPPED]
+    assert [m.kind for m in await queue.inbox.for_client(CLIENT)] == [S.MSG_STOPPED]
 
 
 async def test_executor_identity_checked(queue):
@@ -750,7 +750,7 @@ async def test_bad_spend_rejected_without_side_effects(queue, payload):
     with pytest.raises(HubError):
         await queue.post_from_executor(job.id, S.MSG_DONE, payload)
     assert (await queue.lookup.get_job(job.id)).status == S.STATUS_RUNNING
-    assert await queue.inbox.inbox(CLIENT) == []
+    assert await queue.inbox.for_client(CLIENT) == []
 
 
 async def test_purge_deletes_only_old_read_messages(queue):
@@ -762,7 +762,7 @@ async def test_purge_deletes_only_old_read_messages(queue):
     assert await queue.observation.purge(30) == 0
     future = utc_now() + timedelta(days=31)
     assert await queue.observation.purge(30, now=future) == 1
-    assert [m.kind for m in await queue.inbox.inbox(CLIENT)] == [S.MSG_STEP_DONE]
+    assert [m.kind for m in await queue.inbox.for_client(CLIENT)] == [S.MSG_STEP_DONE]
     assert await queue.observation.purge(30, now=future + timedelta(days=365)) == 0
 
 
@@ -874,7 +874,7 @@ async def test_test_done_finishes_job_and_keeps_result(queue):
     assert (await queue.lookup.get_job(job.id)).status == S.STATUS_DONE
     message = await queue.lookup.last_message(job.id, S.MSG_TEST_DONE)
     assert message.payload[S.PAYLOAD_EXIT_CODE] == 1
-    assert [m.kind for m in await queue.inbox.inbox(CLIENT)] == [S.MSG_TEST_DONE]
+    assert [m.kind for m in await queue.inbox.for_client(CLIENT)] == [S.MSG_TEST_DONE]
 
 
 async def test_fix_task_text_lists_failures_and_tail():
@@ -1028,7 +1028,7 @@ async def test_red_test_run_at_fix_round_limit_sends_fix_exhausted(queue):
     await queue.dispatch.claim(EXECUTOR, [], [S.JOB_KIND_TEST])
     await queue.post_from_executor(test_job.id, S.MSG_TEST_DONE, done_payload())
     assert [j.kind for j in await queue.lookup.list_jobs(statuses=[S.STATUS_QUEUED])] == []
-    inbox = await queue.inbox.inbox(CLIENT)
+    inbox = await queue.inbox.for_client(CLIENT)
     assert [m.kind for m in inbox] == [S.MSG_FIX_EXHAUSTED, S.MSG_TEST_DONE]
     assert inbox[0].payload[S.PAYLOAD_TEXT] == (
         f"fix не справился за {S.FIX_MAX_ROUNDS} круга, нужен владелец: base/x"
@@ -1158,7 +1158,7 @@ async def test_open_migrates_jobs_without_params(tmp_path):
     store = HubStore(tmp_path)
     await store.open()
     try:
-        assert await store.queue.projects.projects() == [PROJECT]
+        assert await store.queue.projects.names() == [PROJECT]
         assert (await store.queue.lookup.get_job("old111")).params == {}
         test_job = await store.queue.submit_test(CLIENT, PROJECT, "master", args=["-x"])
         claimed = await store.queue.dispatch.claim(EXECUTOR, [MODEL], [S.JOB_KIND_TEST])
@@ -1190,7 +1190,7 @@ async def test_flag_stalled_after_threshold_once(queue):
     assert first[0].kind == S.MSG_STALLED
     assert first[0].payload == {S.PAYLOAD_SILENT_MIN: 31, S.PAYLOAD_EXECUTOR_ALIVE: False}
     assert await queue.observation.flag_stalled(STALL_S, True, now + timedelta(seconds=STALL_S * 3)) == []
-    inbox = await queue.inbox.inbox(CLIENT)
+    inbox = await queue.inbox.for_client(CLIENT)
     assert len(stalled_messages(inbox)) == 1
 
 
@@ -1202,7 +1202,7 @@ async def test_flag_stalled_again_after_news(queue):
     later = utc_now() + timedelta(seconds=STALL_S * 2)
     again = await queue.observation.flag_stalled(STALL_S, True, later)
     assert len(again) == 1
-    assert len(stalled_messages(await queue.inbox.inbox(CLIENT))) == 2
+    assert len(stalled_messages(await queue.inbox.for_client(CLIENT))) == 2
 
 
 async def test_flag_stalled_step_done_resets_clock(queue):
@@ -1316,7 +1316,7 @@ async def test_requeue_returns_test_job_to_queue(queue):
     after = await queue.lookup.get_job(job.id)
     assert (after.status, after.executor, after.finished) == (S.STATUS_QUEUED, None, None)
     assert after.params[S.PARAM_ATTEMPTS] == 1
-    assert [m.kind for m in await queue.inbox.inbox(CLIENT)] == [S.MSG_REQUEUE]
+    assert [m.kind for m in await queue.inbox.for_client(CLIENT)] == [S.MSG_REQUEUE]
     again = await queue.dispatch.claim(EXECUTOR, [], [S.JOB_KIND_TEST])
     assert again.id == job.id
 
@@ -1371,7 +1371,7 @@ async def test_requeue_returns_agent_job_to_queue(queue):
     after = await queue.lookup.get_job(job.id)
     assert (after.status, after.executor, after.finished) == (S.STATUS_QUEUED, None, None)
     assert after.params[S.PARAM_ATTEMPTS] == 1
-    assert [m.kind for m in await queue.inbox.inbox(CLIENT)] == [S.MSG_REQUEUE]
+    assert [m.kind for m in await queue.inbox.for_client(CLIENT)] == [S.MSG_REQUEUE]
     again = await queue.dispatch.claim(EXECUTOR, [MODEL])
     assert again.id == job.id
 
@@ -1492,7 +1492,7 @@ async def test_slot_waiting_detects_waiting(queue, setup, expected_waiting):
 
 async def test_add_review_unknown_job(queue):
     with pytest.raises(HubError, match="задания"):
-        await queue.review_log.add_review(CLIENT, "nope", S.REVIEW_ACCEPTED, [])
+        await queue.reviews.add(CLIENT, "nope", S.REVIEW_ACCEPTED, [])
 
 
 @pytest.mark.parametrize(
@@ -1502,7 +1502,7 @@ async def test_add_review_unknown_job(queue):
 async def test_add_review_bad_verdict(queue, bad_verdict):
     job = await submit(queue)
     with pytest.raises(HubError, match="вердикт"):
-        await queue.review_log.add_review(CLIENT, job.id, bad_verdict, [])
+        await queue.reviews.add(CLIENT, job.id, bad_verdict, [])
 
 
 @pytest.mark.parametrize(
@@ -1513,21 +1513,21 @@ async def test_add_review_bad_tag(queue, bad_tag):
     job = await submit(queue)
     issues = [{S.FIELD_TAG: bad_tag, S.FIELD_NOTE: "note"}]
     with pytest.raises(HubError, match="метка"):
-        await queue.review_log.add_review(CLIENT, job.id, S.REVIEW_ACCEPTED, issues)
+        await queue.reviews.add(CLIENT, job.id, S.REVIEW_ACCEPTED, issues)
 
 
 async def test_add_review_issue_not_dict(queue):
     job = await submit(queue)
     issues = ["not a dict"]
     with pytest.raises(HubError, match="issues"):
-        await queue.review_log.add_review(CLIENT, job.id, S.REVIEW_ACCEPTED, issues)
+        await queue.reviews.add(CLIENT, job.id, S.REVIEW_ACCEPTED, issues)
 
 
 async def test_add_review_missing_note(queue):
     job = await submit(queue)
     issues = [{S.FIELD_TAG: S.ISSUE_LOOP}]
     with pytest.raises(HubError, match="issues"):
-        await queue.review_log.add_review(CLIENT, job.id, S.REVIEW_ACCEPTED, issues)
+        await queue.reviews.add(CLIENT, job.id, S.REVIEW_ACCEPTED, issues)
 
 
 async def test_add_review_and_reviews_match(queue):
@@ -1536,7 +1536,7 @@ async def test_add_review_and_reviews_match(queue):
         {S.FIELD_TAG: S.ISSUE_LOOP, S.FIELD_NOTE: "infinite loop"},
         {S.FIELD_TAG: S.ISSUE_MISSED_CASE, S.FIELD_NOTE: "edge case"},
     ]
-    added = await queue.review_log.add_review(
+    added = await queue.reviews.add(
         CLIENT,
         job.id,
         S.REVIEW_ACCEPTED_WITH_FIXES,
@@ -1544,7 +1544,7 @@ async def test_add_review_and_reviews_match(queue):
         fix_commit="abc123",
         tests="pytest output",
     )
-    all_reviews = await queue.review_log.reviews()
+    all_reviews = await queue.reviews.select()
     assert len(all_reviews) == 1
     assert added == all_reviews[0]
     assert added[S.FIELD_ID] == job.id
@@ -1566,10 +1566,10 @@ async def test_add_review_and_reviews_match(queue):
 
 async def test_add_review_replaces_previous(queue):
     job = await submit(queue)
-    await queue.review_log.add_review(CLIENT, job.id, S.REVIEW_ACCEPTED, [])
+    await queue.reviews.add(CLIENT, job.id, S.REVIEW_ACCEPTED, [])
     issues = [{S.FIELD_TAG: S.ISSUE_SCOPE, S.FIELD_NOTE: "out of scope"}]
-    await queue.review_log.add_review(CLIENT, job.id, S.REVIEW_ABANDONED, issues)
-    all_reviews = await queue.review_log.reviews()
+    await queue.reviews.add(CLIENT, job.id, S.REVIEW_ABANDONED, issues)
+    all_reviews = await queue.reviews.select()
     assert len(all_reviews) == 1
     assert all_reviews[0][S.FIELD_VERDICT] == S.REVIEW_ABANDONED
     assert all_reviews[0][S.FIELD_ISSUES] == issues
@@ -1578,29 +1578,29 @@ async def test_add_review_replaces_previous(queue):
 async def test_reviews_filter_by_model(queue):
     job1 = await submit(queue, model=MODEL)
     job2 = await submit(queue, model=OTHER_MODEL)
-    await queue.review_log.add_review(CLIENT, job1.id, S.REVIEW_ACCEPTED, [])
-    await queue.review_log.add_review(CLIENT, job2.id, S.REVIEW_ACCEPTED, [])
-    filtered = await queue.review_log.reviews(model=MODEL)
+    await queue.reviews.add(CLIENT, job1.id, S.REVIEW_ACCEPTED, [])
+    await queue.reviews.add(CLIENT, job2.id, S.REVIEW_ACCEPTED, [])
+    filtered = await queue.reviews.select(model=MODEL)
     assert len(filtered) == 1
     assert filtered[0][S.FIELD_ID] == job1.id
 
 
 async def test_reviews_filter_by_since(queue):
     job1 = await submit(queue)
-    await queue.review_log.add_review(CLIENT, job1.id, S.REVIEW_ACCEPTED, [])
+    await queue.reviews.add(CLIENT, job1.id, S.REVIEW_ACCEPTED, [])
     import asyncio
     await asyncio.sleep(0.01)
     job2 = await submit(queue)
-    await queue.review_log.add_review(CLIENT, job2.id, S.REVIEW_ACCEPTED, [])
-    since = (await queue.review_log.reviews())[0][S.FIELD_REVIEWED]
-    filtered = await queue.review_log.reviews(since=since)
+    await queue.reviews.add(CLIENT, job2.id, S.REVIEW_ACCEPTED, [])
+    since = (await queue.reviews.select())[0][S.FIELD_REVIEWED]
+    filtered = await queue.reviews.select(since=since)
     assert len(filtered) == 2
-    await queue.review_log.reviews(since=since)
+    await queue.reviews.select(since=since)
     import datetime
     future = (
         datetime.datetime.fromisoformat(since) + datetime.timedelta(seconds=1)
     ).isoformat()
-    filtered_empty = await queue.review_log.reviews(since=future)
+    filtered_empty = await queue.reviews.select(since=future)
     assert len(filtered_empty) == 0
 
 
@@ -1608,5 +1608,5 @@ async def test_duplicate_question_while_waiting_owner_is_idempotent(queue):
     job = await waiting_job(queue)
     await queue.post_from_executor(job.id, S.MSG_QUESTION, {S.PAYLOAD_TEXT: "ещё раз"})
     assert (await queue.lookup.get_job(job.id, CLIENT)).status == S.STATUS_WAITING_OWNER
-    kinds = [m.kind for m in await queue.inbox.inbox(CLIENT)]
+    kinds = [m.kind for m in await queue.inbox.for_client(CLIENT)]
     assert kinds.count(S.MSG_QUESTION) == 2

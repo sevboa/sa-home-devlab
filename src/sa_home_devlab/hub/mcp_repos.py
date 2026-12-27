@@ -27,7 +27,7 @@ async def project_add(ctx: Context, name: str) -> Any:
 
 
 async def projects(ctx: Context) -> Any:
-    return await ctx.store.queue.projects.projects()
+    return await ctx.store.queue.projects.names()
 
 
 HIDDEN_BRANCH_PREFIXES = (
@@ -38,7 +38,7 @@ HIDDEN_BRANCH_PREFIXES = (
 
 
 async def require_project(ctx: Context, project: str) -> None:
-    if not await ctx.store.queue.projects.has_project(project):
+    if not await ctx.store.queue.projects.has(project):
         raise HubError("project_missing", project=project)
 
 

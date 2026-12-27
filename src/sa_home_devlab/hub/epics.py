@@ -251,7 +251,7 @@ class HubEpics:
         if isinstance(priority, bool) or not isinstance(priority, int):
             raise HubError("epic_priority_integer")
         tasks = parse_tasks(raw_tasks)
-        if not await self._queue.projects.has_project(project):
+        if not await self._queue.projects.has(project):
             raise HubError("project_unknown", project=project)
         if not valid_base_branch(base_branch):
             raise HubError(

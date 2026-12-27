@@ -91,11 +91,11 @@ class HubStore:
         await migrate(self._db)
 
     async def add_project(self, name: str) -> Path:
-        name = await self.queue.projects.add_project(name)
+        name = await self.queue.projects.add(name)
         try:
             return await repos.init_bare(self.git_root, name)
         except (HubError, OSError):
-            await self.queue.projects.remove_project(name)
+            await self.queue.projects.remove(name)
             raise
 
     async def close(self) -> None:

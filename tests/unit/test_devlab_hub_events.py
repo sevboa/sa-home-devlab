@@ -27,7 +27,7 @@ async def store_with_emitter(tmp_path):
     emitter = RecordingEmitter()
     store = HubStore(tmp_path, emitter=emitter)
     await store.open()
-    await store.queue.projects.add_project(PROJECT)
+    await store.queue.projects.add(PROJECT)
     yield store, emitter
     await store.close()
 
@@ -36,7 +36,7 @@ async def store_with_emitter(tmp_path):
 async def store(tmp_path):
     s = HubStore(tmp_path)
     await s.open()
-    await s.queue.projects.add_project(PROJECT)
+    await s.queue.projects.add(PROJECT)
     yield s
     await s.close()
 

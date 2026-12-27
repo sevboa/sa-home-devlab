@@ -17,7 +17,7 @@ class QueueReviews:
         self._transactions = transactions
         self._events = events
 
-    async def add_review(
+    async def add(
         self,
         client: str,
         job_id: str,
@@ -117,7 +117,7 @@ class QueueReviews:
         )
         return list(await cur.fetchall())
 
-    async def reviews(
+    async def select(
         self, model: str = "", since: str = ""
     ) -> list[dict[str, Any]]:
         where = ""
