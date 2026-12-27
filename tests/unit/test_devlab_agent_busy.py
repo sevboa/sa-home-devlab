@@ -5,7 +5,7 @@ import json
 import pytest
 
 from sa_home_devlab import protocol
-from sa_home_devlab.executor.agent_worker import AGENT_STATE_FILE, OUTBOX_FILE
+from sa_home_devlab.executor.agent_state import AGENT_STATE_FILE, OUTBOX_FILE
 from sa_home_devlab.executor.busy import BusyTracker
 from tests.unit import test_devlab_executor_flow as executor_tests
 from tests.unit.support.agent_fakes import ScriptedChatModel
@@ -142,7 +142,7 @@ async def test_undelivered_outbox_holds_until_drained(env, clock):
     assert busy.running_jobs() == []
 
     worker._hub.down = False
-    await worker.drain()
+    await worker._link.drain()
     assert not busy.busy()
     assert await env.status(job_id) == protocol.STATUS_DONE
 

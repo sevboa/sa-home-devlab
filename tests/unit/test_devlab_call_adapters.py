@@ -34,14 +34,11 @@ from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.textmode import FUNCTIONS_HEAD, NO_CODE_TEXT, OBSERVATION, reply_code
 from sa_home_devlab.agent.tools import TOOL_EXECUTE
 from sa_home_devlab.config import DevlabModelConfig, DevlabProfileConfig
+from sa_home_devlab.executor import agent_job_setup
 from sa_home_devlab.executor import agent_worker as agent_worker_module
-from sa_home_devlab.executor.agent_worker import (
-    AgentSettings,
-    AgentWorker,
-    JobRun,
-    ModelUnavailable,
-    _effective_call_adapter,
-)
+from sa_home_devlab.executor.agent_job_setup import ModelUnavailable, effective_call_adapter
+from sa_home_devlab.executor.agent_state import JobRun
+from sa_home_devlab.executor.agent_worker import AgentSettings, AgentWorker
 from sa_home_devlab.executor.routing import CatalogEntry, ModelPassport, resolve_passport
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.models.gateway import Gateway
@@ -504,7 +501,7 @@ def test_catalog_entry_from_hub_call_adapter():
 )
 def test_effective_call_adapter_precedence(profile, passport_adapter, expected):
     passport = ModelPassport(call_adapter=passport_adapter)
-    assert _effective_call_adapter(profile, passport) == expected
+    assert effective_call_adapter(profile, passport) == expected
 
 
 def test_bracket_adapter_parses_bracket_call_after_inline_fence_prose():
@@ -626,10 +623,10 @@ async def test_agent_worker_execute_selects_adapter_and_format_hint(
         settings,
         catalog,
     )
-    worker._make_repo = lambda _run: fake_repo
+    monkeypatch.setattr(agent_job_setup, "make_repo", lambda _run, _push_interval_s: fake_repo)
     worker._warn_closed_tracked = AsyncMock()
-    worker._baseline = AsyncMock(return_value={})
-    worker._rules = AsyncMock(return_value=[])
+    monkeypatch.setattr(agent_job_setup, "baseline", AsyncMock(return_value={}))
+    monkeypatch.setattr(agent_job_setup, "read_rules", AsyncMock(return_value=[]))
 
     run = JobRun(_job(), tmp_path, fake_mirror)
     result = await worker._execute(run)
@@ -649,7 +646,7 @@ async def test_agent_worker_execute_selects_adapter_and_format_hint(
             assert adapter.format_hint("ru") not in system
 
 
-async def test_agent_worker_unknown_call_adapter_fails_before_sandbox(tmp_path):
+async def test_agent_worker_unknown_call_adapter_fails_before_sandbox(tmp_path, monkeypatch):
     sandbox_called = False
 
     def bad_sandbox(_req):
@@ -683,7 +680,7 @@ async def test_agent_worker_unknown_call_adapter_fails_before_sandbox(tmp_path):
         settings,
         catalog,
     )
-    worker._make_repo = lambda _run: fake_repo
+    monkeypatch.setattr(agent_job_setup, "make_repo", lambda _run, _push_interval_s: fake_repo)
     run = JobRun(replace(_job(), params={protocol.PARAM_PROFILE: "coder"}), tmp_path, fake_mirror)
     with pytest.raises(ModelUnavailable, match="bogus"):
         await worker._execute(run)

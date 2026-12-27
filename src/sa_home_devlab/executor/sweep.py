@@ -6,7 +6,7 @@ import shutil
 from collections.abc import Collection, Sequence
 from pathlib import Path
 
-from sa_home_devlab.executor.agent_worker import AGENT_DIR, AGENT_STATE_FILE
+from sa_home_devlab.executor.agent_state import AGENT_DIR, AGENT_STATE_FILE
 from sa_home_devlab.executor.worker import JOBS_DIR
 from sa_home_devlab.executor.wrapper import WrapperClient
 

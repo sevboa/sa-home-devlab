@@ -18,12 +18,10 @@ from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.tools import ToolBox
 from sa_home_devlab.config import DevlabModelConfig, DevlabProfileConfig
-from sa_home_devlab.executor.agent_worker import (
-    AgentSettings,
-    AgentWorker,
-    JobRun,
-    ModelUnavailable,
-)
+from sa_home_devlab.executor import agent_job_setup
+from sa_home_devlab.executor.agent_job_setup import ModelUnavailable
+from sa_home_devlab.executor.agent_state import JobRun
+from sa_home_devlab.executor.agent_worker import AgentSettings, AgentWorker
 from sa_home_devlab.executor.routing import CatalogEntry, ModelPassport, resolve_passport
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.models.gateway import Gateway
@@ -377,7 +375,9 @@ def _job(model: str = "m-custom") -> Job:
     ("include_setting", "missing_key"),
     [(False, "noset/intro"), (True, "noset/setting")],
 )
-async def test_missing_prompt_set_fails_before_sandbox(tmp_path, include_setting, missing_key):
+async def test_missing_prompt_set_fails_before_sandbox(
+    tmp_path, include_setting, missing_key, monkeypatch
+):
     def reader(key: str) -> str:
         if key.endswith(f"{missing_key}.md"):
             raise FileNotFoundError(key)
@@ -422,7 +422,7 @@ async def test_missing_prompt_set_fails_before_sandbox(tmp_path, include_setting
         settings,
         catalog,
     )
-    worker._make_repo = lambda _run: fake_repo
+    monkeypatch.setattr(agent_job_setup, "make_repo", lambda _run, _push_interval_s: fake_repo)
     run = JobRun(_job(), tmp_path, fake_mirror)
     try:
         with pytest.raises(ModelUnavailable, match="noset"):
@@ -480,7 +480,7 @@ async def test_conflicting_gateway_passports_warn_and_pick_first_gateway(tmp_pat
         await store.close()
 
 
-async def test_missing_prompt_set_allowed_in_code_mode(tmp_path):
+async def test_missing_prompt_set_allowed_in_code_mode(tmp_path, monkeypatch):
     class _ReachedSandbox(RuntimeError):
         pass
 
@@ -526,9 +526,9 @@ async def test_missing_prompt_set_allowed_in_code_mode(tmp_path):
         settings,
         catalog,
     )
-    worker._make_repo = lambda _run: fake_repo
+    monkeypatch.setattr(agent_job_setup, "make_repo", lambda _run, _push_interval_s: fake_repo)
     worker._warn_closed_tracked = AsyncMock()
-    worker._baseline = AsyncMock(return_value="base-sha")
+    monkeypatch.setattr(agent_job_setup, "baseline", AsyncMock(return_value="base-sha"))
     job = replace(_job(), params={S.PARAM_PROFILE: "coder"})
     run = JobRun(job, tmp_path, fake_mirror)
     try:

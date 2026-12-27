@@ -14,6 +14,7 @@ from sa_home_devlab.agent.repo import AgentRepo, agent_author
 from sa_home_devlab.agent.script import worker_argv
 from sa_home_devlab.agent.tools import DIFF_EMPTY
 from sa_home_devlab.config import DevlabProfileConfig
+from sa_home_devlab.executor import agent_job_setup, agent_state
 from sa_home_devlab.executor import agent_worker as agent_worker_module
 from sa_home_devlab.executor.mirror import ProjectMirror, remote_url
 from sa_home_devlab.hub import mcp_tools
@@ -248,7 +249,7 @@ async def test_agent_repo_exclude_path_ignores_empty_and_root(tmp_path, empty_pa
 
 
 async def test_prepare_review_diff_preserves_existing_on_resumed_run(env, monkeypatch):
-    worker = make_worker(env, ScriptedChatModel())
+    make_worker(env, ScriptedChatModel())
     job = await env.store.queue.submit(
         CLIENT,
         PROJECT,
@@ -259,12 +260,12 @@ async def test_prepare_review_diff_preserves_existing_on_resumed_run(env, monkey
     )
     root = env.tmp_path / "resume-run"
     root.mkdir()
-    (root / agent_worker_module.DIALOG_FILE).write_text("{}", encoding="utf-8")
+    (root / agent_state.DIALOG_FILE).write_text("{}", encoding="utf-8")
     mirror = make_mirror(env)
-    run = agent_worker_module.JobRun(job, root, mirror)
-    workdir = root / agent_worker_module.WORK_DIR
-    git_dir = root / agent_worker_module.GIT_DIR
-    base_dir = root / agent_worker_module.BASE_DIR
+    run = agent_state.JobRun(job, root, mirror)
+    workdir = root / agent_state.WORK_DIR
+    git_dir = root / agent_state.GIT_DIR
+    base_dir = root / agent_state.BASE_DIR
     repo = AgentRepo(mirror, workdir, git_dir, job.id, agent_author(MODEL))
     rel = f"{protocol.REVIEW_DIFF_DIR}/{job.id}.diff"
     existing = workdir / rel
@@ -277,8 +278,10 @@ async def test_prepare_review_diff_preserves_existing_on_resumed_run(env, monkey
 
     monkeypatch.setattr(mirror, "diff_refs", fail_diff_refs)
     baseline: dict[str, str] = {}
-    resumed = (root / agent_worker_module.DIALOG_FILE).exists()
-    result = await worker._prepare_review_diff(run, repo, base_dir, baseline, resumed=resumed)
+    resumed = (root / agent_state.DIALOG_FILE).exists()
+    result = await agent_job_setup.prepare_review_diff(
+        run, repo, base_dir, baseline, resumed=resumed
+    )
 
     assert result == rel
     assert existing.read_bytes() == preserved

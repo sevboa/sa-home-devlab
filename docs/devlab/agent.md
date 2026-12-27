@@ -103,10 +103,10 @@
   проверка расхождения паспортов между шлюзами.
 - `src/sa_home_devlab/executor/routing.py`: `CatalogEntry`, `ModelPassport` и `resolve_passport`
   пробрасывают `call_adapter` из каталога хаба.
-- `src/sa_home_devlab/executor/agent_worker.py`: `_effective_call_adapter` (для не-`code_mode`
+- `src/sa_home_devlab/executor/agent_job_setup.py`: `effective_call_adapter` (для не-`code_mode`
   всегда `tool`, иначе `profile.call_adapter`, иначе не-дефолтный `call_adapter` модели из
   каталога, иначе устаревший `profile.protocol` как запасной вариант при дефолтном адаптере
-  модели, иначе `tool`) и `_resolve_adapter`, вызываемые до старта песочницы с переводом
+  модели, иначе `tool`) и `resolve_adapter`, вызываемые до старта песочницы с переводом
   неизвестного имени в `ModelUnavailable`; в `AgentSpec` передаются `allow_ask_owner` и
   `call_adapter`; в `code_mode` чат оборачивается в `AdapterChat`, а в `build_system` передаётся
   `call_format` из `adapter.format_hint(spec.prompt_lang)`.

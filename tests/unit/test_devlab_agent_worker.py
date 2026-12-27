@@ -16,16 +16,15 @@ from sa_home_devlab.agent.spend import JobSpend, SpendState
 from sa_home_devlab.agent.trace import StepTrace
 from sa_home_devlab.config import DevlabProfileConfig
 from sa_home_devlab.executor import agent_worker as agent_worker_module
-from sa_home_devlab.executor.agent_worker import (
+from sa_home_devlab.executor.agent_job_setup import limits_for, rules_hint, token_ceiling
+from sa_home_devlab.executor.agent_state import (
     AGENT_DIR,
     AGENT_STATE_FILE,
-    AgentSettings,
     AgentState,
-    AgentWorker,
     ParkedEntry,
     SlotRegistry,
-    rules_hint,
 )
+from sa_home_devlab.executor.agent_worker import AgentSettings, AgentWorker
 from sa_home_devlab.executor.hub import ExecutorHub, HubRequestError
 from sa_home_devlab.executor.routing import CatalogEntry
 from sa_home_devlab.executor.state_io import load_model
@@ -244,7 +243,7 @@ async def test_hub_stopped_job_is_dropped_on_refused_message(env, monkeypatch):
 
     monkeypatch.setattr(worker._hub, "post", refusing_post)
     await env.mcp.call(protocol.TOOL_STOP, id=job_id)
-    await worker.send(job_id, protocol.MSG_STEP_DONE, {protocol.PAYLOAD_TEXT: "шаг"})
+    await worker._link.send(job_id, protocol.MSG_STEP_DONE, {protocol.PAYLOAD_TEXT: "шаг"})
     assert await running
 
     assert await env.status(job_id) == protocol.STATUS_STOPPED
@@ -305,7 +304,7 @@ async def test_outbox_survives_unreachable_hub_and_restart(env):
 
     restarted = make_worker(env, ScriptedChatModel())
     assert [item.kind for item in restarted.pending_messages] == STARTED_DONE
-    await restarted.drain()
+    await restarted._link.drain()
     assert not restarted.pending_messages
     assert await env.status(job_id) == protocol.STATUS_DONE
     assert await env.inbox_kinds() == STARTED_DONE
@@ -401,7 +400,7 @@ async def test_agent_window_comes_from_catalog(env, monkeypatch, entries, expect
     ],
 )
 def test_token_ceiling_by_catalog_entry(entries, expected):
-    assert agent_worker_module.token_ceiling(entries, 1000) == expected
+    assert token_ceiling(entries, 1000) == expected
 
 
 @pytest.mark.parametrize(
@@ -417,7 +416,7 @@ async def test_limits_for_token_ceiling(env, entries, profile, expected):
     worker = make_worker(env, ScriptedChatModel(), limits=AgentLimits(max_tokens=1000))
     spend = JobSpend(SpendState(extensions=2), lambda state: None)
     config = DevlabProfileConfig(max_tokens=profile) if profile else None
-    assert worker._limits_for(spend, entries, config).max_tokens == expected
+    assert limits_for(worker._settings.limits, spend, entries, config).max_tokens == expected
 
 
 @pytest.mark.parametrize(("expect_red", "expected"), [(True, 0), (False, 5)])
@@ -426,7 +425,7 @@ async def test_limits_for_expect_red_turns_off_red_runs_crane(env, expect_red, e
     spend = JobSpend(SpendState(), lambda state: None)
     profile = DevlabProfileConfig(expect_red=expect_red)
     entries = [CatalogEntry(MODEL, "or", "http://o", remote=True, free=True)]
-    assert worker._limits_for(spend, entries, profile).max_red_runs == expected
+    assert limits_for(worker._settings.limits, spend, entries, profile).max_red_runs == expected
 
 
 async def submit_profile(env, profile) -> str:
