@@ -5,15 +5,17 @@ import sys
 
 import pytest
 
-from sa_home_devlab.agent import tools as tools_module
+from sa_home_devlab.agent import tools_script as tools_script_module
 from sa_home_devlab.agent.context import REASONING_FIELD, fold_old_results
 from sa_home_devlab.agent.guard import FinishGuard
-from sa_home_devlab.agent.loop import AgentLimits, AgentLoop
+from sa_home_devlab.agent.loop import AgentLoop
+from sa_home_devlab.agent.loop_state import AgentLimits
 from sa_home_devlab.agent.model import ModelReply, ToolCall
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.script import worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import TOOL_EXECUTE, ToolBox
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE
 from tests.unit.support.agent_fakes import ScriptedChatModel
 
 GREEN_TEST = (sys.executable, "-c", "import sys; sys.exit(0)")
@@ -50,7 +52,9 @@ def call_reply(name, reasoning=None, **arguments):
 @pytest.mark.parametrize("code", ["print(1)", LONG_CODE])
 async def test_trace_execute_step_writes_full_code(tmp_path, monkeypatch, code):
     monkeypatch.setattr(
-        tools_module, "worker_argv", lambda config: worker_argv(config, python=sys.executable)
+        tools_script_module,
+        "worker_argv",
+        lambda config: worker_argv(config, python=sys.executable),
     )
     entries = []
     model = ScriptedChatModel(call_reply(TOOL_EXECUTE, code=code))

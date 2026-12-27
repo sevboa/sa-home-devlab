@@ -2,24 +2,22 @@ import sys
 
 import pytest
 
-from sa_home_devlab.agent import tools as tools_module
+from sa_home_devlab.agent import tools_script as tools_script_module
 from sa_home_devlab.agent.context import fold_old_results
 from sa_home_devlab.agent.notes import AgentNotes
 from sa_home_devlab.agent.prompt import build_system, reminder_for
 from sa_home_devlab.agent.readstate import STYLE_CB_V5, UNCHANGED_NOTE, RepeatLog
 from sa_home_devlab.agent.sandbox import LocalSandbox
-from sa_home_devlab.agent.script import worker_argv
+from sa_home_devlab.agent.script import SCRIPT_OUTPUT_CHARS, worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import (
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE
+from sa_home_devlab.agent.tools_schemas import (
     EXECUTE_DEFINITION,
     EXECUTE_DEFINITION_CB_V5,
     EXECUTE_DEFINITION_EN,
-    SCRIPT_OUTPUT_CHARS,
-    SCRIPT_OUTPUT_MAX_CHARS,
-    TOOL_EXECUTE,
-    ToolBox,
-    script_output_chars,
 )
+from sa_home_devlab.agent.tools_script import SCRIPT_OUTPUT_MAX_CHARS, script_output_chars
 from sa_home_devlab.config import DevlabProfileConfig
 
 SOURCE = "".join(f"line {n}\n" for n in range(1, 101))
@@ -28,7 +26,9 @@ SOURCE = "".join(f"line {n}\n" for n in range(1, 101))
 @pytest.fixture(autouse=True)
 def current_python(monkeypatch):
     monkeypatch.setattr(
-        tools_module, "worker_argv", lambda config: worker_argv(config, python=sys.executable)
+        tools_script_module,
+        "worker_argv",
+        lambda config: worker_argv(config, python=sys.executable),
     )
 
 

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from sa_home_devlab import protocol
 from sa_home_devlab.agent.dialog import ANSWER_PREFIX, Dialog
-from sa_home_devlab.agent.loop import AgentLoop, AgentResult, AgentStatus, Crane
+from sa_home_devlab.agent.loop import AgentLoop
+from sa_home_devlab.agent.loop_state import AgentResult, AgentStatus, Crane
 from sa_home_devlab.executor import agent_worker as agent_worker_module
 from sa_home_devlab.executor.agent_worker import (
     AGENT_DIR,

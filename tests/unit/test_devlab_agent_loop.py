@@ -82,7 +82,7 @@ def test_model_reply_as_message_without_tool_calls():
 
 
 def test_agent_limits_fields():
-    from sa_home_devlab.agent.loop import AgentLimits
+    from sa_home_devlab.agent.loop_state import AgentLimits
 
     limits = AgentLimits(max_steps=5, max_tokens=50000)
     assert limits.max_steps == 5
@@ -90,7 +90,7 @@ def test_agent_limits_fields():
 
 
 def test_agent_status_values():
-    from sa_home_devlab.agent.loop import AgentStatus
+    from sa_home_devlab.agent.loop_state import AgentStatus
 
     assert AgentStatus.FINISHED == "finished"
     assert AgentStatus.ASKED == "asked"
@@ -100,7 +100,7 @@ def test_agent_status_values():
 
 
 def test_crane_values():
-    from sa_home_devlab.agent.loop import Crane
+    from sa_home_devlab.agent.loop_state import Crane
 
     assert Crane.STEPS == "steps"
     assert Crane.TOKENS == "tokens"
@@ -219,7 +219,8 @@ def test_finish_guard_verify_methods_exist():
 
 
 def test_agent_loop_runs_and_reports_status_in_result():
-    from sa_home_devlab.agent.loop import AgentLoop, AgentResult
+    from sa_home_devlab.agent.loop import AgentLoop
+    from sa_home_devlab.agent.loop_state import AgentResult
 
     assert hasattr(AgentLoop, "run")
     assert "status" in AgentResult.__dataclass_fields__
@@ -227,7 +228,8 @@ def test_agent_loop_runs_and_reports_status_in_result():
 
 def test_loop_finish_returns_finished_status(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
-    from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus
+    from sa_home_devlab.agent.loop import AgentLoop
+    from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
@@ -249,7 +251,8 @@ def test_loop_finish_returns_finished_status(tmp_path):
 
 def test_loop_max_steps_crane(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
-    from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus, Crane
+    from sa_home_devlab.agent.loop import AgentLoop
+    from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus, Crane
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
@@ -268,7 +271,8 @@ def test_loop_max_steps_crane(tmp_path):
 
 def test_loop_ask_owner_parks(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
-    from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus
+    from sa_home_devlab.agent.loop import AgentLoop
+    from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
@@ -290,7 +294,8 @@ def test_loop_ask_owner_parks(tmp_path):
 
 def test_loop_model_error_returns_model_failed(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
-    from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus
+    from sa_home_devlab.agent.loop import AgentLoop
+    from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus
     from sa_home_devlab.agent.model import ModelError
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
@@ -314,7 +319,8 @@ def test_loop_model_error_returns_model_failed(tmp_path):
 
 def test_loop_idle_replies_stuck(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
-    from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus
+    from sa_home_devlab.agent.loop import AgentLoop
+    from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
@@ -332,7 +338,8 @@ def test_loop_idle_replies_stuck(tmp_path):
 
 def test_loop_spend_meter_triggers_cost_crane(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
-    from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus, Crane
+    from sa_home_devlab.agent.loop import AgentLoop
+    from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus, Crane
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
@@ -357,7 +364,8 @@ def test_loop_spend_meter_triggers_cost_crane(tmp_path):
 
 def test_loop_park_callback_stops(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
-    from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus, Crane
+    from sa_home_devlab.agent.loop import AgentLoop
+    from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus, Crane
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
@@ -382,7 +390,8 @@ def test_loop_park_callback_stops(tmp_path):
 
 def test_loop_edit_then_finish(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
-    from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus
+    from sa_home_devlab.agent.loop import AgentLoop
+    from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
@@ -410,7 +419,8 @@ def test_loop_edit_then_finish(tmp_path):
 
 def test_loop_tokens_crane(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
-    from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus, Crane
+    from sa_home_devlab.agent.loop import AgentLoop
+    from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus, Crane
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox
@@ -434,7 +444,8 @@ def test_loop_tokens_crane(tmp_path):
 
 def test_loop_tracks_tokens_in_result(tmp_path):
     from sa_home_devlab.agent.guard import FinishGuard
-    from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentStatus
+    from sa_home_devlab.agent.loop import AgentLoop
+    from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
     from sa_home_devlab.agent.tools import ToolBox

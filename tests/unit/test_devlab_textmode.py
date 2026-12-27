@@ -2,9 +2,10 @@ import sys
 
 import pytest
 
-from sa_home_devlab.agent import tools as tools_module
+from sa_home_devlab.agent import tools_script as tools_script_module
 from sa_home_devlab.agent.adapters import AdapterChat, TextCallAdapter
-from sa_home_devlab.agent.loop import CODE_NUDGE_TEXT, AgentLimits, AgentStatus
+from sa_home_devlab.agent.loop import CODE_NUDGE_TEXT
+from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus
 from sa_home_devlab.agent.model import ModelError, ModelReply
 from sa_home_devlab.agent.script import worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
@@ -15,7 +16,7 @@ from sa_home_devlab.agent.textmode import (
     reply_code,
     text_messages,
 )
-from sa_home_devlab.agent.tools import TOOL_EXECUTE
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE
 from tests.unit.support.agent_fakes import ScriptedChatModel
 from tests.unit.test_devlab_agent import GREEN_TEST, make_loop
 
@@ -26,7 +27,7 @@ TOOLS = [{"type": "function", "function": {"name": TOOL_EXECUTE, "description": 
 @pytest.fixture(autouse=True)
 def current_python(monkeypatch):
     monkeypatch.setattr(
-        tools_module,
+        tools_script_module,
         "worker_argv",
         lambda config: worker_argv(config, python=sys.executable),
     )

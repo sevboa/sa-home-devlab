@@ -12,7 +12,8 @@ from sa_home_devlab.agent.context import (
 )
 from sa_home_devlab.agent.dialog import Dialog
 from sa_home_devlab.agent.guard import FinishGuard
-from sa_home_devlab.agent.loop import AgentLoop, AgentStatus
+from sa_home_devlab.agent.loop import AgentLoop
+from sa_home_devlab.agent.loop_state import AgentStatus
 from sa_home_devlab.agent.notes import (
     NOTES_CLOSE,
     NOTES_OPEN,
@@ -22,7 +23,8 @@ from sa_home_devlab.agent.notes import (
 )
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import TOOL_FINISH, ToolBox
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_FINISH
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
 from tests.unit.test_devlab_agent_context import dialog
 from tests.unit.test_devlab_agent_script import Session
@@ -39,7 +41,9 @@ def notes_at(tmp_path, limit=100):
 async def run_in_script(tmp_path, box, code):
     session = Session(tmp_path)
     try:
-        return await session.run(code, on_call=lambda request: box._serve_call(request, None, []))
+        return await session.run(
+            code, on_call=lambda request: box._script._host.serve_call(request, None, [])
+        )
     finally:
         await session.close()
 

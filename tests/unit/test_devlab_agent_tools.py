@@ -213,7 +213,8 @@ def test_sandbox_read_write_bytes(tmp_path):
 def test_toolbox_forbidden_path_raises(tmp_path):
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
-    from sa_home_devlab.agent.tools import ToolBox, ToolError
+    from sa_home_devlab.agent.tools import ToolBox
+    from sa_home_devlab.agent.tools_base import ToolError
 
     sandbox = LocalSandbox(tmp_path)
     box = ToolBox(sandbox, AgentSpec(forbidden_paths=("tests/",)))
@@ -224,7 +225,8 @@ def test_toolbox_forbidden_path_raises(tmp_path):
 def test_toolbox_secret_path_raises(tmp_path):
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
-    from sa_home_devlab.agent.tools import ToolBox, ToolError
+    from sa_home_devlab.agent.tools import ToolBox
+    from sa_home_devlab.agent.tools_base import ToolError
 
     (tmp_path / ".env").write_text("TOKEN=secret\n")
     sandbox = LocalSandbox(tmp_path)
@@ -263,7 +265,7 @@ def test_sandbox_exec_runs_command(tmp_path):
 
 
 def test_toolbox_tool_constants():
-    from sa_home_devlab.agent.tools import (
+    from sa_home_devlab.agent.tools_base import (
         TOOL_ASK_OWNER,
         TOOL_EDIT_FILE,
         TOOL_EXECUTE,
@@ -295,7 +297,8 @@ def test_toolbox_tool_constants():
 def test_toolbox_call_unknown_tool_raises():
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
-    from sa_home_devlab.agent.tools import ToolBox, ToolError
+    from sa_home_devlab.agent.tools import ToolBox
+    from sa_home_devlab.agent.tools_base import ToolError
 
     sandbox = LocalSandbox(Path("."))
     spec = AgentSpec()

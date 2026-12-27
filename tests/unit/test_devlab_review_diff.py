@@ -7,12 +7,12 @@ from typing import Any
 import pytest
 
 from sa_home_devlab import protocol
-from sa_home_devlab.agent import tools as tools_module
+from sa_home_devlab.agent import tools_script as tools_script_module
 from sa_home_devlab.agent.loop import AgentLoop
 from sa_home_devlab.agent.prompt import REVIEW_DIFF_TITLE, build_task
 from sa_home_devlab.agent.repo import AgentRepo, agent_author
 from sa_home_devlab.agent.script import worker_argv
-from sa_home_devlab.agent.tools import DIFF_EMPTY
+from sa_home_devlab.agent.tools_host import DIFF_EMPTY
 from sa_home_devlab.config import DevlabProfileConfig
 from sa_home_devlab.executor import agent_worker as agent_worker_module
 from sa_home_devlab.executor.mirror import ProjectMirror, remote_url
@@ -302,7 +302,9 @@ def test_build_task_includes_review_diff_section():
 
 async def test_agent_worker_review_diff_end_to_end(env, monkeypatch):
     monkeypatch.setattr(
-        tools_module, "worker_argv", lambda config: worker_argv(config, python=sys.executable)
+        tools_script_module,
+        "worker_argv",
+        lambda config: worker_argv(config, python=sys.executable),
     )
     captured: dict[str, Any] = {}
 

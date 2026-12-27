@@ -2,17 +2,14 @@ import sys
 
 import pytest
 
-from sa_home_devlab.agent import tools as tools_module
+from sa_home_devlab.agent import tools_script as tools_script_module
 from sa_home_devlab.agent.readstate import STYLE_CB_V5
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.script import worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import (
-    EXECUTE_DEFINITION_CB_V5,
-    TOOL_EXECUTE,
-    TOOL_SEARCH,
-    ToolBox,
-)
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE, TOOL_SEARCH
+from sa_home_devlab.agent.tools_schemas import EXECUTE_DEFINITION_CB_V5
 
 PYTEST_ARGV = (sys.executable, "-m", "pytest", "-q")
 ASK_DENIED = "ask_owner недоступен профилю тестера: вопрос не отправлен"
@@ -25,7 +22,9 @@ BASE_NOTE_OLD = "упал тест, существовавший до право
 @pytest.fixture(autouse=True)
 def current_python(monkeypatch):
     monkeypatch.setattr(
-        tools_module, "worker_argv", lambda config: worker_argv(config, python=sys.executable)
+        tools_script_module,
+        "worker_argv",
+        lambda config: worker_argv(config, python=sys.executable),
     )
 
 
@@ -117,7 +116,7 @@ async def test_script_config_carries_expect_red(project, monkeypatch):
         seen.append(dict(config))
         return worker_argv(config, python=sys.executable)
 
-    monkeypatch.setattr(tools_module, "worker_argv", capture)
+    monkeypatch.setattr(tools_script_module, "worker_argv", capture)
     box = make_box(project, expect_red=True)
     try:
         await box.call(TOOL_EXECUTE, {"code": "print(1)"})

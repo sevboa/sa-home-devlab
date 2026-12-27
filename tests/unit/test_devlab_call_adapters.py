@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from sa_home_devlab import protocol
 from sa_home_devlab.agent import textmode
-from sa_home_devlab.agent import tools as tools_module
+from sa_home_devlab.agent import tools_script as tools_script_module
 from sa_home_devlab.agent.adapters import (
     CALL_ADAPTERS,
     AdapterChat,
@@ -26,13 +26,13 @@ from sa_home_devlab.agent.adapters import (
     parse_bracket_calls,
     resolve_call_adapter,
 )
-from sa_home_devlab.agent.loop import AgentResult, AgentStatus
+from sa_home_devlab.agent.loop_state import AgentResult, AgentStatus
 from sa_home_devlab.agent.model import ModelReply, ToolCall
 from sa_home_devlab.agent.prompt import build_system
 from sa_home_devlab.agent.script import worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.textmode import FUNCTIONS_HEAD, NO_CODE_TEXT, OBSERVATION, reply_code
-from sa_home_devlab.agent.tools import TOOL_EXECUTE
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE
 from sa_home_devlab.config import DevlabModelConfig, DevlabProfileConfig
 from sa_home_devlab.executor import agent_worker as agent_worker_module
 from sa_home_devlab.executor.agent_worker import (
@@ -56,7 +56,7 @@ TODAY = date(2026, 12, 24)
 @pytest.fixture(autouse=True)
 def current_python(monkeypatch):
     monkeypatch.setattr(
-        tools_module,
+        tools_script_module,
         "worker_argv",
         lambda config: worker_argv(config, python=sys.executable),
     )

@@ -4,10 +4,12 @@ import pytest
 
 from sa_home_devlab.agent.dialog import ANSWER_PREFIX, Dialog
 from sa_home_devlab.agent.guard import FinishGuard
-from sa_home_devlab.agent.loop import AgentLoop, AgentStatus, Crane
+from sa_home_devlab.agent.loop import AgentLoop
+from sa_home_devlab.agent.loop_state import AgentStatus, Crane
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import TOOL_FINISH, ToolBox
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_FINISH
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
 from tests.unit.test_devlab_agent import GREEN_TEST, edit
 

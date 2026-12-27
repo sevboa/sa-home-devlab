@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from sa_home_devlab import protocol as S
-from sa_home_devlab.agent import tools as tools_module
-from sa_home_devlab.agent.loop import AgentStatus
+from sa_home_devlab.agent import tools_script as tools_script_module
+from sa_home_devlab.agent.loop_state import AgentStatus
 from sa_home_devlab.agent.model import ModelReply, ToolCall, _prompt_lang
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.script import (
@@ -20,13 +20,8 @@ from sa_home_devlab.agent.script import (
     worker_argv,
 )
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import (
-    TOOL_ASK_OWNER,
-    TOOL_EXECUTE,
-    TOOL_FINISH,
-    TOOL_SEARCH,
-    ToolBox,
-)
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_ASK_OWNER, TOOL_EXECUTE, TOOL_FINISH, TOOL_SEARCH
 from sa_home_devlab.config import DevlabProfileConfig
 from sa_home_devlab.executor.agent_worker import AgentSettings, AgentWorker, JobRun
 from sa_home_devlab.wire import Job
@@ -51,7 +46,7 @@ MODE_PARAMS = [
 @pytest.fixture
 def current_python(monkeypatch):
     monkeypatch.setattr(
-        tools_module,
+        tools_script_module,
         "worker_argv",
         lambda config: worker_argv(config, python=sys.executable),
     )

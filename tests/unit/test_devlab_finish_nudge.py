@@ -3,23 +3,18 @@ from __future__ import annotations
 import sys
 
 from sa_home_devlab.agent.guard import FinishGuard
-from sa_home_devlab.agent.loop import (
-    FINISH_REJECTED,
-    FINISH_REJECTED_HEAD,
-    AgentLimits,
-    AgentLoop,
-    AgentStatus,
-    Crane,
-)
+from sa_home_devlab.agent.loop import AgentLoop
+from sa_home_devlab.agent.loop_finish import FINISH_REJECTED, FINISH_REJECTED_HEAD
+from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus, Crane
 from sa_home_devlab.agent.markup import task_paths
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import (
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import (
     TOOL_EDIT_FILE,
     TOOL_FINISH,
     TOOL_READ_FILE,
     TOOL_RUN_TESTS,
-    ToolBox,
 )
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
 

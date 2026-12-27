@@ -7,11 +7,13 @@ from aiohttp.test_utils import TestServer
 
 from sa_home_devlab import protocol
 from sa_home_devlab.agent.guard import FinishGuard
-from sa_home_devlab.agent.loop import AgentLimits, AgentLoop
+from sa_home_devlab.agent.loop import AgentLoop
+from sa_home_devlab.agent.loop_state import AgentLimits
 from sa_home_devlab.agent.model import GatewayChat, parse_reply
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import TOOL_FINISH, ToolBox
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_FINISH
 from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor.app import agent_limits
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply

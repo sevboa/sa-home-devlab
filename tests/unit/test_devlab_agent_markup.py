@@ -3,7 +3,7 @@ import sys
 import pytest
 
 from sa_home_devlab.agent import markup as markup_module
-from sa_home_devlab.agent import tools as tools_module
+from sa_home_devlab.agent import tools_script as tools_script_module
 from sa_home_devlab.agent.guard import FinishGuard
 from sa_home_devlab.agent.loop import AgentLoop
 from sa_home_devlab.agent.markup import (
@@ -21,7 +21,8 @@ from sa_home_devlab.agent.prompt import build_system
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.script import worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import TOOL_EXECUTE, TOOL_FINISH, ToolBox
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE, TOOL_FINISH
 from sa_home_devlab.config import DevlabProfileConfig
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
 
@@ -52,7 +53,9 @@ TASK = """Допиши `src/a.py`, ориентир `data/m.json`, катало�
 @pytest.fixture(autouse=True)
 def current_python(monkeypatch):
     monkeypatch.setattr(
-        tools_module, "worker_argv", lambda config: worker_argv(config, python=sys.executable)
+        tools_script_module,
+        "worker_argv",
+        lambda config: worker_argv(config, python=sys.executable),
     )
 
 

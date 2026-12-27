@@ -5,23 +5,14 @@ import sys
 import pytest
 
 from sa_home_devlab.agent.guard import FinishGuard
-from sa_home_devlab.agent.loop import (
-    REPEAT_SKIPPED,
-    UNKNOWN_TOOL_REASON,
-    AgentLimits,
-    AgentLoop,
-    AgentStatus,
-    Crane,
-)
+from sa_home_devlab.agent.loop import AgentLoop
+from sa_home_devlab.agent.loop_cranes import REPEAT_SKIPPED, UNKNOWN_TOOL_REASON
+from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus, Crane
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import (
-    SCRIPT_TOOL_NOTE,
-    TOOL_EXECUTE,
-    TOOL_FINISH,
-    TOOL_LIST_FILES,
-    ToolBox,
-)
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE, TOOL_FINISH, TOOL_LIST_FILES
+from sa_home_devlab.agent.tools_script import SCRIPT_TOOL_NOTE
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
 from tests.unit.support.draft_script import python_patch
 

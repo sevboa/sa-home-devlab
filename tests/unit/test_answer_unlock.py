@@ -6,7 +6,8 @@ from sa_home_node.process import run
 from sa_home_devlab import protocol
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import TOOL_WRITE_FILE, ToolBox, ToolError
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_WRITE_FILE, ToolError
 from sa_home_devlab.hub.repos import init_bare
 from sa_home_devlab.hub.store import HubStore
 
