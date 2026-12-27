@@ -60,7 +60,18 @@ Dataclasses для заданий и сообщений:
 ### `src/sa_home_devlab/executor/agent_worker.py`
 Воркер для заданий типа agent:
 - `AgentSettings`: настройки agent воркера
-- `AgentWorker`: управление agent заданиями
+- `AgentWorker`: управление agent заданиями; делегирует сотрудникам ниже
+
+### Сотрудники `AgentWorker`
+- `src/sa_home_devlab/executor/agent_state.py`: модели состояния (`ParkedEntry`, `AgentState`,
+  `OutboxItem`, `Outbox`), `JobRun`, `SlotRegistry`, `AgentStateStore` (файлы состояния и исходящих),
+  `SpendBook` (расход и фазы заданий)
+- `src/sa_home_devlab/executor/agent_hub_link.py`: `AgentHubLink` (`send`, `drain`, `poll_once`,
+  выгрузка журнала шагов)
+- `src/sa_home_devlab/executor/agent_job_setup.py`: подготовка задания (профиль, роль, лимиты,
+  проверка модели, правила, дифф ревью, зеркало и репозиторий)
+- `src/sa_home_devlab/executor/agent_finish.py`: `JobFinisher` (завершение, парковка, отказ,
+  повторы)
 
 ## Тесты
 

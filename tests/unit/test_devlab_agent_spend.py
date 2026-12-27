@@ -13,7 +13,7 @@ from sa_home_devlab.agent.loop import AgentLimits
 from sa_home_devlab.agent.model import GatewayChat, ModelError, ModelReply, parse_reply
 from sa_home_devlab.agent.prompt import reminder_for, with_flow_reminder
 from sa_home_devlab.agent.spend import JobSpend, SpendState
-from sa_home_devlab.executor.agent_worker import AGENT_STATE_FILE, AgentState
+from sa_home_devlab.executor.agent_state import AGENT_STATE_FILE, AgentState
 from sa_home_devlab.executor.hub import ExecutorHub
 from sa_home_devlab.executor.routing import (
     CatalogEntry,

@@ -223,8 +223,8 @@ MCP отдаёт их на языке `tools_lang` из `resources/tools.<lang>.
 - В `hub/queue.py:HubQueue.submit` непустой `compare_ref` проверяется так же: отвергаются значения,
   начинающиеся с `-`, содержащие `..` или не совпадающие с `BRANCH_TAIL_RE` (ошибка
   `ref_name_invalid`).
-- На стороне исполнителя `executor/agent_worker.py:_prepare_review_diff` материализует
+- На стороне исполнителя `executor/agent_job_setup.py:prepare_review_diff` материализует
   унифицированный дифф относительно базового коммита задания (`compare_ref...<base>`) в
   `<protocol.REVIEW_DIFF_DIR>/<job_id>.diff` (`plans/review/<job_id>.diff`) одновременно в рабочей
   копии и в baseline, добавляет путь в `info/exclude`, чтобы `diff()` оставался пустым и файл диффа
-  никогда не попадал в коммит, и сохраняет его при возобновлении задания (`agent_worker.py`).
+  никогда не попадал в коммит, и сохраняет его при возобновлении задания (`agent_job_setup.py`).

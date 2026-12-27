@@ -16,7 +16,7 @@ from sa_home_devlab.agent.tools import (
     TOOL_RUN_TESTS,
     TOOL_STEP_DONE,
 )
-from sa_home_devlab.executor.agent_worker import AGENT_DIR
+from sa_home_devlab.executor.agent_state import AGENT_DIR
 from tests.unit import test_devlab_executor_flow as executor_tests
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
 from tests.unit.test_devlab_agent import GREEN_TEST, RED_TEST, edit, make_loop

@@ -4,7 +4,7 @@ from sa_home_devlab import protocol
 from sa_home_devlab.agent.dialog import ANSWER_PREFIX, Dialog
 from sa_home_devlab.agent.loop import AgentLoop, AgentResult, AgentStatus, Crane
 from sa_home_devlab.executor import agent_worker as agent_worker_module
-from sa_home_devlab.executor.agent_worker import (
+from sa_home_devlab.executor.agent_state import (
     AGENT_DIR,
     AGENT_STATE_FILE,
     DIALOG_FILE,

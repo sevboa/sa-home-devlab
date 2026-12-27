@@ -7,6 +7,7 @@ import signal
 from sa_home_devlab import protocol
 from sa_home_devlab.agent import sandbox as sandbox_module
 from sa_home_devlab.agent.sandbox import PipeSession
+from sa_home_devlab.executor import agent_finish
 from sa_home_devlab.executor import agent_worker as agent_worker_module
 from tests.unit import test_devlab_executor_flow as executor_tests
 from tests.unit.support.agent_fakes import ScriptedChatModel
@@ -74,7 +75,7 @@ async def test_kill_returns_within_limit_when_process_does_not_exit(monkeypatch)
 
 async def test_park_with_hanging_stop_sends_question_and_waits_owner(env, monkeypatch):
     monkeypatch.setattr(
-        agent_worker_module, "SANDBOX_STOP_TIMEOUT_S", STOP_TIMEOUT_S, raising=False
+        agent_finish, "SANDBOX_STOP_TIMEOUT_S", STOP_TIMEOUT_S, raising=False
     )
     model = ScriptedChatModel(WRITE_DONE, FINISH)
     worker, journal, job_id = await parked_job(env, model, monkeypatch, HungStopSandbox)
@@ -91,7 +92,7 @@ async def test_park_with_hanging_stop_sends_question_and_waits_owner(env, monkey
 
 async def test_park_with_normal_stop_waits_owner_as_before(env, monkeypatch):
     monkeypatch.setattr(
-        agent_worker_module, "SANDBOX_STOP_TIMEOUT_S", STOP_TIMEOUT_S, raising=False
+        agent_finish, "SANDBOX_STOP_TIMEOUT_S", STOP_TIMEOUT_S, raising=False
     )
     model = ScriptedChatModel(WRITE_DONE, FINISH)
     worker, journal, job_id = await parked_job(env, model, monkeypatch, SpySandbox)
