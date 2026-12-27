@@ -6,7 +6,7 @@ from typing import Any
 from aiohttp import web
 
 from sa_home_devlab import protocol
-from sa_home_devlab.hub import mcp_tools
+from sa_home_devlab.hub import mcp_core, mcp_texts, mcp_tools
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.http import (
     ALL_JOBS_CLIENTS_KEY,
@@ -71,7 +71,7 @@ def text_result(text: str, is_error: bool) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 
-async def tools_call(ctx: mcp_tools.Context, params: dict[str, Any], texts: ToolTexts) -> dict[str, Any]:
+async def tools_call(ctx: mcp_core.Context, params: dict[str, Any], texts: ToolTexts) -> dict[str, Any]:
     tool = mcp_tools.TOOLS_BY_NAME.get(params.get("name", ""))
     if tool is None:
         raise RpcError(INVALID_PARAMS, texts.error("no_tool", tool=params.get("name")))
@@ -116,8 +116,8 @@ def resources_read(params: dict[str, Any], texts: ToolTexts) -> dict[str, Any]:
     }
 
 
-async def dispatch(ctx: mcp_tools.Context, method: str, params: dict[str, Any]) -> dict[str, Any]:
-    texts = mcp_tools.tool_texts(ctx.tools_lang)
+async def dispatch(ctx: mcp_core.Context, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    texts = mcp_texts.tool_texts(ctx.tools_lang)
     if method == protocol.MCP_METHOD_INITIALIZE:
         return initialize(params, texts)
     if method == protocol.MCP_METHOD_PING:
@@ -136,7 +136,7 @@ async def dispatch(ctx: mcp_tools.Context, method: str, params: dict[str, Any]) 
 @roles(protocol.ROLE_CLIENT)
 async def mcp_post(request: web.Request) -> web.Response:
     tools_lang = request.app.get(TOOLS_LANG_KEY, DEFAULT_TOOLS_LANG)
-    texts = mcp_tools.tool_texts(tools_lang)
+    texts = mcp_texts.tool_texts(tools_lang)
     try:
         body = json.loads(await request.read())
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -151,7 +151,7 @@ async def mcp_post(request: web.Request) -> web.Response:
     if not isinstance(params, dict):
         return web.json_response(failure(body["id"], INVALID_PARAMS, texts.error("params_not_object")))
     principal = request[PRINCIPAL_KEY]
-    ctx = mcp_tools.Context(
+    ctx = mcp_core.Context(
         request.app[STORE_KEY],
         principal.name,
         request.headers.get("X-Devlab-Session", ""),

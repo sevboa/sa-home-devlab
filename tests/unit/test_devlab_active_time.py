@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from sa_home_devlab import protocol as S
-from sa_home_devlab.hub import mcp_tools
+from sa_home_devlab.hub import mcp_views
 from sa_home_devlab.hub.schema import ADD_ACTIVE_COLUMNS
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.wire import ACTIVE_FIELDS, wire_job
@@ -73,7 +73,7 @@ async def test_running_value_grows(store, clock):
     assert await active(queue, job.id) == 60
     clock.advance(60)
     assert await active(queue, job.id) == 120
-    view = mcp_tools.job_view(await queue.get_job(job.id))
+    view = mcp_views.job_view(await queue.get_job(job.id))
     assert view[S.FIELD_ACTIVE_S] == 120
     assert "active_since" not in view
 

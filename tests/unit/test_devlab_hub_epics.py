@@ -406,21 +406,21 @@ async def test_owner_epic_post_resume_and_stop(store):
 
 
 async def test_mcp_epic_tools_respect_owner_and_status_shows_live(store):
-    from sa_home_devlab.hub import mcp_tools
+    from sa_home_devlab.hub import mcp_core, mcp_epics, mcp_jobs
 
     view = await submit(store)
     job = await claim(store)
     await store.queue.note_live(
         {job.id: {S.FIELD_CONTEXT_TOKENS: 46000, S.FIELD_CONTEXT_LIMIT: 118000, S.FIELD_FOLDS: 2}}
     )
-    status = await mcp_tools.status(mcp_tools.Context(store, CLIENT), job.id)
+    status = await mcp_jobs.status(mcp_core.Context(store, CLIENT), job.id)
     assert status[S.FIELD_CONTEXT_TOKENS] == 46000
     assert status[S.FIELD_FOLDS] == 2
     with pytest.raises(HubError, match="нет"):
-        await mcp_tools.epic_stop(mcp_tools.Context(store, OTHER), view["id"])
-    result = await mcp_tools.epic_stop(mcp_tools.Context(store, CLIENT), view["id"])
+        await mcp_epics.epic_stop(mcp_core.Context(store, OTHER), view["id"])
+    result = await mcp_epics.epic_stop(mcp_core.Context(store, CLIENT), view["id"])
     assert result["status"] == S.EPIC_STOPPED
-    result = await mcp_tools.epic_resume(mcp_tools.Context(store, CLIENT), view["id"])
+    result = await mcp_epics.epic_resume(mcp_core.Context(store, CLIENT), view["id"])
     assert result["status"] == S.EPIC_RUNNING
 
 
@@ -589,13 +589,13 @@ async def test_developer_gets_red_tests_only_of_testers_it_depends_on(store):
 
 
 async def test_delete_stops_live_job_and_removes_epic_and_branch(store):
-    from sa_home_devlab.hub import mcp_tools, repos
+    from sa_home_devlab.hub import mcp_core, mcp_epics, repos
 
     view = await submit(store)
     job = await claim(store)
     with pytest.raises(HubError, match="нет"):
-        await mcp_tools.epic_delete(mcp_tools.Context(store, OTHER), view["id"])
-    result = await mcp_tools.epic_delete(mcp_tools.Context(store, CLIENT), view["id"])
+        await mcp_epics.epic_delete(mcp_core.Context(store, OTHER), view["id"])
+    result = await mcp_epics.epic_delete(mcp_core.Context(store, CLIENT), view["id"])
     assert result == {S.FIELD_ID: view["id"], S.FIELD_STATUS: S.EPIC_DELETED}
     assert (await store.queue.get_job(job.id)).status == S.STATUS_STOPPED
     assert not await repos.branch_exists(store.git_root, PROJECT, view["branch"])
@@ -606,14 +606,14 @@ async def test_delete_stops_live_job_and_removes_epic_and_branch(store):
 
 
 async def test_submit_with_replaces_deletes_old_epic_only_after_new_one_is_accepted(store):
-    from sa_home_devlab.hub import mcp_tools
+    from sa_home_devlab.hub import mcp_core, mcp_epics
 
     old = await submit(store)
-    ctx = mcp_tools.Context(store, CLIENT)
+    ctx = mcp_core.Context(store, CLIENT)
     with pytest.raises(HubError, match="план отклонён"):
-        await mcp_tools.epic_submit(ctx, PROJECT, BASE, plan(1) * 2, replaces=old["id"])
+        await mcp_epics.epic_submit(ctx, PROJECT, BASE, plan(1) * 2, replaces=old["id"])
     assert (await store.epics.view(CLIENT, old["id"]))["id"] == old["id"]
-    new = (await mcp_tools.epic_submit(ctx, PROJECT, BASE, plan(2), replaces=old["id"]))["epic"]
+    new = (await mcp_epics.epic_submit(ctx, PROJECT, BASE, plan(2), replaces=old["id"]))["epic"]
     assert new["id"] != old["id"]
     with pytest.raises(HubError, match="нет"):
         await store.epics.view(CLIENT, old["id"])

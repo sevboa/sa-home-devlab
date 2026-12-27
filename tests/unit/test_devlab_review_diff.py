@@ -16,7 +16,7 @@ from sa_home_devlab.agent.tools import DIFF_EMPTY
 from sa_home_devlab.config import DevlabProfileConfig
 from sa_home_devlab.executor import agent_worker as agent_worker_module
 from sa_home_devlab.executor.mirror import ProjectMirror, remote_url
-from sa_home_devlab.hub import mcp_tools
+from sa_home_devlab.hub import mcp_core, mcp_jobs
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.tool_texts import TOOLS_LANGS, load_catalog
 from tests.unit.support import hub_env
@@ -157,9 +157,9 @@ async def test_mcp_submit_omits_empty_compare_ref(env, compare_ref):
 @pytest.mark.parametrize("bad_ref", ["-bad", "a..b", "bad~1", "bad ref"])
 async def test_mcp_submit_rejects_invalid_compare_ref(env, bad_ref):
     await push_review_refs(env)
-    ctx = mcp_tools.Context(env.store, CLIENT)
+    ctx = mcp_core.Context(env.store, CLIENT)
     with pytest.raises(HubError) as exc_info:
-        await mcp_tools.submit(
+        await mcp_jobs.submit(
             ctx,
             project=PROJECT,
             model=MODEL,
@@ -173,9 +173,9 @@ async def test_mcp_submit_rejects_invalid_compare_ref(env, bad_ref):
 
 async def test_mcp_submit_rejects_missing_compare_ref(env):
     await push_review_refs(env)
-    ctx = mcp_tools.Context(env.store, CLIENT)
+    ctx = mcp_core.Context(env.store, CLIENT)
     with pytest.raises(HubError) as exc_info:
-        await mcp_tools.submit(
+        await mcp_jobs.submit(
             ctx,
             project=PROJECT,
             model=MODEL,
@@ -193,9 +193,9 @@ async def test_mcp_submit_rejects_tag_compare_ref(env):
     sha = run_git(work, "rev-parse", "HEAD").stdout.strip()
     bare = env.store.git_root / f"{PROJECT}.git"
     assert run_git(bare, "update-ref", "refs/tags/v1.0.0", sha).returncode == 0
-    ctx = mcp_tools.Context(env.store, CLIENT)
+    ctx = mcp_core.Context(env.store, CLIENT)
     with pytest.raises(HubError) as exc_info:
-        await mcp_tools.submit(
+        await mcp_jobs.submit(
             ctx,
             project=PROJECT,
             model=MODEL,

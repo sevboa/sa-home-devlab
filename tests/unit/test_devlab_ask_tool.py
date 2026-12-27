@@ -10,7 +10,7 @@ from sa_home_node.process import run
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import http, mcp_http, mcp_tools
-from sa_home_devlab.hub.mcp_tools import tool_texts
+from sa_home_devlab.hub.mcp_texts import tool_texts
 from sa_home_devlab.hub.store import HubStore
 
 LOOPBACK = "127.0.0.1"
