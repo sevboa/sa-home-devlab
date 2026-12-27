@@ -46,7 +46,7 @@ async def _run(ctx: CtlContext, args: argparse.Namespace) -> int:
     if args.devlab_command == "wait":
         return snapshot.wait_command(
             settings,
-            args.devlab_names[0] if args.devlab_names else "",
+            args.devlab_names,
             interval=args.interval if args.interval is not None else WAIT_INTERVAL_S,
             timeout=args.timeout,
         )
