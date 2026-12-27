@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from sa_home_devlab import protocol
 from sa_home_devlab.snapshot import HubUnavailable, SnapshotError
 
 HUB_URL = "http://hub.local:8720"
@@ -536,3 +538,230 @@ async def test_ctl_wait_passes_all_ids_to_wait_command():
     assert code == 0
     (settings, job_ids) = mock_wait.call_args[0]
     assert job_ids == ["job-1", "job-2"]
+
+
+def inbox_page(count: int, first_seq: int, read: bool) -> dict[str, Any]:
+    messages = [
+        {
+            "seq": first_seq + offset,
+            "job_id": "job-1",
+            "kind": "done",
+            "payload": {"result": "ok"},
+            "read": read,
+        }
+        for offset in range(count)
+    ]
+    return {"messages": messages, "cursor": first_seq + count - 1}
+
+
+def test_watch_without_ids_acks_last_printed_seq_across_pages(capsys, token_file):
+    from sa_home_devlab.snapshot import WATCH_PAGE, watch_command
+
+    pages = [inbox_page(WATCH_PAGE, 1, read=False), inbox_page(3, WATCH_PAGE + 1, read=True)]
+    acks: list[dict[str, Any]] = []
+    calls = {"n": 0}
+
+    def fake_call(url, token, tool_name, arguments):
+        if tool_name == protocol.TOOL_ACK:
+            acks.append(arguments)
+            return {"ok": True}
+        calls["n"] += 1
+        if calls["n"] <= len(pages):
+            return pages[calls["n"] - 1]
+        return {"messages": [], "cursor": WATCH_PAGE + 3}
+
+    clock = SteadyClock()
+    code = watch_command(
+        FakeSettings(),
+        interval=10.0,
+        timeout=60.0,
+        kinds=None,
+        jobs=None,
+        token_path=token_file,
+        call=fake_call,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    printed_seqs = [line["seq"] for line in wait_lines(captured)]
+    assert printed_seqs == list(range(1, WATCH_PAGE + 1))
+    assert acks and acks[-1]["upto"] == WATCH_PAGE
+
+
+def test_watch_with_ids_does_not_ack(capsys, token_file):
+    from sa_home_devlab.snapshot import WATCH_PAGE, watch_command
+
+    pages = [inbox_page(WATCH_PAGE, 1, read=False), inbox_page(3, WATCH_PAGE + 1, read=True)]
+    acks: list[dict[str, Any]] = []
+    calls = {"n": 0}
+
+    def fake_call(url, token, tool_name, arguments):
+        if tool_name == protocol.TOOL_ACK:
+            acks.append(arguments)
+            return {"ok": True}
+        calls["n"] += 1
+        if calls["n"] <= len(pages):
+            return pages[calls["n"] - 1]
+        return {"messages": [], "cursor": WATCH_PAGE + 3}
+
+    clock = SteadyClock()
+    code = watch_command(
+        FakeSettings(),
+        interval=10.0,
+        timeout=60.0,
+        kinds=None,
+        jobs=["job-1"],
+        token_path=token_file,
+        call=fake_call,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    assert code == 0
+    assert acks == []
+
+
+def test_watch_next_page_without_sleep_after_full_page(capsys, token_file):
+    from sa_home_devlab.snapshot import WATCH_PAGE, watch_command
+
+    events: list[tuple[str, dict[str, Any]]] = []
+    calls = {"n": 0}
+
+    def fake_call(url, token, tool_name, arguments):
+        if tool_name == protocol.TOOL_ACK:
+            events.append(("ack", arguments))
+            return {"ok": True}
+        calls["n"] += 1
+        events.append(("inbox", arguments))
+        if calls["n"] == 1:
+            return inbox_page(WATCH_PAGE, 1, read=False)
+        if calls["n"] == 2:
+            return inbox_page(1, WATCH_PAGE + 1, read=False)
+        return {"messages": [], "cursor": WATCH_PAGE + 1}
+
+    def fake_sleep(seconds):
+        events.append(("sleep", {"seconds": seconds}))
+        clock.sleep(seconds)
+
+    clock = SteadyClock()
+    code = watch_command(
+        FakeSettings(),
+        interval=10.0,
+        timeout=60.0,
+        kinds=None,
+        jobs=None,
+        token_path=token_file,
+        call=fake_call,
+        sleep=fake_sleep,
+        clock=clock,
+    )
+    assert code == 0
+    assert events[0] == ("inbox", {"since": 0, "unread": False, "limit": WATCH_PAGE})
+    assert events[1] == ("inbox", {"since": WATCH_PAGE, "unread": False, "limit": WATCH_PAGE})
+
+
+def test_watch_timeout_during_paging_exits_with_zero(capsys, token_file):
+    from sa_home_devlab.snapshot import WATCH_PAGE, watch_command
+
+    calls = {"n": 0}
+
+    def fake_call(url, token, tool_name, arguments):
+        calls["n"] += 1
+        return inbox_page(WATCH_PAGE, (calls["n"] - 1) * WATCH_PAGE + 1, read=False)
+
+    def clock():
+        return calls["n"] * 10.0
+
+    code = watch_command(
+        FakeSettings(),
+        interval=10.0,
+        timeout=30.0,
+        kinds=None,
+        jobs=None,
+        token_path=token_file,
+        call=fake_call,
+        sleep=lambda seconds: None,
+        clock=clock,
+    )
+    assert code == 0
+    assert calls["n"] <= 6
+
+
+class PagingClock:
+    def __init__(self, start: float = 0.0) -> None:
+        self.now = start
+
+    def tick(self, seconds: float) -> None:
+        self.now += seconds
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_watch_last_sleep_not_longer_than_timeout_remainder(capsys, token_file):
+    from sa_home_devlab.snapshot import watch_command
+
+    clock = PagingClock()
+    sleeps: list[tuple[float, float]] = []
+
+    def fake_call(url, token, tool_name, arguments):
+        clock.tick(5.0)
+        return {"messages": [], "cursor": 0}
+
+    def fake_sleep(seconds):
+        sleeps.append((clock.now, seconds))
+        clock.tick(seconds)
+
+    code = watch_command(
+        FakeSettings(),
+        interval=10.0,
+        timeout=25.0,
+        kinds=None,
+        jobs=None,
+        token_path=token_file,
+        call=fake_call,
+        sleep=fake_sleep,
+        clock=clock,
+    )
+    assert code == 0
+    assert sleeps and all(
+        seconds <= min(10.0, 25.0 - before) for before, seconds in sleeps
+    )
+    assert sleeps[-1][1] == 25.0 - sleeps[-1][0]
+
+
+def test_watch_repeated_job_ids_do_not_duplicate_queries_or_lines(capsys, token_file):
+    from sa_home_devlab.snapshot import watch_command
+
+    queries: list[dict[str, Any]] = []
+    seq_by_job = {"job-1": 11, "job-2": 22}
+
+    def fake_call(url, token, tool_name, arguments):
+        queries.append(arguments)
+        job_id = arguments.get(protocol.FIELD_JOB_ID)
+        seq = seq_by_job[job_id]
+        message = {
+            "seq": seq,
+            "job_id": job_id,
+            "kind": "done",
+            "payload": {"result": "ok"},
+            "read": False,
+        }
+        return {"messages": [message], "cursor": seq}
+
+    clock = SteadyClock()
+    code = watch_command(
+        FakeSettings(),
+        interval=5.0,
+        timeout=20.0,
+        kinds=None,
+        jobs=["job-1", "job-1", "job-2"],
+        token_path=token_file,
+        call=fake_call,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    assert code == 0
+    assert [query.get(protocol.FIELD_JOB_ID) for query in queries][:2] == ["job-1", "job-2"]
+    printed = wait_lines(capsys.readouterr())
+    assert [line["job_id"] for line in printed][:2] == ["job-1", "job-2"]
