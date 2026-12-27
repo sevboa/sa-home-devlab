@@ -168,8 +168,8 @@ async def test_full_path_to_agent_branch(env):
     assert await tracked_files(env, agent_sha) == sorted(BASE_FILES)
     assert "правило-один" in model.seen[0][0]["content"]
     assert model.seen[0][1]["content"] == TASK_TEXT
-    assert (await env.store.queue.get_job(job_id)).tokens == 220
-    done = await env.store.queue.last_message(job_id, protocol.MSG_DONE)
+    assert (await env.store.queue.lookup.get_job(job_id)).tokens == 220
+    done = await env.store.queue.lookup.last_message(job_id, protocol.MSG_DONE)
     assert done.payload[protocol.PAYLOAD_SUMMARY] == "сделано"
     assert not (env.tmp_path / "exec" / AGENT_DIR / job_id).exists()
     assert load_model(AgentState, env.tmp_path / "exec" / AGENT_STATE_FILE).job is None
@@ -318,7 +318,7 @@ async def test_model_failure_requeues_job_and_keeps_wip(env):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_QUEUED
-    requeued = await env.store.queue.last_message(job_id, protocol.MSG_REQUEUE)
+    requeued = await env.store.queue.lookup.last_message(job_id, protocol.MSG_REQUEUE)
     assert "шлюз лёг" in requeued.payload[protocol.PAYLOAD_TEXT]
     assert await hub_branch(env, wip_of(job_id))
 
@@ -336,7 +336,7 @@ async def test_non_model_failure_still_fails_job(env, monkeypatch):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_FAILED
-    failed = await env.store.queue.last_message(job_id, protocol.MSG_FAILED)
+    failed = await env.store.queue.lookup.last_message(job_id, protocol.MSG_FAILED)
     assert "застрял" in failed.payload[protocol.PAYLOAD_TEXT]
 
 
@@ -612,7 +612,7 @@ async def test_missing_intro_or_reminder_file_fails_job(env, field):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_FAILED
-    failed = await env.store.queue.last_message(job_id, protocol.MSG_FAILED)
+    failed = await env.store.queue.lookup.last_message(job_id, protocol.MSG_FAILED)
     assert "missing-text.md" in failed.payload[protocol.PAYLOAD_TEXT]
     assert not model.seen
 
@@ -625,7 +625,7 @@ async def test_unreadable_profile_role_fails_job_with_profile_name(env):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_FAILED
-    failed = await env.store.queue.last_message(job_id, protocol.MSG_FAILED)
+    failed = await env.store.queue.lookup.last_message(job_id, protocol.MSG_FAILED)
     assert "custom" in failed.payload[protocol.PAYLOAD_TEXT]
     assert "missing-role.md" in failed.payload[protocol.PAYLOAD_TEXT]
     assert not model.seen
@@ -641,7 +641,7 @@ async def test_held_jobs_are_parked_ones(env):
 
 async def test_held_jobs_include_resumed_job(env):
     await submit(env)
-    job = await env.store.queue.claim("pc", [MODEL], [protocol.JOB_KIND_AGENT])
+    job = await env.store.queue.dispatch.claim("pc", [MODEL], [protocol.JOB_KIND_AGENT])
     state = AgentState(job=asdict(job), parked={"p-1": ParkedEntry(job={})})
     path = env.tmp_path / "exec" / AGENT_STATE_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -667,7 +667,7 @@ async def test_huge_rules_file_fails_before_model_with_its_name(env):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_FAILED
-    failed = await env.store.queue.last_message(job_id, protocol.MSG_FAILED)
+    failed = await env.store.queue.lookup.last_message(job_id, protocol.MSG_FAILED)
     assert "RULES.md" in failed.payload[protocol.PAYLOAD_TEXT]
     assert not model.seen
 
@@ -764,7 +764,7 @@ async def test_repeat_crane_does_not_extend_budget_and_resumes_cleanly(env):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_WAITING_OWNER
-    question = await env.store.queue.last_message(job_id, protocol.MSG_QUESTION)
+    question = await env.store.queue.lookup.last_message(job_id, protocol.MSG_QUESTION)
     assert "модель повторяет read_file out.txt" in question.payload[protocol.PAYLOAD_TEXT]
     state = load_model(AgentState, env.tmp_path / "exec" / AGENT_STATE_FILE)
     assert state.spend[job_id].extensions == 0

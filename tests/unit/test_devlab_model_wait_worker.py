@@ -84,13 +84,13 @@ async def test_agent_worker_signals_model_wait_to_hub(env):
         await entered.wait()
 
         await worker.beat()
-        views = await env.store.queue.live_views([job_id])
+        views = await env.store.queue.observation.live_views([job_id])
         assert views[job_id][protocol.FIELD_PHASE] == protocol.PHASE_MODEL_WAIT
 
         release.set()
         await left.wait()
         await worker.beat()
-        views = await env.store.queue.live_views([job_id])
+        views = await env.store.queue.observation.live_views([job_id])
         assert protocol.FIELD_PHASE not in views[job_id]
 
         assert await running

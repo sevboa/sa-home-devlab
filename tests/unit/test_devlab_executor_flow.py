@@ -99,10 +99,10 @@ class Env:
         )
 
     async def status(self, job_id: str) -> str:
-        return (await self.store.queue.get_job(job_id)).status
+        return (await self.store.queue.lookup.get_job(job_id)).status
 
     async def inbox_kinds(self) -> list[str]:
-        return [message.kind for message in await self.store.queue.inbox(CLIENT)]
+        return [message.kind for message in await self.store.queue.inbox.inbox(CLIENT)]
 
 
 @pytest.fixture
@@ -204,7 +204,7 @@ async def test_junit_and_job_overrides(env):
 
     (request,) = runner.requests
     assert request.argv == ("pytest", "-q", "-k", "x", f"--junitxml={JUNIT_FILE}")
-    message = await env.store.queue.last_message(job_id, protocol.MSG_TEST_DONE)
+    message = await env.store.queue.lookup.last_message(job_id, protocol.MSG_TEST_DONE)
     payload = message.payload
     assert payload[protocol.PAYLOAD_EXIT_CODE] == 1
     assert payload[protocol.PAYLOAD_SUMMARY][protocol.SUMMARY_FAILED] == 1
@@ -222,7 +222,7 @@ async def test_timeout_is_reported_as_exit_124(env):
     job_id = await env.submit(ref)
     worker = env.worker(FakeTestRunner(output=b"slow", exit_code=-9, timed_out=True))
     assert await worker.claim_once()
-    payload = (await env.store.queue.last_message(job_id, protocol.MSG_TEST_DONE)).payload
+    payload = (await env.store.queue.lookup.last_message(job_id, protocol.MSG_TEST_DONE)).payload
     assert payload[protocol.PAYLOAD_EXIT_CODE] == TIMEOUT_EXIT_CODE
     assert payload[protocol.PAYLOAD_TAIL].endswith("slow")
 
@@ -251,7 +251,7 @@ async def test_executor_errors_become_failed_and_loop_survives(env, spec, error,
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_FAILED
-    failed = await env.store.queue.last_message(job_id, protocol.MSG_FAILED)
+    failed = await env.store.queue.lookup.last_message(job_id, protocol.MSG_FAILED)
     assert expected in failed.payload[protocol.PAYLOAD_TEXT]
     assert not await repos.branch_exists(env.store.git_root, PROJECT, ref)
 
@@ -395,7 +395,7 @@ async def test_restart_after_limit_fails_job_and_drops_branch(env):
     for _ in range(protocol.TEST_MAX_REQUEUES):
         await env.worker(FakeTestRunner()).recover()
         assert await env.status(job_id) == protocol.STATUS_QUEUED
-        await env.store.queue.claim("pc", [], [protocol.JOB_KIND_TEST])
+        await env.store.queue.dispatch.claim("pc", [], [protocol.JOB_KIND_TEST])
         state_path.write_text(state)
     await env.worker(FakeTestRunner()).recover()
     assert await env.status(job_id) == protocol.STATUS_FAILED

@@ -48,7 +48,7 @@ async def claim(request: web.Request) -> web.Response:
         local = local_models(catalog)
         models = [m for m in models if m not in local]
         live_models = [m for m in live_models or [] if m not in local]
-    job = await store.queue.claim(
+    job = await store.queue.dispatch.claim(
         request[PRINCIPAL_KEY].name,
         models,
         kinds,
@@ -77,7 +77,7 @@ async def upload_log(request: web.Request) -> web.Response:
     store = request.app[STORE_KEY]
     job_id = request.headers.get(protocol.HEADER_JOB, "")
     name = joblogs.check_name(request.query.get(protocol.FIELD_NAME, ""))
-    job = await store.queue.get_job(job_id)
+    job = await store.queue.lookup.get_job(job_id)
     allowed = (
         protocol.AGENT_LOG_FILES if job.kind == protocol.JOB_KIND_AGENT else protocol.TEST_LOG_FILES
     )
@@ -110,7 +110,7 @@ async def poll(request: web.Request) -> web.Response:
     since = body.get(protocol.FIELD_SINCE, 0)
     if isinstance(since, bool) or not isinstance(since, int) or since < 0:
         raise HubError("poll: since — неотрицательное целое")
-    messages = await request.app[STORE_KEY].queue.poll(
+    messages = await request.app[STORE_KEY].queue.inbox.poll(
         since=since, executor=request[PRINCIPAL_KEY].name
     )
     cursor = messages[-1].seq if messages else since
@@ -136,14 +136,14 @@ async def heartbeat(request: web.Request) -> web.Response:
     await store.heartbeat(principal, body)
     reply: dict[str, Any] = {protocol.FIELD_OK: True}
     if principal.role == protocol.ROLE_EXECUTOR:
-        await store.queue.note_progress(body.get(protocol.FIELD_PROGRESS))
-        await store.queue.note_live(body.get(protocol.FIELD_LIVE))
-        reply[protocol.FIELD_QUEUED] = await store.queue.queued_count()
+        await store.queue.observation.note_progress(body.get(protocol.FIELD_PROGRESS))
+        await store.queue.observation.note_live(body.get(protocol.FIELD_LIVE))
+        reply[protocol.FIELD_QUEUED] = await store.queue.dispatch.queued_count()
         state = await silence_state(request.app)
         reply[protocol.FIELD_SILENCE] = state and {
             protocol.FIELD_SILENCE_UNTIL: state.until and state.until.isoformat()
         }
-        reply[protocol.FIELD_LOCAL_DEMAND] = state is None and await store.queue.local_demand(
+        reply[protocol.FIELD_LOCAL_DEMAND] = state is None and await store.queue.dispatch.local_demand(
             local_models(await store.models())
         )
     elif principal.role == protocol.ROLE_GATEWAY:

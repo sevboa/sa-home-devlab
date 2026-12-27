@@ -136,7 +136,7 @@ async def test_mcp_submit_persists_valid_compare_ref(env):
     )
     job_id = data["job"]["id"]
     assert data["job"]["params"][protocol.PARAM_COMPARE_REF] == BEFORE
-    assert (await env.store.queue.get_job(job_id)).params[protocol.PARAM_COMPARE_REF] == BEFORE
+    assert (await env.store.queue.lookup.get_job(job_id)).params[protocol.PARAM_COMPARE_REF] == BEFORE
 
 
 @pytest.mark.parametrize("compare_ref", ["", "   "])

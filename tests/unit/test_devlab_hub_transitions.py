@@ -57,7 +57,7 @@ async def _seed_job(
     active_seconds: float = 0.0,
     active_since: str | None = None,
 ) -> Job:
-    await store.queue.add_project("demo")
+    await store.queue.projects.add_project("demo")
     await store._db.conn.execute(
         "INSERT INTO jobs (id, kind, project, client, model, task, base_branch, priority,"
         " status, executor, created, started, finished, tokens, cost_usd, params,"
@@ -67,7 +67,7 @@ async def _seed_job(
         (status, executor, T0.isoformat(), started, finished, active_seconds, active_since),
     )
     await store._db.conn.commit()
-    return await store.queue.get_job("job001")
+    return await store.queue.lookup.get_job("job001")
 
 
 @pytest.mark.parametrize("source", S.STATUSES)
@@ -90,7 +90,7 @@ async def test_transition_matrix_matches_protocol(tmp_path, source, target):
             check_transition(job, target)
             await transition_job(store._db.conn, seeded, target, now=T0 + timedelta(seconds=10))
             await store._db.conn.commit()
-            assert (await store.queue.get_job("job001")).status == target
+            assert (await store.queue.lookup.get_job("job001")).status == target
         else:
             with pytest.raises(TransitionRefused) as info:
                 check_transition(job, target)
@@ -98,7 +98,7 @@ async def test_transition_matrix_matches_protocol(tmp_path, source, target):
             with pytest.raises(TransitionRefused) as info2:
                 await transition_job(store._db.conn, seeded, target, now=T0 + timedelta(seconds=10))
             assert info2.value.status == source
-            assert (await store.queue.get_job("job001")).status == source
+            assert (await store.queue.lookup.get_job("job001")).status == source
     finally:
         await store.close()
 
@@ -130,7 +130,7 @@ async def test_running_to_queued_requires_allow_requeue(tmp_path):
             allow_requeue=True,
         )
         await store._db.conn.commit()
-        updated = await store.queue.get_job("job001")
+        updated = await store.queue.lookup.get_job("job001")
         assert updated.status == S.STATUS_QUEUED
         assert updated.executor is None
         assert updated.finished is None
@@ -171,17 +171,17 @@ async def test_set_started_preserves_first_timestamp(tmp_path):
         await transition_job(
             store._db.conn, job, S.STATUS_RUNNING, now=t1, executor="ex1", set_started=True
         )
-        job = await store.queue.get_job("job001")
+        job = await store.queue.lookup.get_job("job001")
         assert job.started == t1.isoformat()
         await transition_job(store._db.conn, job, S.STATUS_DONE, now=t2)
-        job = await store.queue.get_job("job001")
+        job = await store.queue.lookup.get_job("job001")
         await transition_job(store._db.conn, job, S.STATUS_QUEUED, now=t3)
-        job = await store.queue.get_job("job001")
+        job = await store.queue.lookup.get_job("job001")
         await transition_job(
             store._db.conn, job, S.STATUS_RUNNING, now=t4, executor="ex2", set_started=True
         )
         await store._db.conn.commit()
-        final = await store.queue.get_job("job001")
+        final = await store.queue.lookup.get_job("job001")
         assert final.started == t1.isoformat()
         assert final.executor == "ex2"
     finally:
@@ -220,7 +220,7 @@ async def test_finished_set_only_for_terminal_targets(tmp_path, source, target):
         seeded = await _seed_job(store, status=source)
         await transition_job(store._db.conn, seeded, target, now=moment)
         await store._db.conn.commit()
-        updated = await store.queue.get_job("job001")
+        updated = await store.queue.lookup.get_job("job001")
         expected = moment.isoformat() if target in S.TERMINAL_STATUSES else None
         assert updated.finished == expected
     finally:

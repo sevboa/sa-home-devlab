@@ -36,7 +36,7 @@ class ExecutorWaker:
         self._silence = silence
 
     async def step(self) -> str | None:
-        if not await self._store.queue.pending_work():
+        if not await self._store.queue.dispatch.pending_work():
             return None
         if await self._store.executor_alive():
             return None

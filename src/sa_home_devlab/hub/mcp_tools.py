@@ -11,7 +11,7 @@ from typing import Any
 from sa_home_devlab import protocol, task_template
 from sa_home_devlab.hub import joblogs, repos
 from sa_home_devlab.hub.errors import HubError
-from sa_home_devlab.hub.queue import BRANCH_TAIL_RE
+from sa_home_devlab.hub.queue_jobs import BRANCH_TAIL_RE
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.hub.task_parts import (
     CHECK_EXIT_HINT,
@@ -167,7 +167,7 @@ async def project_add(ctx: Context, name: str) -> Any:
 
 
 async def projects(ctx: Context) -> Any:
-    return await ctx.store.queue.projects()
+    return await ctx.store.queue.projects.projects()
 
 
 async def submit(
@@ -203,7 +203,7 @@ async def submit(
         raise HubError("base_required", project=project)
     if (
         base_branch
-        and await ctx.store.queue.has_project(project)
+        and await ctx.store.queue.projects.has_project(project)
         and not await repos.branch_exists(ctx.store.git_root, project, base_branch)
     ):
         raise HubError(
@@ -217,7 +217,7 @@ async def submit(
         if ".." in compare_ref:
             raise HubError("ref_name_invalid", field="compare_ref", ref=compare_ref)
         check_ref_name(compare_ref, "compare_ref")
-        if await ctx.store.queue.has_project(project) and not await repos.branch_exists(
+        if await ctx.store.queue.projects.has_project(project) and not await repos.branch_exists(
             ctx.store.git_root, project, compare_ref
         ):
             raise HubError("ref_missing", field="compare_ref", ref=compare_ref)
@@ -232,7 +232,7 @@ async def submit(
         ready = file in listing or name in {PurePosixPath(p).name for p in listing}
         if not ready:
             for dep in deps:
-                job = await ctx.store.queue.get_job(dep)
+                job = await ctx.store.queue.lookup.get_job(dep)
                 if job.params.get(protocol.PARAM_PROFILE, protocol.DEFAULT_PROFILE) != (
                     protocol.PROFILE_TESTER
                 ):
@@ -313,9 +313,9 @@ async def epic_delete(ctx: Context, id: str) -> Any:
 
 async def test_outcome(ctx: Context, job: Any) -> Any:
     if job.status == protocol.STATUS_DONE:
-        message = await ctx.store.queue.last_message(job.id, protocol.MSG_TEST_DONE)
+        message = await ctx.store.queue.lookup.last_message(job.id, protocol.MSG_TEST_DONE)
     elif job.status in protocol.TERMINAL_STATUSES:
-        message = await ctx.store.queue.last_message(job.id, job.status)
+        message = await ctx.store.queue.lookup.last_message(job.id, job.status)
     else:
         message = None
     return message.payload if message else None
@@ -335,7 +335,7 @@ async def test(
         raise HubError("wait_range", limit=protocol.TEST_WAIT_MAX_S)
     if (
         not depends_on
-        and await ctx.store.queue.has_project(project)
+        and await ctx.store.queue.projects.has_project(project)
         and not await repos.ref_exists(ctx.store.git_root, project, ref)
     ):
         raise HubError(
@@ -348,12 +348,12 @@ async def test(
         ctx.client, project, ref, cmd, args, depends_on=depends_on or (), fix_model=fix_model
     )
     if wait:
-        job = await ctx.store.queue.wait_terminal(job.id, wait)
+        job = await ctx.store.queue.events.wait_terminal(job.id, wait)
     return {"job": job_view(job, with_task=False), "result": await test_outcome(ctx, job)}
 
 
 async def test_log(ctx: Context, id: str, file: str = protocol.LOG_FILE_OUTPUT) -> Any:
-    job = await ctx.store.queue.get_job(id, ctx.job_owner())
+    job = await ctx.store.queue.lookup.get_job(id, ctx.job_owner())
     allowed = protocol.AGENT_LOG_FILES if job.kind == protocol.JOB_KIND_AGENT else protocol.TEST_LOG_FILES
     if file not in allowed:
         raise HubError("log_file_not_for_job", job_id=id, job_kind=job.kind, allowed=", ".join(allowed))
@@ -386,7 +386,7 @@ def filled_prompt(template: str, fields: dict[str, str]) -> str:
 async def ask_answer(ctx: Context, job: Any) -> str | None:
     if job.status != protocol.STATUS_DONE:
         return None
-    message = await ctx.store.queue.last_message(job.id, protocol.MSG_DONE)
+    message = await ctx.store.queue.lookup.last_message(job.id, protocol.MSG_DONE)
     return message.payload.get(protocol.PAYLOAD_TEXT) if message else None
 
 
@@ -400,7 +400,7 @@ async def ask(
     id: str = "",
 ) -> Any:
     if id:
-        job = await ctx.store.queue.get_job(id, ctx.job_owner())
+        job = await ctx.store.queue.lookup.get_job(id, ctx.job_owner())
         return {"job": job_view(job, with_task=False), "answer": await ask_answer(ctx, job)}
     if not 0 <= wait <= protocol.ASK_WAIT_MAX_S:
         raise HubError("wait_range", limit=protocol.ASK_WAIT_MAX_S)
@@ -410,7 +410,7 @@ async def ask(
         raise HubError("ask_model_missing", model=model.strip())
     job = await ctx.store.queue.submit_ask(ctx.client, project, model, prompt, session=ctx.session)
     if wait:
-        job = await ctx.store.queue.wait_terminal(job.id, wait)
+        job = await ctx.store.queue.events.wait_terminal(job.id, wait)
     return {"job": job_view(job, with_task=False), "answer": await ask_answer(ctx, job)}
 
 
@@ -442,7 +442,7 @@ async def list_jobs(
         raise HubError("offset_negative")
     sees_everyone = ctx.all_jobs or ctx.role != protocol.ROLE_CLIENT
     effective_client = client if sees_everyone else ctx.client
-    jobs, total = await ctx.store.queue.page_jobs(effective_client, statuses, offset, limit)
+    jobs, total = await ctx.store.queue.lookup.page_jobs(effective_client, statuses, offset, limit)
     return {
         "total": total,
         protocol.FIELD_OFFSET: offset,
@@ -452,9 +452,9 @@ async def list_jobs(
 
 
 async def status(ctx: Context, id: str) -> Any:
-    job = await ctx.store.queue.get_job(id, ctx.job_owner())
+    job = await ctx.store.queue.lookup.get_job(id, ctx.job_owner())
     view = job_view(job)
-    lives = await ctx.store.queue.live_views([job.id])
+    lives = await ctx.store.queue.observation.live_views([job.id])
     view.update(live_fields(job, lives.get(job.id, {})))
     if job.kind == protocol.JOB_KIND_TEST:
         view["result"] = await test_outcome(ctx, job)
@@ -542,9 +542,9 @@ async def inbox(
     created_before = utc_moment("before", before)
     owner = ctx.client
     if job_id:
-        job = await ctx.store.queue.get_job(job_id, ctx.job_owner())
+        job = await ctx.store.queue.lookup.get_job(job_id, ctx.job_owner())
         owner = job.client
-    messages = await ctx.store.queue.client_messages(
+    messages = await ctx.store.queue.inbox.client_messages(
         owner,
         kinds or INBOX_KINDS,
         job_id=job_id or None,
@@ -555,7 +555,7 @@ async def inbox(
         limit=limit,
     )
     if unread:
-        await ctx.store.queue.mark_read([m.seq for m in messages])
+        await ctx.store.queue.inbox.mark_read([m.seq for m in messages])
     reply = {
         protocol.FIELD_MESSAGES: [inbox_row(m) for m in messages],
         protocol.FIELD_CURSOR: messages[-1].seq if messages else since,
@@ -577,7 +577,7 @@ async def status_message(ctx: Context, job: Any, chars: int | None = None) -> di
     if wanted is None:
         return {}
     kind, field_name = wanted
-    message = await ctx.store.queue.last_message(job.id, kind)
+    message = await ctx.store.queue.lookup.last_message(job.id, kind)
     text = message.payload.get(protocol.PAYLOAD_TEXT) if message else None
     if not text:
         return {}
@@ -585,12 +585,12 @@ async def status_message(ctx: Context, job: Any, chars: int | None = None) -> di
 
 
 async def ack(ctx: Context, upto: int) -> Any:
-    return {"acked": await ctx.store.queue.ack(ctx.client, upto)}
+    return {"acked": await ctx.store.queue.inbox.ack(ctx.client, upto)}
 
 
 async def send(ctx: Context, kind: str, job_id: str, payload: dict[str, Any]) -> Any:
     message = await ctx.store.queue.post_from_client(ctx.job_owner(), job_id, kind, payload)
-    job = await ctx.store.queue.get_job(job_id, ctx.job_owner())
+    job = await ctx.store.queue.lookup.get_job(job_id, ctx.job_owner())
     return {protocol.FIELD_SEQ: message.seq, "status": job.status}
 
 
@@ -635,11 +635,11 @@ async def review(
     fix_commit: str = "",
     tests: str = "",
 ) -> Any:
-    return await ctx.store.queue.add_review(ctx.client, id, verdict, issues or [], fix_commit, tests)
+    return await ctx.store.queue.review_log.add_review(ctx.client, id, verdict, issues or [], fix_commit, tests)
 
 
 async def reviews(ctx: Context, model: str = "", since: str = "") -> Any:
-    return {"reviews": await ctx.store.queue.reviews(model, since)}
+    return {"reviews": await ctx.store.queue.review_log.reviews(model, since)}
 
 
 BRANCHES_LIMIT_DEFAULT = 30
@@ -652,7 +652,7 @@ HIDDEN_BRANCH_PREFIXES = (
 
 
 async def require_project(ctx: Context, project: str) -> None:
-    if not await ctx.store.queue.has_project(project):
+    if not await ctx.store.queue.projects.has_project(project):
         raise HubError("project_missing", project=project)
 
 
