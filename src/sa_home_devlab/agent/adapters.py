@@ -15,7 +15,7 @@ from sa_home_devlab.agent.textmode import (
     text_messages,
     text_reply,
 )
-from sa_home_devlab.agent.tools import TOOL_EXECUTE
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE
 
 BRACKET_CALLS_TOKEN = "[TOOL_CALLS]"
 BRACKET_ARGS_TOKEN = "[ARGS]"

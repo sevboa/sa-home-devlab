@@ -2,11 +2,12 @@ import sys
 
 import pytest
 
-from sa_home_devlab.agent import tools as tools_module
+from sa_home_devlab.agent import tools_script as tools_script_module
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.script import worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import TOOL_EXECUTE, ToolBox
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE
 
 DENIAL = "Чтение не выполнено. В plans/ нет черновика"
 OVER = "[лимит чтений превышен:"
@@ -16,7 +17,7 @@ OPEN_WRITE_HINT = "новый файл — write(path, content), правка �
 @pytest.fixture(autouse=True)
 def current_python(monkeypatch):
     monkeypatch.setattr(
-        tools_module,
+        tools_script_module,
         "worker_argv",
         lambda config: worker_argv(config, python=sys.executable),
     )

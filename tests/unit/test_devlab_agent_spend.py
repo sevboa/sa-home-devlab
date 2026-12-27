@@ -9,7 +9,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from sa_home_devlab import protocol
-from sa_home_devlab.agent.loop import AgentLimits
+from sa_home_devlab.agent.loop_state import AgentLimits
 from sa_home_devlab.agent.model import GatewayChat, ModelError, ModelReply, parse_reply
 from sa_home_devlab.agent.prompt import reminder_for, with_flow_reminder
 from sa_home_devlab.agent.spend import JobSpend, SpendState

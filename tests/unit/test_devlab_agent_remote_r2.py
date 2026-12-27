@@ -2,21 +2,20 @@ import sys
 
 import pytest
 
-from sa_home_devlab.agent import tools as tools_module
+from sa_home_devlab.agent import tools_script as tools_script_module
 from sa_home_devlab.agent.prompt import build_system, reminder_for
 from sa_home_devlab.agent.remote import REMOTE_R2, REMOTE_R3, SCRIPT_OUTPUT_MAX_CHARS_R2
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.script import SCRIPT_OUTPUT_CHARS, worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import (
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE
+from sa_home_devlab.agent.tools_schemas import (
     EXECUTE_DEFINITION,
     EXECUTE_DEFINITION_R2,
     EXECUTE_DEFINITION_R2_EN,
-    SCRIPT_OUTPUT_MAX_CHARS,
-    TOOL_EXECUTE,
-    ToolBox,
-    script_output_chars,
 )
+from sa_home_devlab.agent.tools_script import SCRIPT_OUTPUT_MAX_CHARS, script_output_chars
 from sa_home_devlab.config import DevlabProfileConfig
 
 MODEL = "remote-model"
@@ -25,7 +24,9 @@ MODEL = "remote-model"
 @pytest.fixture(autouse=True)
 def current_python(monkeypatch):
     monkeypatch.setattr(
-        tools_module, "worker_argv", lambda config: worker_argv(config, python=sys.executable)
+        tools_script_module,
+        "worker_argv",
+        lambda config: worker_argv(config, python=sys.executable),
     )
 
 

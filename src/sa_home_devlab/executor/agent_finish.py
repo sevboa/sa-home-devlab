@@ -9,7 +9,7 @@ from typing import Any, TypeVar
 
 from sa_home_devlab import protocol
 from sa_home_devlab.agent.dialog import Dialog
-from sa_home_devlab.agent.loop import AgentResult, AgentStatus, Crane
+from sa_home_devlab.agent.loop_state import AgentResult, AgentStatus, Crane
 from sa_home_devlab.agent.notes import AgentNotes
 from sa_home_devlab.agent.sandbox import ManagedSandbox
 from sa_home_devlab.agent.spend import JobSpend

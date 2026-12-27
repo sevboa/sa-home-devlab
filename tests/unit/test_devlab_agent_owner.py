@@ -6,11 +6,11 @@ import pytest
 
 from sa_home_devlab import protocol
 from sa_home_devlab.agent.dialog import ANSWER_PREFIX
-from sa_home_devlab.agent.loop import AgentLimits, AgentStatus
+from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus
 from sa_home_devlab.agent.model import ModelError
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import (
+from sa_home_devlab.agent.tools_base import (
     TOOL_ASK_OWNER,
     TOOL_FINISH,
     TOOL_RUN_TESTS,
@@ -121,7 +121,7 @@ async def test_step_done_runs_only_changed_test_files(tmp_path, test_argv, touch
     spec = AgentSpec(test_argv=test_argv, diff_prefixes=("src/",))
     model = ScriptedChatModel(STEP, ModelError("конец"))
     loop, _ = make_loop(tmp_path, model, spec=spec)
-    loop._on_step = on_step
+    loop._finisher._on_step = on_step
     (tmp_path / "tests" / "test_gone.py").unlink()
     for name, text in touched.items():
         (tmp_path / name).write_text(text)

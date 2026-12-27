@@ -12,7 +12,8 @@ from sa_home_devlab import protocol
 from sa_home_devlab.agent.adapters import AdapterChat
 from sa_home_devlab.agent.dialog import Dialog
 from sa_home_devlab.agent.guard import FinishGuard
-from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentResult
+from sa_home_devlab.agent.loop import AgentLoop
+from sa_home_devlab.agent.loop_state import AgentLimits, AgentResult
 from sa_home_devlab.agent.model import ModelFactory
 from sa_home_devlab.agent.notes import NOTES_SUFFIX, AgentNotes, prune_notes
 from sa_home_devlab.agent.paths import tracked_but_closed

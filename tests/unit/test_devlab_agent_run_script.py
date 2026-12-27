@@ -3,27 +3,25 @@ import sys
 
 import pytest
 
-from sa_home_devlab.agent import tools as tools_module
-from sa_home_devlab.agent.loop import CODE_COUNTER, AgentStatus
+from sa_home_devlab.agent import tools_script as tools_script_module
+from sa_home_devlab.agent.loop import CODE_COUNTER
+from sa_home_devlab.agent.loop_state import AgentStatus
 from sa_home_devlab.agent.model import ModelError
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.script import PROCESS_FORBIDDEN, SCRIPT_FAILED_HEAD, worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import (
-    DIFF_EMPTY,
-    SCRIPT_EXECUTE_NOTE,
-    SCRIPT_ONLY_TEXT,
-    SCRIPT_STATE_RESET,
-    SCRIPT_TOOL_NOTE,
+from sa_home_devlab.agent.tools import SCRIPT_EXECUTE_NOTE, SCRIPT_ONLY_TEXT, ToolBox
+from sa_home_devlab.agent.tools_base import (
     TOOL_EDIT_FILE,
     TOOL_EXECUTE,
     TOOL_LIST_FILES,
     TOOL_RUN_COMMAND,
     TOOL_SEARCH,
     TOOL_WRITE_FILE,
-    ToolBox,
     ToolError,
 )
+from sa_home_devlab.agent.tools_host import DIFF_EMPTY
+from sa_home_devlab.agent.tools_script import SCRIPT_STATE_RESET, SCRIPT_TOOL_NOTE
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
 from tests.unit.test_devlab_agent import GREEN_TEST, make_loop
 
@@ -36,7 +34,7 @@ PYTEST_ARGV = (sys.executable, "-m", "pytest", "-q")
 @pytest.fixture(autouse=True)
 def current_python(monkeypatch):
     monkeypatch.setattr(
-        tools_module,
+        tools_script_module,
         "worker_argv",
         lambda config: worker_argv(config, python=sys.executable),
     )
@@ -199,7 +197,7 @@ async def execute_loop(tmp_path, code, checks=(), task="t"):
     spec = AgentSpec(test_argv=GREEN_TEST, checks=checks, diff_prefixes=("src/",), code_mode=True)
     model = ScriptedChatModel(tool_reply(TOOL_EXECUTE, "s1", code=code), ModelError("конец"))
     loop, _ = make_loop(tmp_path, model, spec=spec)
-    loop._on_step = on_step
+    loop._finisher._on_step = on_step
     result = await loop.run("s", task)
     answer = model.seen[1][-1]["content"] if len(model.seen) > 1 else ""
     return result, answer, steps

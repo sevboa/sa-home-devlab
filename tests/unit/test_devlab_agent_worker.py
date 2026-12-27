@@ -9,7 +9,8 @@ import pytest
 
 from sa_home_devlab import protocol, task_template
 from sa_home_devlab.agent.dialog import Dialog
-from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentResult, AgentStatus
+from sa_home_devlab.agent.loop import AgentLoop
+from sa_home_devlab.agent.loop_state import AgentLimits, AgentResult, AgentStatus
 from sa_home_devlab.agent.model import ModelError
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spend import JobSpend, SpendState

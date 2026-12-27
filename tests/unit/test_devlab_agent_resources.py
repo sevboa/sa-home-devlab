@@ -5,10 +5,11 @@ import sys
 
 import pytest
 
-from sa_home_devlab.agent.loop import PLAN_FINISHED_ON_REPEAT, AgentStatus
+from sa_home_devlab.agent.loop import PLAN_FINISHED_ON_REPEAT
+from sa_home_devlab.agent.loop_state import AgentStatus
 from sa_home_devlab.agent.resources import AgentResource, resources_text
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import TOOL_EXECUTE
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE
 from sa_home_devlab.executor.spec import parse_spec
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
 from tests.unit.support.draft_script import draft_project, python_patch, run, toolbox

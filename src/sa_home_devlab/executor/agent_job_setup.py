@@ -12,7 +12,7 @@ from sa_home_node.content import ContentError
 from sa_home_devlab import protocol, task_template
 from sa_home_devlab.agent.adapters import CallAdapter, resolve_call_adapter
 from sa_home_devlab.agent.context import estimate_tokens
-from sa_home_devlab.agent.loop import AgentLimits
+from sa_home_devlab.agent.loop_state import AgentLimits
 from sa_home_devlab.agent.prompt_texts import PromptTextsMissing, prompt_text
 from sa_home_devlab.agent.repo import AgentRepo, agent_author
 from sa_home_devlab.agent.sandbox import LocalSandbox
