@@ -59,8 +59,8 @@ async def push(watch, sender):
 
 async def job_of_epic(store, epic_id: str):
     job = await store.queue.submit(CLIENT, PROJECT, MODEL, TASK)
-    await store.queue.claim(EXECUTOR, [MODEL])
-    async with store.queue._db.transaction() as conn:
+    await store.queue.dispatch.claim(EXECUTOR, [MODEL])
+    async with store.queue.transactions.db.transaction() as conn:
         await conn.execute(
             "INSERT INTO epics (id, client, project, base_branch, branch, status, created)"
             " VALUES (?, ?, ?, ?, ?, ?, '')",
@@ -130,9 +130,9 @@ async def test_failed_send_does_not_fail_the_job(hub, watch, sender):
 
     sender.result = False
     job = await hub.queue.submit(CLIENT, PROJECT, MODEL, TASK)
-    await hub.queue.claim(EXECUTOR, [MODEL])
+    await hub.queue.dispatch.claim(EXECUTOR, [MODEL])
     await hub.queue.post_from_executor(job.id, S.MSG_FAILED, {S.PAYLOAD_TEXT: "тесты красные"})
     await watch.watch(CHAT_PHONE, [EPIC_SPLIT])
     await watch.watch(CHAT_PHONE, [job.id])
     await HubWatchPush(watch, sender).on_job(job.id, S.STATUS_FAILED, "тесты красные")
-    assert (await hub.queue.get_job(job.id)).status == S.STATUS_FAILED
+    assert (await hub.queue.lookup.get_job(job.id)).status == S.STATUS_FAILED

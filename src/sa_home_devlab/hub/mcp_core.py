@@ -7,7 +7,7 @@ from typing import Any
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub.errors import HubError
-from sa_home_devlab.hub.queue import BRANCH_TAIL_RE
+from sa_home_devlab.hub.queue_jobs import BRANCH_TAIL_RE
 from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG, Phrase, ToolTexts
 

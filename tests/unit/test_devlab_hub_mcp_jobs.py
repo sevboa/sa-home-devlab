@@ -40,7 +40,7 @@ async def test_job_lifecycle(client, store, alice):
     _, detail = await call(client, alice, protocol.TOOL_STATUS, id=job_id)
     assert detail["task"] == "## Цель\ng\n\n## Границы\nb\n"
 
-    claimed = await store.queue.claim("pc", [MODEL])
+    claimed = await store.queue.dispatch.claim("pc", [MODEL])
     assert claimed and claimed.id == job_id
     await store.queue.post_from_executor(job_id, protocol.MSG_STARTED, executor="pc")
     await store.queue.post_from_executor(
@@ -66,7 +66,7 @@ async def test_job_lifecycle(client, store, alice):
     _, resumed = await call(client, alice, protocol.TOOL_RESUME, id=job_id, text="правки", model="other")
     assert resumed["status"] == protocol.STATUS_QUEUED
     assert resumed["warnings"]
-    assert (await store.queue.get_job(job_id)).model == "other"
+    assert (await store.queue.lookup.get_job(job_id)).model == "other"
     _, unlocked = await call(client, alice, protocol.TOOL_RESUME, id=job_id, unlock=["tests/test_a.py"])
     assert unlocked["status"] == protocol.STATUS_QUEUED
 
@@ -87,7 +87,7 @@ async def test_submit_without_base_branch_pushed(client, store, alice):
     is_error, text = await submit(client, alice, base_branch="base/missing")
     assert is_error and "git push" in text and "base/missing" in text
     assert protocol.TOOL_BASE in text and protocol.TOOL_BRANCHES in text
-    assert await store.queue.list_jobs() == []
+    assert await store.queue.lookup.list_jobs() == []
 
 
 async def test_task_is_composed_from_parts_in_order(client, store, alice):
@@ -118,7 +118,7 @@ async def test_submit_without_parts_is_refused(client, store, alice, overrides, 
     await register(client, store, alice)
     is_error, text = await submit(client, alice, **overrides)
     assert is_error and fragment in text
-    assert await store.queue.list_jobs() == []
+    assert await store.queue.lookup.list_jobs() == []
 
 
 async def test_task_at_limit_is_queued(client, store, alice):
@@ -139,7 +139,7 @@ async def test_long_task_is_rejected(client, store, alice):
     is_error, text = await submit(client, alice, goal=goal_for_length(size))
     assert is_error
     assert str(size) in text and "не поставлена" in text
-    assert await store.queue.list_jobs() == []
+    assert await store.queue.lookup.list_jobs() == []
 
 
 async def test_title_heads_task_and_shows_in_list_and_status(client, store, alice):
@@ -168,7 +168,7 @@ async def test_multiline_title_is_refused(client, store, alice):
     await register(client, store, alice)
     is_error, text = await submit(client, alice, title="a\nb")
     assert is_error and "title — одна строка" in text
-    assert await store.queue.list_jobs() == []
+    assert await store.queue.lookup.list_jobs() == []
 
 
 async def test_title_counts_toward_task_length(client, store, alice):
@@ -176,7 +176,7 @@ async def test_title_counts_toward_task_length(client, store, alice):
     goal = goal_for_length(protocol.TASK_LONG_CHARS)
     is_error, text = await submit(client, alice, goal=goal, title="T")
     assert is_error and "не поставлена" in text
-    assert await store.queue.list_jobs() == []
+    assert await store.queue.lookup.list_jobs() == []
 
 
 async def test_long_bench_task_is_queued(client, store, alice):
@@ -237,7 +237,7 @@ async def test_other_client_sees_nothing(client, store, alice, bob):
     assert (await call(client, bob, protocol.TOOL_LIST))[1]["jobs"] == []
     assert (await call(client, bob, protocol.TOOL_STATUS, id=job_id))[0]
     assert (await call(client, bob, protocol.TOOL_STOP, id=job_id))[0]
-    await store.queue.claim("pc", [MODEL])
+    await store.queue.dispatch.claim("pc", [MODEL])
     await store.queue.post_from_executor(job_id, protocol.MSG_STARTED, executor="pc")
     assert (await call(client, bob, protocol.TOOL_INBOX))[1]["messages"] == []
 
@@ -246,7 +246,7 @@ async def test_devlab_review_writes_and_reads(client, store, alice):
     await register(client, store, alice)
     _, submitted = await submit(client, alice)
     job_id = submitted["job"]["id"]
-    claimed = await store.queue.claim("pc", [MODEL])
+    claimed = await store.queue.dispatch.claim("pc", [MODEL])
     assert claimed and claimed.id == job_id
     await store.queue.post_from_executor(job_id, protocol.MSG_STARTED, executor="pc")
     await store.queue.post_from_executor(job_id, protocol.MSG_DONE, executor="pc")
@@ -333,7 +333,7 @@ async def test_devlab_reviews_filter_by_model_and_since(client, store, alice):
     await register(client, store, alice)
     _, submitted = await submit(client, alice)
     job_id = submitted["job"]["id"]
-    claimed = await store.queue.claim("pc", [MODEL])
+    claimed = await store.queue.dispatch.claim("pc", [MODEL])
     assert claimed and claimed.id == job_id
     await store.queue.post_from_executor(job_id, protocol.MSG_STARTED, executor="pc")
     await store.queue.post_from_executor(job_id, protocol.MSG_DONE, executor="pc")
@@ -395,7 +395,7 @@ async def test_all_jobs_client_sees_and_runs_foreign_jobs(store, alice):
         assert stopped["status"] == protocol.STATUS_STOPPED
         _, resumed = await call(client, operator, protocol.TOOL_RESUME, id=job_id, text="ещё")
         assert resumed["status"] == protocol.STATUS_QUEUED
-        assert (await store.queue.get_job(job_id)).client == "alice"
+        assert (await store.queue.lookup.get_job(job_id)).client == "alice"
         _, own = await submit(client, operator)
         assert own["job"]["client"] == "other"
         assert (await call(client, alice, protocol.TOOL_STATUS, id=own["job"]["id"]))[0]

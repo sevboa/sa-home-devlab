@@ -15,7 +15,7 @@ from sa_home_devlab.hub.mcp_limits import (
     DIFF_CHARS_MAX,
     FILE_LINES_DEFAULT,
 )
-from sa_home_devlab.hub.queue import BRANCH_TAIL_RE
+from sa_home_devlab.hub.queue_jobs import BRANCH_TAIL_RE
 
 BASE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 
@@ -27,7 +27,7 @@ async def project_add(ctx: Context, name: str) -> Any:
 
 
 async def projects(ctx: Context) -> Any:
-    return await ctx.store.queue.projects()
+    return await ctx.store.queue.projects.projects()
 
 
 HIDDEN_BRANCH_PREFIXES = (
@@ -38,7 +38,7 @@ HIDDEN_BRANCH_PREFIXES = (
 
 
 async def require_project(ctx: Context, project: str) -> None:
-    if not await ctx.store.queue.has_project(project):
+    if not await ctx.store.queue.projects.has_project(project):
         raise HubError("project_missing", project=project)
 
 

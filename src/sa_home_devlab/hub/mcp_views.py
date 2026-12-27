@@ -44,7 +44,7 @@ async def status_message(ctx: Context, job: Any, chars: int | None = None) -> di
     if wanted is None:
         return {}
     kind, field_name = wanted
-    message = await ctx.store.queue.last_message(job.id, kind)
+    message = await ctx.store.queue.lookup.last_message(job.id, kind)
     text = message.payload.get(protocol.PAYLOAD_TEXT) if message else None
     if not text:
         return {}

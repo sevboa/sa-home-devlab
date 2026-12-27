@@ -9,7 +9,7 @@ from aiohttp import web
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub.http import PRINCIPAL_KEY, STORE_KEY, roles
-from sa_home_devlab.hub.queue import PROJECT_NAME_RE
+from sa_home_devlab.hub.queue_projects import PROJECT_NAME_RE
 
 log = logging.getLogger(__name__)
 
@@ -105,7 +105,7 @@ async def read_head(stdout: asyncio.StreamReader) -> tuple[bytes, bytes]:
 async def handle_git(request: web.Request) -> web.StreamResponse:
     tail = request.match_info["tail"]
     parsed = split_repo_path(tail)
-    if parsed is None or not await request.app[STORE_KEY].queue.has_project(parsed[0]):
+    if parsed is None or not await request.app[STORE_KEY].queue.projects.has_project(parsed[0]):
         raise web.HTTPNotFound()
     async with request.app[LIMIT_KEY]:
         proc = await asyncio.create_subprocess_exec(

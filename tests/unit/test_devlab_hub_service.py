@@ -129,7 +129,7 @@ async def test_owner_inbox_empty(store):
     
     service = HubService(store, FakeNodes())
     queue = store.queue
-    await queue.add_project("demo")
+    await queue.projects.add_project("demo")
     
     result = await service.run_command(protocol.ACTION_OWNER_INBOX, {"since": 0})
     assert result[protocol.FIELD_MESSAGES] == []
@@ -145,10 +145,10 @@ async def test_owner_inbox_with_messages(store):
     
     service = HubService(store, FakeNodes())
     queue = store.queue
-    await queue.add_project("demo")
+    await queue.projects.add_project("demo")
     
     job = await queue.submit("client1", "demo", "model1", "# Task\nBody")
-    await queue.claim("executor1", ["model1"])
+    await queue.dispatch.claim("executor1", ["model1"])
     await queue.post_from_executor(job.id, protocol.MSG_QUESTION, {protocol.PAYLOAD_TEXT: "Question?"})
     
     result = await service.run_command(protocol.ACTION_OWNER_INBOX, {"since": 0})
@@ -167,10 +167,10 @@ async def test_owner_inbox_with_limit(store):
     
     service = HubService(store, FakeNodes())
     queue = store.queue
-    await queue.add_project("demo")
+    await queue.projects.add_project("demo")
     
     job = await queue.submit("client1", "demo", "model1", "# Task\nBody")
-    await queue.claim("executor1", ["model1"])
+    await queue.dispatch.claim("executor1", ["model1"])
     
     for i in range(3):
         await queue.post_from_executor(job.id, protocol.MSG_STEP_DONE, {protocol.PAYLOAD_TEXT: f"Step {i}"})
@@ -188,7 +188,7 @@ async def test_owner_inbox_rejects_zero_limit(store):
     
     service = HubService(store, FakeNodes())
     queue = store.queue
-    await queue.add_project("demo")
+    await queue.projects.add_project("demo")
     
     with pytest.raises(HubError):
         await service.run_command(protocol.ACTION_OWNER_INBOX, {"since": 0, "limit": 0})
@@ -216,10 +216,10 @@ async def test_owner_job_with_question(store):
     
     service = HubService(store, FakeNodes())
     queue = store.queue
-    await queue.add_project("demo")
+    await queue.projects.add_project("demo")
     
     job = await queue.submit("client1", "demo", "model1", "# Task Title\nBody")
-    await queue.claim("executor1", ["model1"])
+    await queue.dispatch.claim("executor1", ["model1"])
     await queue.post_from_executor(job.id, protocol.MSG_QUESTION, {protocol.PAYLOAD_TEXT: "First?"})
     await queue.post_from_client("client1", job.id, protocol.MSG_ANSWER, {protocol.PAYLOAD_TEXT: "Answer"})
     await queue.post_from_executor(job.id, protocol.MSG_QUESTION, {protocol.PAYLOAD_TEXT: "Second?"})
@@ -240,10 +240,10 @@ async def test_owner_task_returns_full_text(store):
     
     service = HubService(store, FakeNodes())
     queue = store.queue
-    await queue.add_project("demo")
+    await queue.projects.add_project("demo")
     
     job = await queue.submit("client1", "demo", "model1", "# Task Title\nFull body text")
-    await queue.claim("executor1", ["model1"])
+    await queue.dispatch.claim("executor1", ["model1"])
     await queue.post_from_executor(job.id, protocol.MSG_QUESTION, {protocol.PAYLOAD_TEXT: "?"})
     
     result = await service.run_command(protocol.ACTION_OWNER_TASK, {"id": job.id})
@@ -274,10 +274,10 @@ async def test_owner_post_answer(store):
     
     service = HubService(store, FakeNodes())
     queue = store.queue
-    await queue.add_project("demo")
+    await queue.projects.add_project("demo")
     
     job = await queue.submit("client1", "demo", "model1", "# Task\nBody")
-    await queue.claim("executor1", ["model1"])
+    await queue.dispatch.claim("executor1", ["model1"])
     await queue.post_from_executor(job.id, protocol.MSG_QUESTION, {protocol.PAYLOAD_TEXT: "?"})
     
     result = await service.run_command(
@@ -297,10 +297,10 @@ async def test_owner_post_resume_with_model(store):
     
     service = HubService(store, FakeNodes())
     queue = store.queue
-    await queue.add_project("demo")
+    await queue.projects.add_project("demo")
     
     job = await queue.submit("client1", "demo", "model1", "# Task\nBody")
-    await queue.claim("executor1", ["model1"])
+    await queue.dispatch.claim("executor1", ["model1"])
     await queue.post_from_executor(job.id, protocol.MSG_FAILED, {})
     
     result = await service.run_command(
@@ -308,7 +308,7 @@ async def test_owner_post_resume_with_model(store):
         {"id": job.id, "kind": protocol.MSG_RESUME, "model": "model2"}
     )
     assert result[protocol.FIELD_STATUS] == protocol.STATUS_QUEUED
-    updated_job = await queue.get_job(job.id)
+    updated_job = await queue.lookup.get_job(job.id)
     assert updated_job.model == "model2"
 
 
@@ -321,10 +321,10 @@ async def test_owner_post_stop(store):
     
     service = HubService(store, FakeNodes())
     queue = store.queue
-    await queue.add_project("demo")
+    await queue.projects.add_project("demo")
     
     job = await queue.submit("client1", "demo", "model1", "# Task\nBody")
-    await queue.claim("executor1", ["model1"])
+    await queue.dispatch.claim("executor1", ["model1"])
     
     result = await service.run_command(
         protocol.ACTION_OWNER_POST,
@@ -351,10 +351,10 @@ async def test_owner_post_rejects_bad_requests(store, args, should_fail):
     
     service = HubService(store, FakeNodes())
     queue = store.queue
-    await queue.add_project("demo")
+    await queue.projects.add_project("demo")
     
     job = await queue.submit("client1", "demo", "model1", "# Task\nBody")
-    await queue.claim("executor1", ["model1"])
+    await queue.dispatch.claim("executor1", ["model1"])
     await queue.post_from_executor(job.id, protocol.MSG_QUESTION, {protocol.PAYLOAD_TEXT: "?"})
     
     if should_fail:
@@ -374,7 +374,7 @@ async def test_owner_jobs_empty(store):
     
     service = HubService(store, FakeNodes())
     queue = store.queue
-    await queue.add_project("demo")
+    await queue.projects.add_project("demo")
     
     result = await service.run_command(protocol.ACTION_OWNER_JOBS, {})
     assert result[protocol.FIELD_JOBS] == []
@@ -391,12 +391,12 @@ async def test_owner_jobs_with_pagination(store):
     
     service = HubService(store, FakeNodes())
     queue = store.queue
-    await queue.add_project("demo")
+    await queue.projects.add_project("demo")
     
     await queue.submit("client1", "demo", "model1", "# Task 1\nBody")
     await queue.submit("client2", "demo", "model2", "# Task 2\nBody")
-    await queue.claim("executor1", ["model1"])
-    await queue.claim("executor1", ["model2"])
+    await queue.dispatch.claim("executor1", ["model1"])
+    await queue.dispatch.claim("executor1", ["model2"])
     
     result = await service.run_command(protocol.ACTION_OWNER_JOBS, {})
     assert len(result[protocol.FIELD_JOBS]) == 2
@@ -416,7 +416,7 @@ async def test_owner_jobs_rejects_zero_limit(store):
     
     service = HubService(store, FakeNodes())
     queue = store.queue
-    await queue.add_project("demo")
+    await queue.projects.add_project("demo")
     
     with pytest.raises(HubError):
         await service.run_command(protocol.ACTION_OWNER_JOBS, {"limit": 0})

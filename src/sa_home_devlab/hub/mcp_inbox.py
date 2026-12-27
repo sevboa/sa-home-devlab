@@ -65,9 +65,9 @@ async def inbox(
     created_before = utc_moment("before", before)
     owner = ctx.client
     if job_id:
-        job = await ctx.store.queue.get_job(job_id, ctx.job_owner())
+        job = await ctx.store.queue.lookup.get_job(job_id, ctx.job_owner())
         owner = job.client
-    messages = await ctx.store.queue.client_messages(
+    messages = await ctx.store.queue.inbox.client_messages(
         owner,
         kinds or INBOX_KINDS,
         job_id=job_id or None,
@@ -78,7 +78,7 @@ async def inbox(
         limit=limit,
     )
     if unread:
-        await ctx.store.queue.mark_read([m.seq for m in messages])
+        await ctx.store.queue.inbox.mark_read([m.seq for m in messages])
     reply = {
         protocol.FIELD_MESSAGES: [inbox_row(m) for m in messages],
         protocol.FIELD_CURSOR: messages[-1].seq if messages else since,
@@ -96,12 +96,12 @@ async def inbox(
 
 
 async def ack(ctx: Context, upto: int) -> Any:
-    return {"acked": await ctx.store.queue.ack(ctx.client, upto)}
+    return {"acked": await ctx.store.queue.inbox.ack(ctx.client, upto)}
 
 
 async def send(ctx: Context, kind: str, job_id: str, payload: dict[str, Any]) -> Any:
     message = await ctx.store.queue.post_from_client(ctx.job_owner(), job_id, kind, payload)
-    job = await ctx.store.queue.get_job(job_id, ctx.job_owner())
+    job = await ctx.store.queue.lookup.get_job(job_id, ctx.job_owner())
     return {protocol.FIELD_SEQ: message.seq, "status": job.status}
 
 

@@ -202,7 +202,7 @@ async def test_question_answer_continues_same_dialog(env):
     assert journal == ["start", "stop"]
     assert worker.parked_jobs == [job_id]
     assert await hub_branch(env, wip_of(job_id))
-    question = await env.store.queue.last_message(job_id, protocol.MSG_QUESTION)
+    question = await env.store.queue.lookup.last_message(job_id, protocol.MSG_QUESTION)
     assert question.payload[protocol.PAYLOAD_TEXT] == "какой формат?"
     assert not await worker.claim_once()
 
@@ -318,5 +318,5 @@ async def test_step_limit_crane_becomes_question_not_failure(env):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_WAITING_OWNER
-    question = await env.store.queue.last_message(job_id, protocol.MSG_QUESTION)
+    question = await env.store.queue.lookup.last_message(job_id, protocol.MSG_QUESTION)
     assert "лимит шагов" in question.payload[protocol.PAYLOAD_TEXT]

@@ -150,9 +150,10 @@ MCP отдаёт их на языке `tools_lang` из `resources/tools.<lang>.
 Сбой отправки (`False` или исключение) не роняет эпик: ошибка логируется в `HubWatchPush._notify`
 и в `HubEpics._announce_done`, статус эпика остаётся записанным.
 
-Очередь держит отправителя: `hub/queue.py`, `HubQueue.attach_chat_sender` (собирает `HubWatchPush`),
-`HubQueue.push_watch` и `HubQueue.push_review` вызываются **после** коммита изменения статуса
-(`post_from_executor`, `post_from_client` для `MSG_STOP`, `add_review`) и задержку коммита не вносят.
+Очередь держит отправителя: `hub/queue_events.py`, `QueueEvents.attach_chat_sender` (собирает `HubWatchPush`),
+`QueueEvents.push_watch` и `QueueEvents.push_review` вызываются **после** коммита изменения статуса
+(`HubQueue.post_from_executor`, `HubQueue.post_from_client` для `MSG_STOP`,
+`QueueReviews.add_review` из `hub/queue_reviews.py`) и задержку коммита не вносят.
 Сбой или `False` от `send` не роняет задание: ошибка логируется, статус остаётся записанным.
 Отправитель собирает `hub/app.py`, `run_hub`, из `[devlab_hub]` (`webui_url`, `webui_token`,
 `webui_model`); при пустом `webui_url` `WebUiClient.send` не отправляет ничего.

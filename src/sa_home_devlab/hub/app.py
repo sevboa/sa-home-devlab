@@ -127,7 +127,7 @@ class _ServerEmitter:
 async def purge_loop(hub_queue: HubQueue, retention_days: int, interval_s: float = PURGE_INTERVAL_S) -> None:
     while True:
         try:
-            removed = await hub_queue.purge(retention_days)
+            removed = await hub_queue.observation.purge(retention_days)
             log.info("Очистка ящика: удалено сообщений %d", removed)
         except Exception:
             log.exception("Очистка ящика не удалась")
@@ -138,12 +138,12 @@ async def stall_loop(store: HubStore, threshold_s: float, interval_s: float) -> 
     while True:
         try:
             alive = await store.executor_alive()
-            flagged = await store.queue.flag_stalled(threshold_s, alive)
+            flagged = await store.queue.observation.flag_stalled(threshold_s, alive)
             for message in flagged:
                 log.warning("Задание %s без вестей: %s", message.job_id, message.payload)
             models = await store.models()
             live_models = [m[protocol.MODEL_NAME] for m in models]
-            waiting = await store.queue.flag_waiting(threshold_s, alive, live_models)
+            waiting = await store.queue.observation.flag_waiting(threshold_s, alive, live_models)
             for message in waiting:
                 log.warning(
                     "Задание %s ждёт в очереди: %s %s",
@@ -280,7 +280,7 @@ async def run_hub(ctx) -> None:
             raise
         clear_corrupt_marker(cfg.data_dir)
         webui = WebUiClient(cfg.webui_url, cfg.webui_token, cfg.webui_model)
-        store.queue.attach_chat_sender(webui)
+        store.queue.events.attach_chat_sender(webui)
         refreshed_hooks = repos.refresh_hooks(store.git_root)
         if refreshed_hooks:
             log.warning("Хуки pre-receive переписаны под текущий python: %s", ", ".join(refreshed_hooks))

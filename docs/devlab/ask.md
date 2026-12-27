@@ -8,7 +8,7 @@
 полям из `fields` (`filled_prompt`) и ставит задание через `HubQueue.submit_ask`
 (`src/sa_home_devlab/hub/queue.py`): в очереди появляется задание `protocol.JOB_KIND_ASK` с текстом
 `task` — уже готовым промптом, и моделью из `model`. `wait > 0` ждёт терминального статуса
-(`HubQueue.wait_terminal`), срок — `protocol.ASK_WAIT_MAX_S`; `id` возвращает ответ прежнего задания
+(`QueueEvents.wait_terminal` из `hub/queue_events.py`, доступен как `HubQueue.events`), срок — `protocol.ASK_WAIT_MAX_S`; `id` возвращает ответ прежнего задания
 ask (`ask_answer` берёт текст из сообщения `MSG_DONE`).
 
 ## Чем исполняется на ноде

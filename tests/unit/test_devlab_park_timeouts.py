@@ -83,7 +83,7 @@ async def test_park_with_hanging_stop_sends_question_and_waits_owner(env, monkey
     assert await asyncio.wait_for(worker.claim_once(), timeout=OUTER_LIMIT_S)
 
     assert await env.status(job_id) == protocol.STATUS_WAITING_OWNER
-    question = await env.store.queue.last_message(job_id, protocol.MSG_QUESTION)
+    question = await env.store.queue.lookup.last_message(job_id, protocol.MSG_QUESTION)
     assert question.payload[protocol.PAYLOAD_TEXT] == QUESTION_DIALOG.question
     assert worker.parked_jobs == [job_id]
     assert worker._busy.holding_for_owner() == [job_id]
@@ -100,7 +100,7 @@ async def test_park_with_normal_stop_waits_owner_as_before(env, monkeypatch):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_WAITING_OWNER
-    question = await env.store.queue.last_message(job_id, protocol.MSG_QUESTION)
+    question = await env.store.queue.lookup.last_message(job_id, protocol.MSG_QUESTION)
     assert question.payload[protocol.PAYLOAD_TEXT] == QUESTION_DIALOG.question
     assert worker.parked_jobs == [job_id]
     assert worker._busy.holding_for_owner() == [job_id]

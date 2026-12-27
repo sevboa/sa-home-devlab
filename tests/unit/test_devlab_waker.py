@@ -22,7 +22,7 @@ S = protocol
 async def store(tmp_path):
     hub_store = HubStore(tmp_path)
     await hub_store.open()
-    await hub_store.queue.add_project(PROJECT)
+    await hub_store.queue.projects.add_project(PROJECT)
     yield hub_store
     await hub_store.close()
 
@@ -33,7 +33,7 @@ async def submit(store):
 
 async def running(store):
     job = await submit(store)
-    await store.queue.claim(EXECUTOR, [MODEL])
+    await store.queue.dispatch.claim(EXECUTOR, [MODEL])
     return job
 
 
@@ -66,7 +66,7 @@ async def scenario_answered(store):
 
 async def scenario_answer_read(store):
     await scenario_answered(store)
-    await store.queue.poll(executor=EXECUTOR)
+    await store.queue.inbox.poll(executor=EXECUTOR)
 
 
 async def scenario_released(store):
@@ -106,7 +106,7 @@ async def scenario_stop_running(store):
 )
 async def test_pending_work(store, scenario, expected):
     await scenario(store)
-    assert await store.queue.pending_work() is expected
+    assert await store.queue.dispatch.pending_work() is expected
 
 
 class FakeEnsure:
@@ -236,11 +236,11 @@ async def scenario_queued_test(store):
 
 async def test_pending_work_with_test_jobs(store):
     await scenario_empty(store)
-    assert await store.queue.pending_work() is False
+    assert await store.queue.dispatch.pending_work() is False
     await scenario_queued_test(store)
-    assert await store.queue.pending_work() is True
-    await store.queue.claim(EXECUTOR, [], [S.JOB_KIND_TEST])
-    assert await store.queue.pending_work() is False
+    assert await store.queue.dispatch.pending_work() is True
+    await store.queue.dispatch.claim(EXECUTOR, [], [S.JOB_KIND_TEST])
+    assert await store.queue.dispatch.pending_work() is False
 
 
 async def test_silence_prevents_wake(store, waker, ensure, silence):

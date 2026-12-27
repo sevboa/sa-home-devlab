@@ -210,7 +210,7 @@ def test_build_app_exists():
 async def test_add_project_rejects_bad_names(store, name):
     from sa_home_devlab.hub.errors import HubError
     with pytest.raises(HubError):
-        await store.queue.add_project(name)
+        await store.queue.projects.add_project(name)
 
 
 async def test_health_endpoint(store):

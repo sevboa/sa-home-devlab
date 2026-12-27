@@ -123,7 +123,7 @@ async def test_restart_resumes_parked_before_new_claims(env, monkeypatch):
     assert restarted_model.seen[0][-1]["role"] == "tool"
     assert await env.status(job_id) == protocol.STATUS_DONE
     assert await env.status(other_id) == protocol.STATUS_QUEUED
-    done = await env.store.queue.last_message(job_id, protocol.MSG_DONE)
+    done = await env.store.queue.lookup.last_message(job_id, protocol.MSG_DONE)
     assert done.payload[protocol.PAYLOAD_TOKENS] == 220
     assert done.payload[protocol.PAYLOAD_COST_USD] == 0.0
     assert await env.inbox_kinds() == [
@@ -141,7 +141,7 @@ async def test_owner_question_job_waits_for_answer_as_before(env, monkeypatch):
     worker, model, journal, job_id = await park_job(env, model, monkeypatch, QuestionLoop)
 
     assert await env.status(job_id) == protocol.STATUS_WAITING_OWNER
-    question = await env.store.queue.last_message(job_id, protocol.MSG_QUESTION)
+    question = await env.store.queue.lookup.last_message(job_id, protocol.MSG_QUESTION)
     assert question.payload[protocol.PAYLOAD_TEXT] == "стоп-кран?"
     assert worker._busy.holding_for_owner() == [job_id]
     assert worker.parked_jobs == [job_id]

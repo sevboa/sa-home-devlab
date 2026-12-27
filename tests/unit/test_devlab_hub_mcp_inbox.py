@@ -33,7 +33,7 @@ async def grow_progress_counters(store, job_id):
         {protocol.PAYLOAD_TOKENS: 500, protocol.PAYLOAD_COST_USD: 0.25},
         executor="pc",
     )
-    await store.queue.note_live({job_id: {protocol.FIELD_MODEL_STEPS: 7, protocol.FIELD_FOLDS: 1}})
+    await store.queue.observation.note_live({job_id: {protocol.FIELD_MODEL_STEPS: 7, protocol.FIELD_FOLDS: 1}})
 
 
 async def ask_question(store, job_id):
@@ -53,7 +53,7 @@ async def test_running_job_status_is_unchanged_only_without_meaningful_change(
     await register(client, store, alice)
     _, submitted = await submit(client, alice)
     job_id = submitted["job"]["id"]
-    await store.queue.claim("pc", [MODEL])
+    await store.queue.dispatch.claim("pc", [MODEL])
     await store.queue.post_from_executor(job_id, protocol.MSG_STARTED, executor="pc")
     await call(client, alice, protocol.TOOL_STATUS, id=job_id)
     await change(store, job_id)
@@ -73,7 +73,7 @@ async def test_inbox_with_new_message_is_not_unchanged(client, store, alice):
     _, submitted = await submit(client, alice)
     job_id = submitted["job"]["id"]
     await call(client, alice, protocol.TOOL_INBOX)
-    await store.queue.claim("pc", [MODEL])
+    await store.queue.dispatch.claim("pc", [MODEL])
     await store.queue.post_from_executor(
         job_id, protocol.MSG_QUESTION, {protocol.PAYLOAD_TEXT: "как?"}, executor="pc"
     )

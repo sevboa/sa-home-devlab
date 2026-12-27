@@ -151,7 +151,7 @@ async def test_add_project_creates_repo_with_hook(store):
     assert hook.is_file() and os.access(hook, os.X_OK)
     with pytest.raises(HubError):
         await store.add_project(PROJECT)
-    assert await store.queue.has_project(PROJECT)
+    assert await store.queue.projects.has_project(PROJECT)
 
 
 async def test_fetch_without_token_is_401(server):

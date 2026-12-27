@@ -129,7 +129,7 @@ DONE = {
 
 
 async def claim_test(store):
-    return await store.queue.claim("pc", [], [protocol.JOB_KIND_TEST])
+    return await store.queue.dispatch.claim("pc", [], [protocol.JOB_KIND_TEST])
 
 
 async def all_jobs_app(store, name):

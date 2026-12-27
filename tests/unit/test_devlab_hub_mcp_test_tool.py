@@ -86,7 +86,7 @@ async def test_devlab_test_missing_ref_hints_push(client, store, alice, ref):
     await register(client, store, alice)
     is_error, text = await call(client, alice, protocol.TOOL_TEST, project=PROJECT, ref=ref)
     assert is_error and "git push" in text and "test/alice/" in text
-    assert await store.queue.list_jobs() == []
+    assert await store.queue.lookup.list_jobs() == []
 
 
 @pytest.mark.parametrize("wait", [-1, protocol.TEST_WAIT_MAX_S + 1])

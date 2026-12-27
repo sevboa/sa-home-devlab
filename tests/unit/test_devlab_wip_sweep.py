@@ -23,7 +23,7 @@ async def make_job(env, name: str, ending: str | None) -> str:
         base_branch=base,
     )
     job_id = data["job"]["id"]
-    await env.store.queue.claim("exec", ["flint"])
+    await env.store.queue.dispatch.claim("exec", ["flint"])
     if ending is not None:
         await env.store.queue.post_from_executor(job_id, ending, {protocol.PAYLOAD_TEXT: "x"})
     return job_id
@@ -41,7 +41,7 @@ async def test_purge_removes_old_ended_and_orphaned_wip_only(env):
     for branch in branches:
         await env.push(branch, {"a.txt": b"x"}, env.executor_token)
 
-    await env.store.queue.purge(5, now=utc_now() + timedelta(days=6))
+    await env.store.queue.observation.purge(5, now=utc_now() + timedelta(days=6))
 
     assert await hub_branch(env, wip(stopped)) is None
     assert await hub_branch(env, wip(failed)) is None
@@ -56,7 +56,7 @@ async def test_purge_keeps_recent_ended_wip(env):
     for job_id in (stopped, failed):
         await env.push(wip(job_id), {"a.txt": b"x"}, env.executor_token)
 
-    await env.store.queue.purge(5)
+    await env.store.queue.observation.purge(5)
 
     assert await hub_branch(env, wip(stopped)) is not None
     assert await hub_branch(env, wip(failed)) is not None
