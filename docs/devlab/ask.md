@@ -4,7 +4,7 @@
 
 ## Как ставится
 
-Инструмент `devlab_ask` (`src/sa_home_devlab/hub/mcp_tools.py`, `ask`) заполняет шаблон `template`
+Инструмент `devlab_ask` (`src/sa_home_devlab/hub/mcp_jobs.py`, `ask`) заполняет шаблон `template`
 полям из `fields` (`filled_prompt`) и ставит задание через `HubQueue.submit_ask`
 (`src/sa_home_devlab/hub/queue.py`): в очереди появляется задание `protocol.JOB_KIND_ASK` с текстом
 `task` — уже готовым промптом, и моделью из `model`. `wait > 0` ждёт терминального статуса

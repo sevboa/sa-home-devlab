@@ -9,7 +9,7 @@ from sa_home_node.proto.wire import ERR_UNKNOWN_ACTION, ProtoError
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub.errors import HubError
-from sa_home_devlab.hub.mcp_tools import job_view, live_fields
+from sa_home_devlab.hub.mcp_views import job_view, live_fields
 from sa_home_devlab.hub.nodes import NodeDirectory
 from sa_home_devlab.hub.queue import DEFAULT_PAGE
 from sa_home_devlab.hub.store import HubStore

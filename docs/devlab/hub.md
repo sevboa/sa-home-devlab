@@ -1,6 +1,6 @@
 # devlab_list: фильтрация по клиенту
 
-2026-12-11. `devlab_list` (`mcp_tools.list_jobs`) теперь поддерживает параметр `client`.
+2026-12-11. `devlab_list` (`mcp_jobs.list_jobs`) теперь поддерживает параметр `client`.
 Поведение зависит от роли principal:
 - Роль `client` — видит только свои задания (как раньше), параметр `client` игнорируется.
 - Не-клиентские роли (`executor`, `gateway`) — видят все задания; параметр `client` фильтрует по имени клиента.
@@ -14,16 +14,16 @@
 all_jobs_clients = ["web"]
 ```
 
-Поле `role` добавлено в `mcp_tools.Context` (по умолчанию `ROLE_CLIENT`), передаётся из `mcp_http.py` при создании контекста.
+Поле `role` добавлено в `mcp_core.Context` (по умолчанию `ROLE_CLIENT`), передаётся из `mcp_http.py` при создании контекста.
 
 # Задания из чата без git: devlab_branches, devlab_base, devlab_file, devlab_diff
 
 2026-12-18. Клиенту без git (чат) нечем было создать `base/<имя>`, а `devlab_submit` без готовой ветки отказывал советом `git push`. Теперь:
 
-- `devlab_branches project [prefix] [limit]` (`mcp_tools.branches`) — ветки хаба свежими сверху (`wip/`, `test/`, `archive/` скрыты, пока не задан `prefix`) и ветки/теги основного репозитория (`upstream`: `main`/`master`, теги от новых к старым, остальные ветки; `null`, если он не настроен).
-- `devlab_base project name from_ref` (`mcp_tools.base`) — ставит `base/<name>` на коммит `from_ref`: сначала ветка хаба, затем `git fetch` ветки или тега из основного репозитория (`repos.fetch_upstream`). Существующая база передвигается, прежний коммит в `previous_sha`.
+- `devlab_branches project [prefix] [limit]` (`mcp_repos.branches`) — ветки хаба свежими сверху (`wip/`, `test/`, `archive/` скрыты, пока не задан `prefix`) и ветки/теги основного репозитория (`upstream`: `main`/`master`, теги от новых к старым, остальные ветки; `null`, если он не настроен).
+- `devlab_base project name from_ref` (`mcp_repos.base`) — ставит `base/<name>` на коммит `from_ref`: сначала ветка хаба, затем `git fetch` ветки или тега из основного репозитория (`repos.fetch_upstream`). Существующая база передвигается, прежний коммит в `previous_sha`.
 - Отказ `devlab_submit` по отсутствующей ветке называет оба инструмента.
-- Приёмка из чата: `devlab_file project ref path [start_line] [max_lines]` (`mcp_tools.read_file`) читает файл ветки хаба (план архитектора, код агента), `devlab_diff project ref base [paths] [max_chars]` (`mcp_tools.show_diff`) отдаёт `git diff --stat` и дифф `base...ref`, обрезанный по `max_chars` (`truncated`).
+- Приёмка из чата: `devlab_file project ref path [start_line] [max_lines]` (`mcp_repos.read_file`) читает файл ветки хаба (план архитектора, код агента), `devlab_diff project ref base [paths] [max_chars]` (`mcp_repos.show_diff`) отдаёт `git diff --stat` и дифф `base...ref`, обрезанный по `max_chars` (`truncated`).
 
 Основной репозиторий проекта задаётся в `[devlab_hub]` (путь или URL, который читает `git` на ноде хаба):
 
@@ -36,7 +36,7 @@ my-project = "/srv/git/my-project"
 
 # Язык описаний инструментов
 
-2026-12-18. Тексты, которые MCP отдаёт модели (`instructions`, описания инструментов и полей, ресурсы), лежат каталогами `hub/resources/tools.en.toml` и `tools.ru.toml` с одинаковыми ключами (`hub/tool_texts.py`, `ToolTexts`); числа пределов подставляются из `mcp_tools.TEXT_VALUES`. Английский — основной: локальные модели надёжнее следуют английским инструкциям; русский — копия для людей и для `tools_lang = "ru"`. Ресурсы: `usage.en.md`, `task-template.en.md` и русские `usage.md`, `task-template.md` (их же читают агенты, `task_template.py`). `devlab_guide` читает `devlab_guide.<язык>.md` из `content_dir`. Заголовки разделов task.md и ошибки хаба остаются русскими.
+2026-12-18. Тексты, которые MCP отдаёт модели (`instructions`, описания инструментов и полей, ресурсы), лежат каталогами `hub/resources/tools.en.toml` и `tools.ru.toml` с одинаковыми ключами (`hub/tool_texts.py`, `ToolTexts`); числа пределов подставляются из `mcp_texts.TEXT_VALUES`. Английский — основной: локальные модели надёжнее следуют английским инструкциям; русский — копия для людей и для `tools_lang = "ru"`. Ресурсы: `usage.en.md`, `task-template.en.md` и русские `usage.md`, `task-template.md` (их же читают агенты, `task_template.py`). `devlab_guide` читает `devlab_guide.<язык>.md` из `content_dir`. Заголовки разделов task.md и ошибки хаба остаются русскими.
 
 ```toml
 [devlab_hub]
@@ -159,8 +159,8 @@ MCP отдаёт их на языке `tools_lang` из `resources/tools.<lang>.
 
 ## 2026-12-22: devlab_watch и devlab_unwatch — подписка чата из MCP
 
-Чат Open WebUI сам записывается на события: `devlab_watch chat_id ids` (`mcp_tools.watch`) и
-`devlab_unwatch chat_id ids` (`mcp_tools.unwatch`). Пустой `ids` — ошибка `watch_ids_empty`.
+Чат Open WebUI сам записывается на события: `devlab_watch chat_id ids` (`mcp_inbox.watch`) и
+`devlab_unwatch chat_id ids` (`mcp_inbox.unwatch`). Пустой `ids` — ошибка `watch_ids_empty`.
 Оба возвращают `{"watching": [...]}` — id, на которые чат подписан после вызова; список берёт
 `hub/store.py`, `HubStore.watching` (SQL `WATCHING_SQL`). Подписки хранит `hub/watch.py`, `HubWatch`,
 через `hub/store.py`, `HubStore.watches`: подписка на эпик покрывает его задания, отписка эпика
@@ -212,12 +212,12 @@ MCP отдаёт их на языке `tools_lang` из `resources/tools.<lang>.
 
 ## 2026-12-24: задание-ревью с compare_ref
 
-`devlab_submit(..., compare_ref=...)` (`hub/mcp_tools.py:submit`) и
+`devlab_submit(..., compare_ref=...)` (`hub/mcp_jobs.py:submit`) и
 `hub/queue.py:HubQueue.submit` принимают необязательный параметр `compare_ref`, который
 сохраняется в параметрах задания под ключом `protocol.PARAM_COMPARE_REF` (`"compare_ref"`).
 При постановке значение обрезается через `strip()`; пустое не сохраняется.
 
-- В `hub/mcp_tools.py:submit` непустой `compare_ref` проверяется как ветка хаба: отвергается `..`,
+- В `hub/mcp_jobs.py:submit` непустой `compare_ref` проверяется как ветка хаба: отвергается `..`,
   вызывается `check_ref_name(compare_ref, "compare_ref")` (ошибка `ref_name_invalid`), а если проект
   уже зарегистрирован в хабе — `repos.branch_exists(...)` (ошибка `ref_missing`).
 - В `hub/queue.py:HubQueue.submit` непустой `compare_ref` проверяется так же: отвергаются значения,
@@ -228,3 +228,14 @@ MCP отдаёт их на языке `tools_lang` из `resources/tools.<lang>.
   `<protocol.REVIEW_DIFF_DIR>/<job_id>.diff` (`plans/review/<job_id>.diff`) одновременно в рабочей
   копии и в baseline, добавляет путь в `info/exclude`, чтобы `diff()` оставался пустым и файл диффа
   никогда не попадал в коммит, и сохраняет его при возобновлении задания (`agent_job_setup.py`).
+
+## Устройство MCP-инструментов (2026-12-27)
+
+Реестр `hub/mcp_tools.py` хранит порядок `TOOLS`, `TOOLS_BY_NAME`, `visible_tools`, ресурсы и `guide`.
+Обработчики лежат по областям: `hub/mcp_jobs.py` (submit, test, ask, list, status, resume, stop, review),
+`hub/mcp_epics.py`, `hub/mcp_inbox.py` (inbox, ack, send, answer, watch), `hub/mcp_repos.py` (project_*,
+branches, base, read_file, show_diff). Общее: `hub/mcp_core.py` (`Context`, `Param`, `Tool`,
+`check_ref_name`), `hub/mcp_limits.py` (пределы), `hub/mcp_texts.py` (`tool_texts`, `error_text`,
+`model_warnings`), `hub/mcp_views.py` (`job_view`, `live_fields`, `status_message`). Области не
+импортируют реестр. Тесты разложены так же: `tests/unit/test_devlab_hub_mcp*.py`, общие фикстуры и помощники в
+`tests/unit/support/hub_mcp_env.py`.

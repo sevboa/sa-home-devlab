@@ -11,7 +11,8 @@ import pytest
 from sa_home_devlab import protocol
 from sa_home_devlab.address import resolve_bind_address
 from sa_home_devlab.config import DevlabHubConfig, DevlabModelsConfig
-from sa_home_devlab.hub.mcp_tools import Context, epic_submit
+from sa_home_devlab.hub.mcp_core import Context
+from sa_home_devlab.hub.mcp_epics import epic_submit
 from sa_home_devlab.hub.store import HubStore
 
 PROJECT = "demo"
