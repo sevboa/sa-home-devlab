@@ -18,7 +18,7 @@ from sa_home_devlab.agent.sandbox import (
     reported_failures,
 )
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import changed_test_files, is_test_file, without_xdist
+from sa_home_devlab.agent.tools_exec import changed_test_files, is_test_file, without_xdist
 from sa_home_devlab.hub.epic_plan import PlanTask, check_plan, plan_test_files
 from sa_home_devlab.hub.task_parts import compose_task, part_reasons
 from sa_home_devlab.hygiene.checker import (
