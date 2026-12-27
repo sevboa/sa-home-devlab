@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sa_home_node.proto.server import ProtoServer
 
-from sa_home_devlab.agent.loop import AgentLimits
+from sa_home_devlab.agent.loop_state import AgentLimits
 from sa_home_devlab.agent.model import ModelFactory
 from sa_home_devlab.agent.prompt_texts import use_prompt_texts
 from sa_home_devlab.config import DevlabConfig

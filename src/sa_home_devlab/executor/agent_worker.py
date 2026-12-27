@@ -20,7 +20,8 @@ from sa_home_devlab.agent.adapters import AdapterChat, CallAdapter, resolve_call
 from sa_home_devlab.agent.context import estimate_tokens
 from sa_home_devlab.agent.dialog import Dialog
 from sa_home_devlab.agent.guard import FinishGuard
-from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentResult, AgentStatus, Crane
+from sa_home_devlab.agent.loop import AgentLoop
+from sa_home_devlab.agent.loop_state import AgentLimits, AgentResult, AgentStatus, Crane
 from sa_home_devlab.agent.model import ModelFactory
 from sa_home_devlab.agent.notes import NOTES_SUFFIX, AgentNotes, prune_notes
 from sa_home_devlab.agent.paths import tracked_but_closed
