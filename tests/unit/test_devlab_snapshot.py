@@ -212,7 +212,7 @@ def test_wait_command_success(capsys, token_file):
     settings = FakeSettings()
     code = wait_command(
         settings,
-        "job-123",
+        ["job-123"],
         interval=1.0,
         timeout=60.0,
         token_path=token_file,
@@ -244,7 +244,7 @@ def test_wait_command_timeout(capsys, token_file):
     settings = FakeSettings()
     code = wait_command(
         settings,
-        "job-456",
+        ["job-456"],
         interval=10.0,
         timeout=30.0,
         token_path=token_file,
@@ -269,7 +269,7 @@ def test_wait_command_hub_error(capsys, token_file):
     settings = FakeSettings()
     code = wait_command(
         settings,
-        "job-789",
+        ["job-789"],
         interval=1.0,
         timeout=60.0,
         token_path=token_file,
@@ -288,7 +288,7 @@ def test_wait_command_invalid_params(capsys, token_file):
     settings = FakeSettings()
     code = wait_command(
         settings,
-        "",
+        [],
         interval=1.0,
         timeout=60.0,
         token_path=token_file,
@@ -333,7 +333,7 @@ def test_watch_command_success(capsys, token_file):
         token_path=token_file,
         call=fake_call,
         sleep=lambda s: None,
-        clock=lambda: 0.0,
+        clock=lambda: call_count[0] * 10.0,
     )
     captured = capsys.readouterr()
     assert code == 0

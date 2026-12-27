@@ -26,8 +26,8 @@ WAIT_REQUEST_TIMEOUT_S = 15
 WAIT_MAX_HUB_FAILURES = 3
 WATCH_PAGE = 100
 WATCH_PAYLOAD_CHARS = 300
-WATCH_PAGE = 100
 WATCH_INTERVAL_S = 10.0
+WAIT_DETAIL_CHARS = 300
 WATCH_DEFAULT_SKIP = (protocol.MSG_STARTED, protocol.MSG_STEP_DONE)
 EXIT_TIMEOUT = 124
 SNAPSHOT_MESSAGE = "devlab snapshot"
@@ -359,6 +359,20 @@ def call_status(url: str, token: str, job_id: str) -> dict[str, Any]:
     return call_tool(url, token, protocol.TOOL_STATUS, {"id": job_id})
 
 
+WAIT_EVENTS_BY_STATUS = {
+    protocol.STATUS_DONE: protocol.MSG_DONE,
+    protocol.STATUS_FAILED: protocol.MSG_FAILED,
+    protocol.STATUS_STOPPED: protocol.MSG_STOPPED,
+    protocol.STATUS_WAITING_OWNER: protocol.MSG_QUESTION,
+}
+WAIT_DETAIL_FIELDS_BY_STATUS = {
+    protocol.STATUS_DONE: None,
+    protocol.STATUS_FAILED: "reason",
+    protocol.STATUS_STOPPED: "reason",
+    protocol.STATUS_WAITING_OWNER: protocol.FIELD_QUESTION,
+}
+
+
 def wait_summary(job_id: str, view: dict[str, Any]) -> str:
     line: dict[str, Any] = {"id": job_id, "status": view.get("status") or "unknown"}
     if view.get("result") is not None:
@@ -366,9 +380,21 @@ def wait_summary(job_id: str, view: dict[str, Any]) -> str:
     return json.dumps(line, ensure_ascii=False)
 
 
+def wait_event_line(job_id: str, view: dict[str, Any]) -> str:
+    status = view.get("status") or "unknown"
+    event = WAIT_EVENTS_BY_STATUS.get(status, protocol.MSG_QUESTION)
+    line: dict[str, Any] = {"id": job_id, "status": status, "event": event}
+    detail_field = WAIT_DETAIL_FIELDS_BY_STATUS.get(status)
+    if detail_field and view.get(detail_field):
+        line["detail"] = str(view[detail_field])[:WAIT_DETAIL_CHARS]
+    if view.get("result") is not None:
+        line["result"] = view["result"]
+    return json.dumps(line, ensure_ascii=False)
+
+
 def wait_command(
     settings,
-    job_id: str,
+    job_ids: Collection[str],
     *,
     interval: float = WAIT_INTERVAL_S,
     timeout: float = WAIT_TIMEOUT_S,
@@ -378,7 +404,7 @@ def wait_command(
     clock: Callable[[], float] = time.monotonic,
 ) -> int:
     try:
-        if not job_id:
+        if not job_ids:
             raise SnapshotError("не указан id задания")
         if interval <= 0 or timeout <= 0:
             raise SnapshotError("--interval и --timeout должны быть больше нуля")
@@ -387,12 +413,14 @@ def wait_command(
     except SnapshotError as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)
         return 1
+    pending = list(dict.fromkeys(job_ids))
     deadline = clock() + timeout
     failures = 0
-    last: dict[str, Any] = {}
+    views: dict[str, dict[str, Any]] = {}
     while True:
         try:
-            last = poll(url, token, job_id)
+            for job_id in pending:
+                views[job_id] = poll(url, token, job_id)
             failures = 0
         except HubUnavailable as exc:
             failures += 1
@@ -403,13 +431,20 @@ def wait_command(
             print(f"Ошибка: {str(exc).replace(token, '***')}", file=sys.stderr)
             return 1
         else:
-            if last.get("status") in WAIT_DONE_STATUSES:
-                print(wait_summary(job_id, last))
+            events = [
+                wait_event_line(job_id, view)
+                for job_id, view in views.items()
+                if WAIT_EVENTS_BY_STATUS.get(view.get("status") or "unknown")
+            ]
+            if events:
+                for line in events:
+                    print(line, flush=True)
                 return 0
         remaining = deadline - clock()
         if remaining <= 0:
-            print(f"Тайм-аут {timeout:g} с: задание не завершилось", file=sys.stderr)
-            print(wait_summary(job_id, last))
+            print(f"Тайм-аут {timeout:g} с: задания не завершились", file=sys.stderr)
+            for job_id in pending:
+                print(wait_summary(job_id, views.get(job_id, {})), flush=True)
             return EXIT_TIMEOUT
         sleep(min(interval, remaining))
 
@@ -427,8 +462,10 @@ def watch_line(message: dict[str, Any]) -> str:
     )
 
 
-def watch_query(cursor: int, kinds: Collection[str] | None) -> dict[str, Any]:
+def watch_query(cursor: int, kinds: Collection[str] | None, job_id: str | None) -> dict[str, Any]:
     query: dict[str, Any] = {"since": cursor, "unread": False, "limit": WATCH_PAGE}
+    if job_id is not None:
+        query[protocol.FIELD_JOB_ID] = job_id
     if kinds is not None:
         query["kinds"] = list(kinds)
     return query
@@ -458,13 +495,32 @@ def watch_command(
     except SnapshotError as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)
         return 1
+    watched = list(dict.fromkeys(jobs)) if jobs else [""]
+    cursors: dict[str, int] = {}
     deadline = clock() + timeout
     failures = 0
-    cursor = 0
-    printed_upto = 0
     while True:
         try:
-            reply = call(url, token, protocol.TOOL_INBOX, watch_query(cursor, kinds))
+            for job_id in watched:
+                printed_seq = 0
+                while True:
+                    reply = call(
+                        url,
+                        token,
+                        protocol.TOOL_INBOX,
+                        watch_query(cursors.get(job_id, 0), kinds, job_id or None),
+                    )
+                    messages = reply.get(protocol.FIELD_MESSAGES) or []
+                    cursors[job_id] = reply.get(protocol.FIELD_CURSOR, cursors.get(job_id, 0))
+                    for message in messages:
+                        if not message.get("read") and watch_wants(message["kind"], kinds):
+                            print(watch_line(message), flush=True)
+                            printed_seq = max(printed_seq, message["seq"])
+                    if len(messages) < WATCH_PAGE or clock() > deadline:
+                        break
+                if not job_id and printed_seq:
+                    call(url, token, protocol.TOOL_ACK, {"upto": printed_seq})
+            failures = 0
         except HubUnavailable as exc:
             failures += 1
             if failures >= WAIT_MAX_HUB_FAILURES:
@@ -473,59 +529,9 @@ def watch_command(
         except SnapshotError as exc:
             print(f"Ошибка: {str(exc).replace(token, '***')}", file=sys.stderr)
             return 1
-        else:
-            failures = 0
-            messages = reply.get(protocol.FIELD_MESSAGES) or []
-            cursor = reply.get(protocol.FIELD_CURSOR, cursor)
-            if not messages:
-                break
-            for message in messages:
-                if not message.get("read") and watch_wants(message["kind"], kinds) and (jobs is None or message["job_id"] in jobs):
-                    print(watch_line(message), flush=True)
-                    if jobs is None:
-                        printed_upto = message["seq"]
-            continue
-        remaining = deadline - clock()
-        if remaining <= 0:
+        if clock() > deadline:
             return 0
-        sleep(min(interval, remaining))
-    if printed_upto:
-        try:
-            call(url, token, protocol.TOOL_ACK, {"upto": printed_upto})
-        except (HubUnavailable, SnapshotError):
-            pass
-    while True:
-        try:
-            reply = call(url, token, protocol.TOOL_INBOX, watch_query(cursor, kinds))
-            messages = reply.get(protocol.FIELD_MESSAGES) or []
-            fresh = reply.get(protocol.FIELD_CURSOR, cursor)
-            if messages:
-                for message in messages:
-                    if (jobs is None or message["job_id"] in jobs) and watch_wants(
-                        message["kind"], kinds
-                    ):
-                        print(watch_line(message), flush=True)
-                if jobs is None:
-                    call(url, token, protocol.TOOL_ACK, {"upto": fresh})
-                cursor = fresh
-        except HubUnavailable as exc:
-            failures += 1
-            if failures >= WAIT_MAX_HUB_FAILURES:
-                print(f"Ошибка: хаб недоступен {failures} опроса подряд: {exc}", file=sys.stderr)
-                return 1
-        except SnapshotError as exc:
-            print(f"Ошибка: {str(exc).replace(token, '***')}", file=sys.stderr)
-            return 1
-        else:
-            failures = 0
-            if not messages:
-                return 0
-            if len(messages) == WATCH_PAGE:
-                continue
-        remaining = deadline - clock()
-        if remaining <= 0:
-            return 0
-        sleep(min(interval, remaining))
+        sleep(min(interval, max(deadline - clock(), 0.001)))
 
 
 def reviews_command(

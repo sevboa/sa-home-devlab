@@ -197,7 +197,7 @@ async def test_run_wait_calls_wait_command(ctx):
         await cmd.run(ctx, args)
     mock_wait.assert_called_once()
     call_kwargs = mock_wait.call_args
-    assert call_kwargs[0][1] == JOB_ID
+    assert call_kwargs[0][1] == [JOB_ID]
     assert call_kwargs[1]["interval"] == INTERVAL
     assert call_kwargs[1]["timeout"] == TIMEOUT
 
