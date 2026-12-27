@@ -512,7 +512,6 @@ def watch_command(
                     )
                     messages = reply.get(protocol.FIELD_MESSAGES) or []
                     cursors[job_id] = reply.get(protocol.FIELD_CURSOR, cursors.get(job_id, 0))
-                    printed_seq = 0
                     for message in messages:
                         if not message.get("read") and watch_wants(message["kind"], kinds):
                             print(watch_line(message), flush=True)
