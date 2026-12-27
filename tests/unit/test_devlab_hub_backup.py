@@ -319,6 +319,12 @@ async def test_run_hub_does_not_run_fsck_during_startup(tmp_path: Path, monkeypa
         await task
 
 
+async def wait_for_file(path: Path) -> None:
+    async with asyncio.timeout(20):
+        while not await asyncio.to_thread(path.is_file):
+            await asyncio.sleep(0.02)
+
+
 async def test_fsck_loop_alerts_once_on_single_path_and_writes_stamp(tmp_path: Path, caplog):
     data_dir = tmp_path / "data"
     store = HubStore(data_dir)
@@ -351,7 +357,7 @@ async def test_fsck_loop_alerts_once_on_single_path_and_writes_stamp(tmp_path: P
         task = asyncio.create_task(
             fsck_loop(ctx, server, data_dir, store.git_root, initial_delay_s=0.0, interval_s=3600.0)
         )
-        await asyncio.sleep(0.3)
+        await wait_for_file(data_dir / FSCK_STAMP_NAME)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -375,7 +381,7 @@ async def test_fsck_loop_alerts_once_on_single_path_and_writes_stamp(tmp_path: P
             interval_s=3600.0,
         )
     )
-    await asyncio.sleep(0.3)
+    await wait_for_file(data_dir / FSCK_STAMP_NAME)
     task2.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task2
