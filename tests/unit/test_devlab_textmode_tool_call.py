@@ -2,7 +2,7 @@ import json
 
 from sa_home_devlab.agent.model import ModelReply, ToolCall
 from sa_home_devlab.agent.textmode import text_reply
-from sa_home_devlab.agent.tools import TOOL_EXECUTE
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE
 
 
 def test_single_tool_call_entry_converted_to_execute():

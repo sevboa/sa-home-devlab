@@ -3,10 +3,12 @@ from __future__ import annotations
 import sys
 
 from sa_home_devlab.agent.guard import FinishGuard
-from sa_home_devlab.agent.loop import AgentLimits, AgentLoop
+from sa_home_devlab.agent.loop import AgentLoop
+from sa_home_devlab.agent.loop_state import AgentLimits
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import TOOL_FINISH, TOOL_READ_FILE, ToolBox
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_FINISH, TOOL_READ_FILE
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
 
 GREEN_TEST = (sys.executable, "-c", "import sys; sys.exit(0)")

@@ -97,10 +97,10 @@ class HubEnv:
         return run_git(work, "rev-parse", "HEAD").stdout.strip()
 
     async def status(self, job_id: str) -> str:
-        return (await self.store.queue.get_job(job_id)).status
+        return (await self.store.queue.lookup.get_job(job_id)).status
 
     async def inbox_kinds(self) -> list[str]:
-        return [message.kind for message in await self.store.queue.inbox(CLIENT)]
+        return [message.kind for message in await self.store.queue.inbox.for_client(CLIENT)]
 
     def worker_hub(self) -> ExecutorHub:
         hub = ExecutorHub(self.hub_url, self.executor_token)

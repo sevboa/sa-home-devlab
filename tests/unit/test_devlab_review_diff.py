@@ -7,16 +7,17 @@ from typing import Any
 import pytest
 
 from sa_home_devlab import protocol
-from sa_home_devlab.agent import tools as tools_module
+from sa_home_devlab.agent import tools_script as tools_script_module
 from sa_home_devlab.agent.loop import AgentLoop
 from sa_home_devlab.agent.prompt import REVIEW_DIFF_TITLE, build_task
 from sa_home_devlab.agent.repo import AgentRepo, agent_author
 from sa_home_devlab.agent.script import worker_argv
-from sa_home_devlab.agent.tools import DIFF_EMPTY
+from sa_home_devlab.agent.tools_host import DIFF_EMPTY
 from sa_home_devlab.config import DevlabProfileConfig
+from sa_home_devlab.executor import agent_job_setup, agent_state
 from sa_home_devlab.executor import agent_worker as agent_worker_module
 from sa_home_devlab.executor.mirror import ProjectMirror, remote_url
-from sa_home_devlab.hub import mcp_tools
+from sa_home_devlab.hub import mcp_core, mcp_jobs
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.tool_texts import TOOLS_LANGS, load_catalog
 from tests.unit.support import hub_env
@@ -136,7 +137,7 @@ async def test_mcp_submit_persists_valid_compare_ref(env):
     )
     job_id = data["job"]["id"]
     assert data["job"]["params"][protocol.PARAM_COMPARE_REF] == BEFORE
-    assert (await env.store.queue.get_job(job_id)).params[protocol.PARAM_COMPARE_REF] == BEFORE
+    assert (await env.store.queue.lookup.get_job(job_id)).params[protocol.PARAM_COMPARE_REF] == BEFORE
 
 
 @pytest.mark.parametrize("compare_ref", ["", "   "])
@@ -157,9 +158,9 @@ async def test_mcp_submit_omits_empty_compare_ref(env, compare_ref):
 @pytest.mark.parametrize("bad_ref", ["-bad", "a..b", "bad~1", "bad ref"])
 async def test_mcp_submit_rejects_invalid_compare_ref(env, bad_ref):
     await push_review_refs(env)
-    ctx = mcp_tools.Context(env.store, CLIENT)
+    ctx = mcp_core.Context(env.store, CLIENT)
     with pytest.raises(HubError) as exc_info:
-        await mcp_tools.submit(
+        await mcp_jobs.submit(
             ctx,
             project=PROJECT,
             model=MODEL,
@@ -173,9 +174,9 @@ async def test_mcp_submit_rejects_invalid_compare_ref(env, bad_ref):
 
 async def test_mcp_submit_rejects_missing_compare_ref(env):
     await push_review_refs(env)
-    ctx = mcp_tools.Context(env.store, CLIENT)
+    ctx = mcp_core.Context(env.store, CLIENT)
     with pytest.raises(HubError) as exc_info:
-        await mcp_tools.submit(
+        await mcp_jobs.submit(
             ctx,
             project=PROJECT,
             model=MODEL,
@@ -193,9 +194,9 @@ async def test_mcp_submit_rejects_tag_compare_ref(env):
     sha = run_git(work, "rev-parse", "HEAD").stdout.strip()
     bare = env.store.git_root / f"{PROJECT}.git"
     assert run_git(bare, "update-ref", "refs/tags/v1.0.0", sha).returncode == 0
-    ctx = mcp_tools.Context(env.store, CLIENT)
+    ctx = mcp_core.Context(env.store, CLIENT)
     with pytest.raises(HubError) as exc_info:
-        await mcp_tools.submit(
+        await mcp_jobs.submit(
             ctx,
             project=PROJECT,
             model=MODEL,
@@ -248,7 +249,7 @@ async def test_agent_repo_exclude_path_ignores_empty_and_root(tmp_path, empty_pa
 
 
 async def test_prepare_review_diff_preserves_existing_on_resumed_run(env, monkeypatch):
-    worker = make_worker(env, ScriptedChatModel())
+    make_worker(env, ScriptedChatModel())
     job = await env.store.queue.submit(
         CLIENT,
         PROJECT,
@@ -259,12 +260,12 @@ async def test_prepare_review_diff_preserves_existing_on_resumed_run(env, monkey
     )
     root = env.tmp_path / "resume-run"
     root.mkdir()
-    (root / agent_worker_module.DIALOG_FILE).write_text("{}", encoding="utf-8")
+    (root / agent_state.DIALOG_FILE).write_text("{}", encoding="utf-8")
     mirror = make_mirror(env)
-    run = agent_worker_module.JobRun(job, root, mirror)
-    workdir = root / agent_worker_module.WORK_DIR
-    git_dir = root / agent_worker_module.GIT_DIR
-    base_dir = root / agent_worker_module.BASE_DIR
+    run = agent_state.JobRun(job, root, mirror)
+    workdir = root / agent_state.WORK_DIR
+    git_dir = root / agent_state.GIT_DIR
+    base_dir = root / agent_state.BASE_DIR
     repo = AgentRepo(mirror, workdir, git_dir, job.id, agent_author(MODEL))
     rel = f"{protocol.REVIEW_DIFF_DIR}/{job.id}.diff"
     existing = workdir / rel
@@ -277,8 +278,10 @@ async def test_prepare_review_diff_preserves_existing_on_resumed_run(env, monkey
 
     monkeypatch.setattr(mirror, "diff_refs", fail_diff_refs)
     baseline: dict[str, str] = {}
-    resumed = (root / agent_worker_module.DIALOG_FILE).exists()
-    result = await worker._prepare_review_diff(run, repo, base_dir, baseline, resumed=resumed)
+    resumed = (root / agent_state.DIALOG_FILE).exists()
+    result = await agent_job_setup.prepare_review_diff(
+        run, repo, base_dir, baseline, resumed=resumed
+    )
 
     assert result == rel
     assert existing.read_bytes() == preserved
@@ -302,7 +305,9 @@ def test_build_task_includes_review_diff_section():
 
 async def test_agent_worker_review_diff_end_to_end(env, monkeypatch):
     monkeypatch.setattr(
-        tools_module, "worker_argv", lambda config: worker_argv(config, python=sys.executable)
+        tools_script_module,
+        "worker_argv",
+        lambda config: worker_argv(config, python=sys.executable),
     )
     captured: dict[str, Any] = {}
 

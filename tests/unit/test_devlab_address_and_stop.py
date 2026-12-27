@@ -11,7 +11,8 @@ import pytest
 from sa_home_devlab import protocol
 from sa_home_devlab.address import resolve_bind_address
 from sa_home_devlab.config import DevlabHubConfig, DevlabModelsConfig
-from sa_home_devlab.hub.mcp_tools import Context, epic_submit
+from sa_home_devlab.hub.mcp_core import Context
+from sa_home_devlab.hub.mcp_epics import epic_submit
 from sa_home_devlab.hub.store import HubStore
 
 PROJECT = "demo"
@@ -113,7 +114,7 @@ def plan(count=2):
 async def finish_tester(store, job_id, tests):
     items = "".join(f"\n- {test}" for test in tests)
     summary = "готово\n\n" + protocol.RED_TESTS_MARKER + items
-    job = await store.queue.get_job(job_id)
+    job = await store.queue.lookup.get_job(job_id)
     parent = await git(store, "rev-parse", protocol.HEADS_REF_PREFIX + job.base_branch)
     sha = await commit(store, parent, f"{job_id}.txt", "x")
     await git(store, "update-ref", protocol.HEADS_REF_PREFIX + protocol.AGENT_BRANCH_PREFIX + job_id, sha)
@@ -220,7 +221,7 @@ async def test_stop_queued_emits_stopped_once(store):
 async def test_stop_running_emits_stopped_once(store):
     hub_store, emitter = store
     job = await hub_store.queue.submit(CLIENT, PROJECT, MODEL, "task")
-    await hub_store.queue.claim(EXECUTOR, [MODEL])
+    await hub_store.queue.dispatch.claim(EXECUTOR, [MODEL])
     emitter.events.clear()
     await hub_store.queue.post_from_client(CLIENT, job.id, protocol.MSG_STOP, {})
     await hub_store.queue.post_from_executor(job.id, protocol.MSG_STOPPED, {}, executor=EXECUTOR)
@@ -233,7 +234,7 @@ async def test_replacing_epic_carries_red_filtered_by_tester_files(store):
     old_tasks = plan(2)
     old_tasks[0]["profile"] = protocol.PROFILE_TESTER
     old_epic_id = (await epic_submit(context, PROJECT, BASE, old_tasks))["epic"]["id"]
-    old_tester = await hub_store.queue.claim(EXECUTOR, [MODEL])
+    old_tester = await hub_store.queue.dispatch.claim(EXECUTOR, [MODEL])
     await finish_tester(
         hub_store, old_tester.id, ["tests/a.py::t1", "tests/a.py::t2", "tests/b.py::t3"]
     )
@@ -242,11 +243,11 @@ async def test_replacing_epic_carries_red_filtered_by_tester_files(store):
     new_tasks[0]["profile"] = protocol.PROFILE_TESTER
     new_tasks[0]["paths"] = ["tests/a.py"]
     new_result = await epic_submit(context, PROJECT, BASE, new_tasks, replaces=old_epic_id)
-    new_tester = await hub_store.queue.claim(EXECUTOR, [MODEL])
+    new_tester = await hub_store.queue.dispatch.claim(EXECUTOR, [MODEL])
     await finish_tester(hub_store, new_tester.id, ["tests/a.py::t1"])
-    developer = await hub_store.queue.claim(EXECUTOR, [MODEL])
+    developer = await hub_store.queue.dispatch.claim(EXECUTOR, [MODEL])
 
     epic = await hub_store.epics._load(new_result["epic"]["id"])
     assert json.loads(epic.carried_red) == ["tests/a.py::t1", "tests/a.py::t2", "tests/b.py::t3"]
-    developer_job = await hub_store.queue.get_job(developer.id)
+    developer_job = await hub_store.queue.lookup.get_job(developer.id)
     assert developer_job.params[protocol.PARAM_EPIC_RED_TESTS] == ["tests/a.py::t1", "tests/b.py::t3"]

@@ -9,11 +9,11 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from sa_home_devlab import protocol
-from sa_home_devlab.agent.loop import AgentLimits
+from sa_home_devlab.agent.loop_state import AgentLimits
 from sa_home_devlab.agent.model import GatewayChat, ModelError, ModelReply, parse_reply
 from sa_home_devlab.agent.prompt import reminder_for, with_flow_reminder
 from sa_home_devlab.agent.spend import JobSpend, SpendState
-from sa_home_devlab.executor.agent_worker import AGENT_STATE_FILE, AgentState
+from sa_home_devlab.executor.agent_state import AGENT_STATE_FILE, AgentState
 from sa_home_devlab.executor.hub import ExecutorHub
 from sa_home_devlab.executor.routing import (
     CatalogEntry,
@@ -292,7 +292,7 @@ async def test_spend_is_reported_and_totals_in_hub(env):
 
     assert await worker.claim_once()
 
-    job = await env.store.queue.get_job(job_id)
+    job = await env.store.queue.lookup.get_job(job_id)
     assert job.cost_usd == pytest.approx(0.7)
     shown = await env.mcp.call(protocol.TOOL_STATUS, id=job_id)
     assert shown["cost_usd"] == pytest.approx(0.7)
@@ -304,7 +304,7 @@ async def test_ceiling_is_across_questions_and_survives_restart(env):
     limits = AgentLimits(max_cost_usd=1.0)
     first, _, _ = await parked_worker(env, [PAID, PAID_ASK], limits=limits)
     assert await first.claim_once()
-    assert (await env.store.queue.get_job(job_id)).cost_usd == pytest.approx(1.2)
+    assert (await env.store.queue.lookup.get_job(job_id)).cost_usd == pytest.approx(1.2)
 
     model = ScriptedChatModel(PAID_FINISH)
     restarted = make_worker(env, model, limits=limits)
@@ -314,7 +314,7 @@ async def test_ceiling_is_across_questions_and_survives_restart(env):
 
     assert model.seen == []
     assert await env.status(job_id) == protocol.STATUS_WAITING_OWNER
-    question = await env.store.queue.last_message(job_id, protocol.MSG_QUESTION)
+    question = await env.store.queue.lookup.last_message(job_id, protocol.MSG_QUESTION)
     assert "потолок расхода" in question.payload[protocol.PAYLOAD_TEXT]
 
     await env.mcp.call(protocol.TOOL_ANSWER, id=job_id, text="продолжай")
@@ -322,7 +322,7 @@ async def test_ceiling_is_across_questions_and_survives_restart(env):
     assert await restarted.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_DONE
-    assert (await env.store.queue.get_job(job_id)).cost_usd == pytest.approx(1.3)
+    assert (await env.store.queue.lookup.get_job(job_id)).cost_usd == pytest.approx(1.3)
 
 
 async def test_free_model_charging_money_stops_with_question(env):
@@ -333,9 +333,9 @@ async def test_free_model_charging_money_stops_with_question(env):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_WAITING_OWNER
-    question = await env.store.queue.last_message(job_id, protocol.MSG_QUESTION)
+    question = await env.store.queue.lookup.last_message(job_id, protocol.MSG_QUESTION)
     assert "бесплатная модель начала тратить деньги" in question.payload[protocol.PAYLOAD_TEXT]
-    assert (await env.store.queue.get_job(job_id)).cost_usd == pytest.approx(0.01)
+    assert (await env.store.queue.lookup.get_job(job_id)).cost_usd == pytest.approx(0.01)
 
 
 async def test_remote_model_denied_unless_project_allows(env):
@@ -347,7 +347,7 @@ async def test_remote_model_denied_unless_project_allows(env):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_FAILED
-    failed = await env.store.queue.last_message(job_id, protocol.MSG_FAILED)
+    failed = await env.store.queue.lookup.last_message(job_id, protocol.MSG_FAILED)
     assert "allow_remote_models" in failed.payload[protocol.PAYLOAD_TEXT]
     assert model.seen == []
 

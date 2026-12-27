@@ -90,8 +90,8 @@ async def push(watch, sender):
 
 async def job_of_epic(store: HubStore, epic_id: str, epic_status: str) -> str:
     job = await store.queue.submit(CLIENT, PROJECT, MODEL, TASK)
-    await store.queue.claim(EXECUTOR, [MODEL])
-    async with store.queue._db.transaction() as conn:
+    await store.queue.dispatch.claim(EXECUTOR, [MODEL])
+    async with store.queue.transactions.db.transaction() as conn:
         await conn.execute(
             "INSERT INTO epics (id, client, project, base_branch, branch, status, created)"
             " VALUES (?, ?, ?, ?, ?, ?, '')",

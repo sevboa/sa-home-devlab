@@ -152,7 +152,8 @@ def test_toolbox_has_reset_reads_method():
 def test_read_tool_rejects_start_line_beyond_file(tmp_path):
     from sa_home_devlab.agent.sandbox import LocalSandbox
     from sa_home_devlab.agent.spec import AgentSpec
-    from sa_home_devlab.agent.tools import ToolBox, ToolError
+    from sa_home_devlab.agent.tools import ToolBox
+    from sa_home_devlab.agent.tools_base import ToolError
 
     target = tmp_path / "src" / "a.py"
     target.parent.mkdir(parents=True)

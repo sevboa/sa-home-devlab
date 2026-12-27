@@ -9,23 +9,23 @@ import pytest
 
 from sa_home_devlab import protocol, task_template
 from sa_home_devlab.agent.dialog import Dialog
-from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentResult, AgentStatus
+from sa_home_devlab.agent.loop import AgentLoop
+from sa_home_devlab.agent.loop_state import AgentLimits, AgentResult, AgentStatus
 from sa_home_devlab.agent.model import ModelError
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spend import JobSpend, SpendState
 from sa_home_devlab.agent.trace import StepTrace
 from sa_home_devlab.config import DevlabProfileConfig
 from sa_home_devlab.executor import agent_worker as agent_worker_module
-from sa_home_devlab.executor.agent_worker import (
+from sa_home_devlab.executor.agent_job_setup import limits_for, rules_hint, token_ceiling
+from sa_home_devlab.executor.agent_state import (
     AGENT_DIR,
     AGENT_STATE_FILE,
-    AgentSettings,
     AgentState,
-    AgentWorker,
     ParkedEntry,
     SlotRegistry,
-    rules_hint,
 )
+from sa_home_devlab.executor.agent_worker import AgentSettings, AgentWorker
 from sa_home_devlab.executor.hub import ExecutorHub, HubRequestError
 from sa_home_devlab.executor.routing import CatalogEntry
 from sa_home_devlab.executor.state_io import load_model
@@ -168,8 +168,8 @@ async def test_full_path_to_agent_branch(env):
     assert await tracked_files(env, agent_sha) == sorted(BASE_FILES)
     assert "правило-один" in model.seen[0][0]["content"]
     assert model.seen[0][1]["content"] == TASK_TEXT
-    assert (await env.store.queue.get_job(job_id)).tokens == 220
-    done = await env.store.queue.last_message(job_id, protocol.MSG_DONE)
+    assert (await env.store.queue.lookup.get_job(job_id)).tokens == 220
+    done = await env.store.queue.lookup.last_message(job_id, protocol.MSG_DONE)
     assert done.payload[protocol.PAYLOAD_SUMMARY] == "сделано"
     assert not (env.tmp_path / "exec" / AGENT_DIR / job_id).exists()
     assert load_model(AgentState, env.tmp_path / "exec" / AGENT_STATE_FILE).job is None
@@ -244,7 +244,7 @@ async def test_hub_stopped_job_is_dropped_on_refused_message(env, monkeypatch):
 
     monkeypatch.setattr(worker._hub, "post", refusing_post)
     await env.mcp.call(protocol.TOOL_STOP, id=job_id)
-    await worker.send(job_id, protocol.MSG_STEP_DONE, {protocol.PAYLOAD_TEXT: "шаг"})
+    await worker._link.send(job_id, protocol.MSG_STEP_DONE, {protocol.PAYLOAD_TEXT: "шаг"})
     assert await running
 
     assert await env.status(job_id) == protocol.STATUS_STOPPED
@@ -305,7 +305,7 @@ async def test_outbox_survives_unreachable_hub_and_restart(env):
 
     restarted = make_worker(env, ScriptedChatModel())
     assert [item.kind for item in restarted.pending_messages] == STARTED_DONE
-    await restarted.drain()
+    await restarted._link.drain()
     assert not restarted.pending_messages
     assert await env.status(job_id) == protocol.STATUS_DONE
     assert await env.inbox_kinds() == STARTED_DONE
@@ -318,7 +318,7 @@ async def test_model_failure_requeues_job_and_keeps_wip(env):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_QUEUED
-    requeued = await env.store.queue.last_message(job_id, protocol.MSG_REQUEUE)
+    requeued = await env.store.queue.lookup.last_message(job_id, protocol.MSG_REQUEUE)
     assert "шлюз лёг" in requeued.payload[protocol.PAYLOAD_TEXT]
     assert await hub_branch(env, wip_of(job_id))
 
@@ -336,7 +336,7 @@ async def test_non_model_failure_still_fails_job(env, monkeypatch):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_FAILED
-    failed = await env.store.queue.last_message(job_id, protocol.MSG_FAILED)
+    failed = await env.store.queue.lookup.last_message(job_id, protocol.MSG_FAILED)
     assert "застрял" in failed.payload[protocol.PAYLOAD_TEXT]
 
 
@@ -401,7 +401,7 @@ async def test_agent_window_comes_from_catalog(env, monkeypatch, entries, expect
     ],
 )
 def test_token_ceiling_by_catalog_entry(entries, expected):
-    assert agent_worker_module.token_ceiling(entries, 1000) == expected
+    assert token_ceiling(entries, 1000) == expected
 
 
 @pytest.mark.parametrize(
@@ -417,7 +417,7 @@ async def test_limits_for_token_ceiling(env, entries, profile, expected):
     worker = make_worker(env, ScriptedChatModel(), limits=AgentLimits(max_tokens=1000))
     spend = JobSpend(SpendState(extensions=2), lambda state: None)
     config = DevlabProfileConfig(max_tokens=profile) if profile else None
-    assert worker._limits_for(spend, entries, config).max_tokens == expected
+    assert limits_for(worker._settings.limits, spend, entries, config).max_tokens == expected
 
 
 @pytest.mark.parametrize(("expect_red", "expected"), [(True, 0), (False, 5)])
@@ -426,7 +426,7 @@ async def test_limits_for_expect_red_turns_off_red_runs_crane(env, expect_red, e
     spend = JobSpend(SpendState(), lambda state: None)
     profile = DevlabProfileConfig(expect_red=expect_red)
     entries = [CatalogEntry(MODEL, "or", "http://o", remote=True, free=True)]
-    assert worker._limits_for(spend, entries, profile).max_red_runs == expected
+    assert limits_for(worker._settings.limits, spend, entries, profile).max_red_runs == expected
 
 
 async def submit_profile(env, profile) -> str:
@@ -612,7 +612,7 @@ async def test_missing_intro_or_reminder_file_fails_job(env, field):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_FAILED
-    failed = await env.store.queue.last_message(job_id, protocol.MSG_FAILED)
+    failed = await env.store.queue.lookup.last_message(job_id, protocol.MSG_FAILED)
     assert "missing-text.md" in failed.payload[protocol.PAYLOAD_TEXT]
     assert not model.seen
 
@@ -625,7 +625,7 @@ async def test_unreadable_profile_role_fails_job_with_profile_name(env):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_FAILED
-    failed = await env.store.queue.last_message(job_id, protocol.MSG_FAILED)
+    failed = await env.store.queue.lookup.last_message(job_id, protocol.MSG_FAILED)
     assert "custom" in failed.payload[protocol.PAYLOAD_TEXT]
     assert "missing-role.md" in failed.payload[protocol.PAYLOAD_TEXT]
     assert not model.seen
@@ -641,7 +641,7 @@ async def test_held_jobs_are_parked_ones(env):
 
 async def test_held_jobs_include_resumed_job(env):
     await submit(env)
-    job = await env.store.queue.claim("pc", [MODEL], [protocol.JOB_KIND_AGENT])
+    job = await env.store.queue.dispatch.claim("pc", [MODEL], [protocol.JOB_KIND_AGENT])
     state = AgentState(job=asdict(job), parked={"p-1": ParkedEntry(job={})})
     path = env.tmp_path / "exec" / AGENT_STATE_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -667,7 +667,7 @@ async def test_huge_rules_file_fails_before_model_with_its_name(env):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_FAILED
-    failed = await env.store.queue.last_message(job_id, protocol.MSG_FAILED)
+    failed = await env.store.queue.lookup.last_message(job_id, protocol.MSG_FAILED)
     assert "RULES.md" in failed.payload[protocol.PAYLOAD_TEXT]
     assert not model.seen
 
@@ -764,7 +764,7 @@ async def test_repeat_crane_does_not_extend_budget_and_resumes_cleanly(env):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_WAITING_OWNER
-    question = await env.store.queue.last_message(job_id, protocol.MSG_QUESTION)
+    question = await env.store.queue.lookup.last_message(job_id, protocol.MSG_QUESTION)
     assert "модель повторяет read_file out.txt" in question.payload[protocol.PAYLOAD_TEXT]
     state = load_model(AgentState, env.tmp_path / "exec" / AGENT_STATE_FILE)
     assert state.spend[job_id].extensions == 0

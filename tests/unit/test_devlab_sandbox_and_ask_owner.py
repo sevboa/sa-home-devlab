@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from sa_home_devlab import protocol as S
-from sa_home_devlab.agent import tools as tools_module
-from sa_home_devlab.agent.loop import AgentStatus
+from sa_home_devlab.agent import tools_script as tools_script_module
+from sa_home_devlab.agent.loop_state import AgentStatus
 from sa_home_devlab.agent.model import ModelReply, ToolCall, _prompt_lang
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.script import (
@@ -20,15 +20,12 @@ from sa_home_devlab.agent.script import (
     worker_argv,
 )
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import (
-    TOOL_ASK_OWNER,
-    TOOL_EXECUTE,
-    TOOL_FINISH,
-    TOOL_SEARCH,
-    ToolBox,
-)
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_ASK_OWNER, TOOL_EXECUTE, TOOL_FINISH, TOOL_SEARCH
 from sa_home_devlab.config import DevlabProfileConfig
-from sa_home_devlab.executor.agent_worker import AgentSettings, AgentWorker, JobRun
+from sa_home_devlab.executor import agent_job_setup
+from sa_home_devlab.executor.agent_state import JobRun
+from sa_home_devlab.executor.agent_worker import AgentSettings, AgentWorker
 from sa_home_devlab.wire import Job
 from tests.unit.support.agent_fakes import (
     ScriptedChatModel,
@@ -51,7 +48,7 @@ MODE_PARAMS = [
 @pytest.fixture
 def current_python(monkeypatch):
     monkeypatch.setattr(
-        tools_module,
+        tools_script_module,
         "worker_argv",
         lambda config: worker_argv(config, python=sys.executable),
     )
@@ -282,7 +279,7 @@ async def test_agent_loop_denies_direct_ask_owner_call_and_continues(tmp_path, c
     assert ASK_OWNER_PROFILE_DENIED in tool_messages[0]["content"]
 
 
-async def test_agent_worker_forwards_allow_ask_owner_false_to_spec(tmp_path):
+async def test_agent_worker_forwards_allow_ask_owner_false_to_spec(tmp_path, monkeypatch):
     class _ReachedSandbox(RuntimeError):
         pass
 
@@ -309,9 +306,9 @@ async def test_agent_worker_forwards_allow_ask_owner_false_to_spec(tmp_path):
         settings,
         StaticCatalog(local_entry("m-test")),
     )
-    worker._make_repo = lambda _run: fake_repo
+    monkeypatch.setattr(agent_job_setup, "make_repo", lambda _run, _push_interval_s: fake_repo)
     worker._warn_closed_tracked = AsyncMock()
-    worker._baseline = AsyncMock(return_value="base-sha")
+    monkeypatch.setattr(agent_job_setup, "baseline", AsyncMock(return_value="base-sha"))
     run = JobRun(_make_job(), tmp_path, fake_mirror)
 
     with pytest.raises(_ReachedSandbox):

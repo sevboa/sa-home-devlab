@@ -25,7 +25,7 @@ store = active_time.store
 def running_job(queue):
     async def job():
         task = await queue.submit(CLIENT, PROJECT, MODEL, "# цель\nсделать", 0)
-        await queue.claim(EXECUTOR, [MODEL])
+        await queue.dispatch.claim(EXECUTOR, [MODEL])
         return task
 
     return job()
@@ -36,10 +36,10 @@ async def test_active_counter_stands_through_model_wait(store, clock):
     job = await running_job(queue)
     clock.advance(60)
     assert await active(queue, job.id) == 60
-    await queue.note_live({job.id: {S.FIELD_PHASE: S.PHASE_MODEL_WAIT}})
+    await queue.observation.note_live({job.id: {S.FIELD_PHASE: S.PHASE_MODEL_WAIT}})
     clock.advance(500)
     assert await active(queue, job.id) == 60
-    await queue.note_live({job.id: {S.FIELD_PHASE: S.PHASE_FINISH_TESTS}})
+    await queue.observation.note_live({job.id: {S.FIELD_PHASE: S.PHASE_FINISH_TESTS}})
     clock.advance(100)
     assert await active(queue, job.id) == 160
 
@@ -48,10 +48,10 @@ async def test_live_without_phase_resumes_counter(store, clock):
     queue = store.queue
     job = await running_job(queue)
     clock.advance(30)
-    await queue.note_live({job.id: {S.FIELD_PHASE: S.PHASE_MODEL_WAIT}})
+    await queue.observation.note_live({job.id: {S.FIELD_PHASE: S.PHASE_MODEL_WAIT}})
     clock.advance(400)
     assert await active(queue, job.id) == 30
-    await queue.note_live({job.id: {S.FIELD_SEGMENT_TOKENS: 12}})
+    await queue.observation.note_live({job.id: {S.FIELD_SEGMENT_TOKENS: 12}})
     clock.advance(50)
     assert await active(queue, job.id) == 80
 
@@ -134,6 +134,6 @@ async def test_note_live_ignores_non_phase_entries(store, clock, live):
     queue = store.queue
     job = await running_job(queue)
     clock.advance(40)
-    await queue.note_live({job.id: live})
+    await queue.observation.note_live({job.id: live})
     clock.advance(60)
     assert await active(queue, job.id) == 100

@@ -10,7 +10,7 @@ from sa_home_node.process import run
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import http, mcp_http, mcp_tools
-from sa_home_devlab.hub.mcp_tools import tool_texts
+from sa_home_devlab.hub.mcp_texts import tool_texts
 from sa_home_devlab.hub.store import HubStore
 
 LOOPBACK = "127.0.0.1"
@@ -87,7 +87,7 @@ async def ask(test_client, headers, /, **overrides):
 
 
 async def queued_jobs(store, client="alice"):
-    jobs, _total = await store.queue.page_jobs(client, None, 0, 5)
+    jobs, _total = await store.queue.lookup.page_jobs(client, None, 0, 5)
     return jobs
 
 
@@ -104,7 +104,7 @@ async def first_queued_job(store, client="alice"):
 
 
 async def answer_job(store, job_id, /, answer=ANSWER):
-    claimed = await store.queue.claim("pc", [], [protocol.JOB_KIND_ASK])
+    claimed = await store.queue.dispatch.claim("pc", [], [protocol.JOB_KIND_ASK])
     assert claimed and claimed.id == job_id
     await store.queue.post_from_executor(
         job_id, protocol.MSG_DONE, {protocol.PAYLOAD_TEXT: answer}, executor="pc"
@@ -131,7 +131,7 @@ def test_devlab_ask_tool_declares_its_arguments():
 async def test_ask_job_keeps_model_and_fields(client, store, alice):
     await register(client, store, alice)
     _, queued = await ask(client, alice)
-    stored = await store.queue.get_job(queued["job"]["id"])
+    stored = await store.queue.lookup.get_job(queued["job"]["id"])
     assert stored.model == MODEL
     assert all(FIELDS[name] in stored_text(stored) for name in FIELDS)
 
@@ -193,7 +193,7 @@ async def test_agent_and_test_jobs_keep_their_kind(client, store, alice):
     )
     _, queued = await rpc(client, alice, protocol.TOOL_TEST, project=PROJECT, ref=BASE)
     kinds = {
-        job_id: (await store.queue.get_job(job_id)).kind
+        job_id: (await store.queue.lookup.get_job(job_id)).kind
         for job_id in (submitted["job"]["id"], queued["job"]["id"])
     }
     assert kinds[submitted["job"]["id"]] == protocol.JOB_KIND_AGENT

@@ -41,7 +41,7 @@ async def store(tmp_path):
     hub_store = HubStore(tmp_path)
     await hub_store.open()
     await init_bare(hub_store.git_root, PROJECT)
-    await hub_store.queue.add_project(PROJECT)
+    await hub_store.queue.projects.add(PROJECT)
     await git(
         hub_store,
         "update-ref",
@@ -100,7 +100,7 @@ async def mktree(store, entries):
 
 
 async def executor_finishes(store, job_id, name="f.txt", parent=None, content="x"):
-    job = await store.queue.get_job(job_id)
+    job = await store.queue.lookup.get_job(job_id)
     parent = parent or await git(store, "rev-parse", S.HEADS_REF_PREFIX + job.base_branch)
     sha = await commit(store, parent, name, content)
     await git(store, "update-ref", S.HEADS_REF_PREFIX + S.AGENT_BRANCH_PREFIX + job_id, sha)
@@ -109,7 +109,7 @@ async def executor_finishes(store, job_id, name="f.txt", parent=None, content="x
 
 
 async def claim(store):
-    job = await store.queue.claim(EXECUTOR, [MODEL])
+    job = await store.queue.dispatch.claim(EXECUTOR, [MODEL])
     assert job is not None
     return job
 
@@ -139,7 +139,7 @@ async def ask_question(store, job_id, text):
 
 
 async def architect_jobs(store):
-    jobs = await store.queue.list_jobs(CLIENT)
+    jobs = await store.queue.lookup.list_jobs(CLIENT)
     return [job for job in jobs if job.params.get(S.PARAM_PROFILE) == "architect-answer"]
 
 
@@ -164,7 +164,7 @@ async def test_question_event_goes_to_architect_with_note(store):
     await write_log(store, job.id, LOG_LINE)
     await ask_question(store, job.id, QUESTION)
     assert (await store.epics.view(CLIENT, view["id"]))["status"] == S.EPIC_RUNNING
-    assert (await store.queue.get_job(job.id)).status == S.STATUS_WAITING_OWNER
+    assert (await store.queue.lookup.get_job(job.id)).status == S.STATUS_WAITING_OWNER
     architects = await architect_jobs(store)
     assert len(architects) == 1
     arch = architects[0]
@@ -188,8 +188,8 @@ async def test_architect_answer_resumes_question_job(store):
     job = await claim(store)
     await ask_question(store, job.id, QUESTION)
     await answer_architect(store, ANSWER_WITH_LABEL)
-    assert (await store.queue.get_job(job.id)).status == S.STATUS_RUNNING
-    messages = await store.queue.poll(job_id=job.id)
+    assert (await store.queue.lookup.get_job(job.id)).status == S.STATUS_RUNNING
+    messages = await store.queue.inbox.poll(job_id=job.id)
     answers = [m for m in messages if m.kind == S.MSG_ANSWER]
     assert len(answers) == 1
     assert answers[0].payload[S.PAYLOAD_TEXT] == ANSWER
@@ -218,9 +218,9 @@ async def test_question_after_architect_limit_goes_to_client(store):
     assert len(architects) == 2
     view = await store.epics.view(CLIENT, view["id"])
     assert view["status"] == S.EPIC_RUNNING
-    job = await store.queue.get_job(job.id)
+    job = await store.queue.lookup.get_job(job.id)
     assert job.status == S.STATUS_WAITING_OWNER
-    inbox = await store.queue.inbox(CLIENT)
+    inbox = await store.queue.inbox.for_client(CLIENT)
     questions = [
         m for m in inbox if m.kind == S.MSG_QUESTION and m.payload[S.PAYLOAD_TEXT] == QUESTION_LAST
     ]
@@ -236,7 +236,7 @@ async def test_escalated_question_stays_with_owner_after_restart(store):
     await store.epics.resume_all()
     assert len(await architect_jobs(store)) == 1
     assert (await store.epics.view(CLIENT, view["id"]))["status"] == S.EPIC_WAITING_OWNER
-    assert (await store.queue.get_job(job.id)).status == S.STATUS_WAITING_OWNER
+    assert (await store.queue.lookup.get_job(job.id)).status == S.STATUS_WAITING_OWNER
 
 
 async def test_stop_event_goes_to_architect_with_note(store):
@@ -271,7 +271,7 @@ async def test_architect_answer_after_stop_waits_for_owner(store):
     view = await store.epics.view(CLIENT, view["id"])
     assert view["status"] == S.EPIC_WAITING_OWNER
     assert view["question"] == ANSWER
-    inbox = await store.queue.inbox(CLIENT)
+    inbox = await store.queue.inbox.for_client(CLIENT)
     waiting = [m for m in inbox if m.kind == S.MSG_EPIC_WAITING]
     assert len(waiting) == 1
     assert waiting[0].payload[S.PAYLOAD_TEXT] == ANSWER
@@ -297,7 +297,7 @@ async def test_stop_after_architect_limit_waits_for_owner(store):
     view = await store.epics.view(CLIENT, view["id"])
     assert view["status"] == S.EPIC_WAITING_OWNER
     assert "остановлено" in view["question"]
-    inbox = await store.queue.inbox(CLIENT)
+    inbox = await store.queue.inbox.for_client(CLIENT)
     waiting = [
         m
         for m in inbox
@@ -343,7 +343,7 @@ async def test_architect_answer_after_failure_waits_for_owner(store):
     view = await store.epics.view(CLIENT, view["id"])
     assert view["status"] == S.EPIC_WAITING_OWNER
     assert view["question"] == ANSWER
-    inbox = await store.queue.inbox(CLIENT)
+    inbox = await store.queue.inbox.for_client(CLIENT)
     waiting = [m for m in inbox if m.kind == S.MSG_EPIC_WAITING]
     assert len(waiting) == 1
     assert waiting[0].payload[S.PAYLOAD_TEXT] == ANSWER
@@ -377,7 +377,7 @@ async def test_failure_after_architect_limit_waits_for_owner(store):
     view = await store.epics.view(CLIENT, view["id"])
     assert view["status"] == S.EPIC_WAITING_OWNER
     assert "провал 2 раз подряд" in view["question"]
-    inbox = await store.queue.inbox(CLIENT)
+    inbox = await store.queue.inbox.for_client(CLIENT)
     waiting = [
         m
         for m in inbox
@@ -402,7 +402,7 @@ async def test_merge_conflict_keeps_waiting_owner_without_architect(store):
     assert "слить" in view["question"]
     assert view["tasks"][1]["job_id"] is None
     assert not await architect_jobs(store)
-    inbox = await store.queue.inbox(CLIENT)
+    inbox = await store.queue.inbox.for_client(CLIENT)
     waiting = [m for m in inbox if m.kind == S.MSG_EPIC_WAITING]
     assert len(waiting) == 1
     assert "слить" in waiting[0].payload[S.PAYLOAD_TEXT]
@@ -429,5 +429,5 @@ async def test_epic_without_note_keeps_old_waiting_behaviour(store):
     assert view["status"] == S.EPIC_WAITING_OWNER
     assert "провал 2 раз подряд" in view["question"]
     assert not await architect_jobs(store)
-    job = await store.queue.get_job(job.id)
+    job = await store.queue.lookup.get_job(job.id)
     assert job.status == S.STATUS_FAILED

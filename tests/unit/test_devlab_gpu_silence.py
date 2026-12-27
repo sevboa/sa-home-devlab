@@ -86,7 +86,7 @@ def hub_dir(tmp_path):
 async def store(hub_dir):
     hub_store = HubStore(hub_dir)
     await hub_store.open()
-    await hub_store.queue.add_project(PROJECT)
+    await hub_store.queue.projects.add(PROJECT)
     yield hub_store
     await hub_store.close()
 

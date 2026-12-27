@@ -8,12 +8,13 @@ from pathlib import Path
 
 from sa_home_node.proto.server import ProtoServer
 
-from sa_home_devlab.agent.loop import AgentLimits
+from sa_home_devlab.agent.loop_state import AgentLimits
 from sa_home_devlab.agent.model import ModelFactory
 from sa_home_devlab.agent.prompt_texts import use_prompt_texts
 from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor.agent_sandbox import SandboxFactory, podman_sandbox_factory
-from sa_home_devlab.executor.agent_worker import AgentSettings, AgentWorker, SlotRegistry
+from sa_home_devlab.executor.agent_state import SlotRegistry
+from sa_home_devlab.executor.agent_worker import AgentSettings, AgentWorker
 from sa_home_devlab.executor.ask import AskRunner
 from sa_home_devlab.executor.busy import BusyTracker
 from sa_home_devlab.executor.hub import ExecutorHub

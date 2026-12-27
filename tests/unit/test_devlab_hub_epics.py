@@ -56,7 +56,7 @@ async def store(tmp_path):
     hub_store = HubStore(tmp_path)
     await hub_store.open()
     await init_bare(hub_store.git_root, PROJECT)
-    await hub_store.queue.add_project(PROJECT)
+    await hub_store.queue.projects.add(PROJECT)
     await git(
         hub_store,
         "update-ref",
@@ -115,7 +115,7 @@ async def mktree(store, entries):
 
 
 async def executor_finishes(store, job_id, name="f.txt", parent=None, content="x"):
-    job = await store.queue.get_job(job_id)
+    job = await store.queue.lookup.get_job(job_id)
     parent = parent or await git(store, "rev-parse", S.HEADS_REF_PREFIX + job.base_branch)
     sha = await commit(store, parent, name, content)
     await git(store, "update-ref", S.HEADS_REF_PREFIX + S.AGENT_BRANCH_PREFIX + job_id, sha)
@@ -124,7 +124,7 @@ async def executor_finishes(store, job_id, name="f.txt", parent=None, content="x
 
 
 async def claim(store):
-    job = await store.queue.claim(EXECUTOR, [MODEL])
+    job = await store.queue.dispatch.claim(EXECUTOR, [MODEL])
     assert job is not None
     return job
 
@@ -146,7 +146,7 @@ async def test_submit_creates_branch_and_only_first_job(store):
     assert await git(store, "rev-parse", S.HEADS_REF_PREFIX + branch) == await git(
         store, "rev-parse", S.HEADS_REF_PREFIX + BASE
     )
-    jobs = await store.queue.list_jobs(CLIENT)
+    jobs = await store.queue.lookup.list_jobs(CLIENT)
     assert len(jobs) == 1
     assert jobs[0].base_branch == branch
     assert jobs[0].params[S.PARAM_EPIC] == view["id"]
@@ -162,7 +162,7 @@ async def test_tasks_run_strictly_in_order_and_done_merges_into_epic_branch(stor
     for i in range(3):
         job = await claim(store)
         assert job.params[S.PARAM_EPIC_INDEX] == i
-        assert await store.queue.claim(EXECUTOR, [MODEL]) is None
+        assert await store.queue.dispatch.claim(EXECUTOR, [MODEL]) is None
         heads.append(await executor_finishes(store, job.id, name=f"f{i}.txt"))
         now = await store.epics.view(CLIENT, epic_id)
         assert now["tasks"][i]["outcome"] == "done"
@@ -221,7 +221,7 @@ async def test_conflicting_merge_waits_for_owner(store):
 async def test_first_failure_retries_second_stops_epic(store):
     view = await submit(store)
     first = await fail(store)
-    again = await store.queue.get_job(first.id)
+    again = await store.queue.lookup.get_job(first.id)
     assert again.status == S.STATUS_QUEUED
     now = await store.epics.view(CLIENT, view["id"])
     assert now["status"] == S.EPIC_RUNNING
@@ -232,8 +232,8 @@ async def test_first_failure_retries_second_stops_epic(store):
     assert now["tasks"][0]["outcome"] == "failed"
     assert now["tasks"][0]["failures"] == 2
     assert now["tasks"][1]["job_id"] is None
-    assert await store.queue.claim(EXECUTOR, [MODEL]) is None
-    inbox = await store.queue.inbox(CLIENT)
+    assert await store.queue.dispatch.claim(EXECUTOR, [MODEL]) is None
+    inbox = await store.queue.inbox.for_client(CLIENT)
     waiting = [m for m in inbox if m.kind == S.MSG_EPIC_WAITING]
     assert len(waiting) == 1
     assert view["id"] in waiting[0].payload[S.PARAM_EPIC]
@@ -270,11 +270,11 @@ async def test_stopped_job_waits_for_owner(store):
 async def test_resume_all_continues_from_last_mark_after_restart(store):
     view = await submit(store)
     first = await claim(store)
-    store.queue.observers.clear()
+    store.queue.events.observers.clear()
     sha = await executor_finishes(store, first.id)
     mid = await store.epics.view(CLIENT, view["id"])
     assert mid["tasks"][0]["outcome"] == ""
-    store.queue.observers.append(store.epics.sync)
+    store.queue.events.observers.append(store.epics.sync)
     await store.epics.resume_all()
     now = await store.epics.view(CLIENT, view["id"])
     assert now["tasks"][0]["commit"] == sha
@@ -282,7 +282,7 @@ async def test_resume_all_continues_from_last_mark_after_restart(store):
     await store.epics.resume_all()
     again = await store.epics.view(CLIENT, view["id"])
     assert again == now
-    assert len(await store.queue.list_jobs(CLIENT)) == 2
+    assert len(await store.queue.lookup.list_jobs(CLIENT)) == 2
 
 
 async def test_stop_stops_current_job_and_blocks_progress(store):
@@ -290,7 +290,7 @@ async def test_stop_stops_current_job_and_blocks_progress(store):
     job = await claim(store)
     result = await store.epics.stop(view["id"])
     assert result == {"id": view["id"], "status": S.EPIC_STOPPED}
-    assert (await store.queue.get_job(job.id)).status == S.STATUS_STOPPED
+    assert (await store.queue.lookup.get_job(job.id)).status == S.STATUS_STOPPED
     now = await store.epics.view(CLIENT, view["id"])
     assert now["status"] == S.EPIC_STOPPED
     assert now["tasks"][1]["job_id"] is None
@@ -305,7 +305,7 @@ async def test_resume_returns_stopped_job_to_queue_and_epic_runs(store):
     await store.epics.stop(view["id"])
     result = await store.epics.resume(view["id"])
     assert result["status"] == S.EPIC_RUNNING
-    assert (await store.queue.get_job(job.id)).status == S.STATUS_QUEUED
+    assert (await store.queue.lookup.get_job(job.id)).status == S.STATUS_QUEUED
     claimed = await claim(store)
     assert claimed.id == job.id
     await executor_finishes(store, job.id)
@@ -322,7 +322,7 @@ async def test_resume_after_wait_resets_failures_and_requeues(store):
     now = await store.epics.view(CLIENT, view["id"])
     assert now["status"] == S.EPIC_RUNNING
     assert now["tasks"][0]["failures"] == 0
-    assert (await store.queue.get_job(job.id)).status == S.STATUS_QUEUED
+    assert (await store.queue.lookup.get_job(job.id)).status == S.STATUS_QUEUED
 
 
 async def test_finished_epic_cannot_be_resumed_or_stopped(store):
@@ -406,21 +406,21 @@ async def test_owner_epic_post_resume_and_stop(store):
 
 
 async def test_mcp_epic_tools_respect_owner_and_status_shows_live(store):
-    from sa_home_devlab.hub import mcp_tools
+    from sa_home_devlab.hub import mcp_core, mcp_epics, mcp_jobs
 
     view = await submit(store)
     job = await claim(store)
-    await store.queue.note_live(
+    await store.queue.observation.note_live(
         {job.id: {S.FIELD_CONTEXT_TOKENS: 46000, S.FIELD_CONTEXT_LIMIT: 118000, S.FIELD_FOLDS: 2}}
     )
-    status = await mcp_tools.status(mcp_tools.Context(store, CLIENT), job.id)
+    status = await mcp_jobs.status(mcp_core.Context(store, CLIENT), job.id)
     assert status[S.FIELD_CONTEXT_TOKENS] == 46000
     assert status[S.FIELD_FOLDS] == 2
     with pytest.raises(HubError, match="нет"):
-        await mcp_tools.epic_stop(mcp_tools.Context(store, OTHER), view["id"])
-    result = await mcp_tools.epic_stop(mcp_tools.Context(store, CLIENT), view["id"])
+        await mcp_epics.epic_stop(mcp_core.Context(store, OTHER), view["id"])
+    result = await mcp_epics.epic_stop(mcp_core.Context(store, CLIENT), view["id"])
     assert result["status"] == S.EPIC_STOPPED
-    result = await mcp_tools.epic_resume(mcp_tools.Context(store, CLIENT), view["id"])
+    result = await mcp_epics.epic_resume(mcp_core.Context(store, CLIENT), view["id"])
     assert result["status"] == S.EPIC_RUNNING
 
 
@@ -440,7 +440,7 @@ async def test_bad_plan_is_refused_with_reasons_and_creates_nothing(store):
         await submit(store, bad)
     assert "paths пуст" in str(info.value)
     assert "цикл" in str(info.value)
-    assert await store.queue.list_jobs(CLIENT) == []
+    assert await store.queue.lookup.list_jobs(CLIENT) == []
 
 
 async def test_existing_test_basename_in_base_is_refused(store):
@@ -549,7 +549,7 @@ async def test_job_outside_epic_has_no_skip_or_locked(store):
 async def finish_tester(store, job_id, tests):
     items = "".join(f"\n- {test}" for test in tests)
     summary = "готово\n\n" + S.RED_TESTS_MARKER + items
-    job = await store.queue.get_job(job_id)
+    job = await store.queue.lookup.get_job(job_id)
     parent = await git(store, "rev-parse", S.HEADS_REF_PREFIX + job.base_branch)
     sha = await commit(store, parent, f"{job_id}.txt", "x")
     await git(store, "update-ref", S.HEADS_REF_PREFIX + S.AGENT_BRANCH_PREFIX + job_id, sha)
@@ -589,31 +589,31 @@ async def test_developer_gets_red_tests_only_of_testers_it_depends_on(store):
 
 
 async def test_delete_stops_live_job_and_removes_epic_and_branch(store):
-    from sa_home_devlab.hub import mcp_tools, repos
+    from sa_home_devlab.hub import mcp_core, mcp_epics, repos
 
     view = await submit(store)
     job = await claim(store)
     with pytest.raises(HubError, match="нет"):
-        await mcp_tools.epic_delete(mcp_tools.Context(store, OTHER), view["id"])
-    result = await mcp_tools.epic_delete(mcp_tools.Context(store, CLIENT), view["id"])
+        await mcp_epics.epic_delete(mcp_core.Context(store, OTHER), view["id"])
+    result = await mcp_epics.epic_delete(mcp_core.Context(store, CLIENT), view["id"])
     assert result == {S.FIELD_ID: view["id"], S.FIELD_STATUS: S.EPIC_DELETED}
-    assert (await store.queue.get_job(job.id)).status == S.STATUS_STOPPED
+    assert (await store.queue.lookup.get_job(job.id)).status == S.STATUS_STOPPED
     assert not await repos.branch_exists(store.git_root, PROJECT, view["branch"])
     with pytest.raises(HubError, match="нет"):
         await store.epics.view(CLIENT, view["id"])
     await store.queue.post_from_executor(job.id, S.MSG_STOPPED, {}, executor=EXECUTOR)
-    assert await store.queue.claim(EXECUTOR, [MODEL]) is None
+    assert await store.queue.dispatch.claim(EXECUTOR, [MODEL]) is None
 
 
 async def test_submit_with_replaces_deletes_old_epic_only_after_new_one_is_accepted(store):
-    from sa_home_devlab.hub import mcp_tools
+    from sa_home_devlab.hub import mcp_core, mcp_epics
 
     old = await submit(store)
-    ctx = mcp_tools.Context(store, CLIENT)
+    ctx = mcp_core.Context(store, CLIENT)
     with pytest.raises(HubError, match="план отклонён"):
-        await mcp_tools.epic_submit(ctx, PROJECT, BASE, plan(1) * 2, replaces=old["id"])
+        await mcp_epics.epic_submit(ctx, PROJECT, BASE, plan(1) * 2, replaces=old["id"])
     assert (await store.epics.view(CLIENT, old["id"]))["id"] == old["id"]
-    new = (await mcp_tools.epic_submit(ctx, PROJECT, BASE, plan(2), replaces=old["id"]))["epic"]
+    new = (await mcp_epics.epic_submit(ctx, PROJECT, BASE, plan(2), replaces=old["id"]))["epic"]
     assert new["id"] != old["id"]
     with pytest.raises(HubError, match="нет"):
         await store.epics.view(CLIENT, old["id"])

@@ -2,238 +2,67 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
 import logging
 import shutil
-import time
-from collections import Counter
-from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
-from pydantic import BaseModel, Field
-from sa_home_node.content import ContentError
-
-from sa_home_devlab import protocol, task_template
-from sa_home_devlab.agent.adapters import AdapterChat, CallAdapter, resolve_call_adapter
-from sa_home_devlab.agent.context import estimate_tokens
+from sa_home_devlab import protocol
+from sa_home_devlab.agent.adapters import AdapterChat
 from sa_home_devlab.agent.dialog import Dialog
 from sa_home_devlab.agent.guard import FinishGuard
-from sa_home_devlab.agent.loop import AgentLimits, AgentLoop, AgentResult, AgentStatus, Crane
+from sa_home_devlab.agent.loop import AgentLoop
+from sa_home_devlab.agent.loop_state import AgentLimits, AgentResult
 from sa_home_devlab.agent.model import ModelFactory
 from sa_home_devlab.agent.notes import NOTES_SUFFIX, AgentNotes, prune_notes
 from sa_home_devlab.agent.paths import tracked_but_closed
 from sa_home_devlab.agent.prompt import build_system, build_task
-from sa_home_devlab.agent.prompt_texts import PromptTextsMissing, prompt_text
 from sa_home_devlab.agent.remote import REMOTE_R1
-from sa_home_devlab.agent.repo import PUSH_INTERVAL_S, AgentRepo, agent_author
+from sa_home_devlab.agent.repo import PUSH_INTERVAL_S
 from sa_home_devlab.agent.resources import resources_text
-from sa_home_devlab.agent.sandbox import LocalSandbox, ManagedSandbox
+from sa_home_devlab.agent.sandbox import ManagedSandbox
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.spend import JobSpend, MeteredChat, SpendState
+from sa_home_devlab.agent.spend import MeteredChat
 from sa_home_devlab.agent.task_paths import draft_path, free_read_paths
 from sa_home_devlab.agent.tools import ToolBox, read_max_lines
-from sa_home_devlab.agent.trace import StepTrace
 from sa_home_devlab.config import DevlabProfileConfig
+from sa_home_devlab.executor import agent_job_setup as job_setup
+from sa_home_devlab.executor.agent_finish import ABANDON_ATTEMPTS, JobFinisher
+from sa_home_devlab.executor.agent_hub_link import AgentHubLink
 from sa_home_devlab.executor.agent_sandbox import SandboxFactory, SandboxRequest
+from sa_home_devlab.executor.agent_state import (
+    BASE_DIR,
+    DIALOG_FILE,
+    AgentStateStore,
+    JobRun,
+    OutboxItem,
+    SlotRegistry,
+    SpendBook,
+)
 from sa_home_devlab.executor.busy import BusyTracker
 from sa_home_devlab.executor.hub import ExecutorHub, HubRequestError
-from sa_home_devlab.executor.mirror import (
-    ProjectMirror,
-    check_project_name,
-    remote_url,
-)
-from sa_home_devlab.executor.routing import (
-    MODELS_ANY,
-    Catalog,
-    CatalogEntry,
-    ModelPassport,
-    resolve_passport,
-)
-from sa_home_devlab.executor.spec import (
-    SPEC_FILE,
-    ProjectSpec,
-    load_project_spec,
-    read_external_rule,
-)
+from sa_home_devlab.executor.routing import MODELS_ANY, Catalog, resolve_passport
+from sa_home_devlab.executor.spec import SPEC_FILE, load_project_spec
 from sa_home_devlab.executor.state_io import load_model, save_model
-from sa_home_devlab.executor.worker import WorkerLoops, WorkerSettings, denied_as_final
+from sa_home_devlab.executor.worker import WorkerLoops, WorkerSettings
 from sa_home_devlab.git_mirror import GitError
 from sa_home_devlab.wire import Job, Message
 
 log = logging.getLogger(__name__)
 
-T = TypeVar("T")
-
-AGENT_STATE_FILE = "agent-state.json"
-OUTBOX_FILE = "agent-outbox.json"
-DIALOG_FILE = "dialog.json"
-STEPS_FILE = protocol.LOG_FILE_STEPS
-AGENT_DIR = "agent"
 NOTES_DIR = "agent-notes"
 NOTES_KEEP_S = 14 * 86400.0
-MIRROR_DIR = "mirror.git"
-WORK_DIR = "work"
-GIT_DIR = "git"
-BASE_DIR = "base"
 RETRY_INTERVAL_S = 5.0
 STEPS_UPLOAD_INTERVAL_S = 60.0
-SANDBOX_STOP_TIMEOUT_S = 120.0
-ABANDON_ATTEMPTS = 3
 FAILED_TEXT_CHARS = 1000
 STOPPED_REASON = "остановлено владельцем"
-REMOTE_FORBIDDEN_REASON = (
-    "модель {model!r} внешняя, а проект запрещает внешние модели (allow_remote_models = false)"
-)
-MODEL_MISSING_REASON = "модели {model!r} нет на живых шлюзах"
-PROMPT_SET_MISSING_REASON = "набор промптов {prompt_set!r} для модели {model!r} недоступен ({missing})"
-SPEND_CRANES = (Crane.COST, Crane.TOKENS)
 CLOSED_TRACKED_SHOWN = 5
 CLOSED_TRACKED_WARNING = (
     "secret_paths закрывает {count} файлов, отслеживаемых в git базы (агент их не видит, "
     "тесты в песочнице могут падать): {paths}"
 )
 LOST_DIALOG_REASON = "диалог агента потерян, ответ владельца некуда вернуть"
-FAILURE_PREFIX = {
-    AgentStatus.MODEL_FAILED: "модель",
-    AgentStatus.CONTEXT_OVERFLOW: "контекст",
-    AgentStatus.STUCK: "агент застрял",
-}
-
-
-CATALOG_WINDOW_SHARE = 0.9
-
-
-class SlotRegistry:
-    def __init__(self) -> None:
-        self._bases: Counter[str] = Counter()
-        self._lock = asyncio.Lock()
-        self.heavy = asyncio.Lock()
-
-    @property
-    def busy_bases(self) -> list[str]:
-        return sorted(self._bases)
-
-    async def claim(self, take: Callable[[list[str]], Awaitable[Job | None]]) -> Job | None:
-        async with self._lock:
-            job = await take(self.busy_bases)
-            if job is not None:
-                self.occupy(job.base_branch)
-            return job
-
-    def occupy(self, base: str) -> None:
-        self._bases[base] += 1
-
-    def release(self, base: str) -> None:
-        self._bases[base] -= 1
-        if self._bases[base] <= 0:
-            del self._bases[base]
-
-
-def rules_hint(rules: list[tuple[str, str]]) -> str:
-    if not rules:
-        return ""
-    sizes = ", ".join(
-        f"{name}: {len(text)} симв. (~{estimate_tokens(text)} ток.)" for name, text in rules
-    )
-    return f"; файлы правил: {sizes}"
-
-
-def window_tokens(entries: list[CatalogEntry], local_cap: int) -> int:
-    windows = [
-        local_cap
-        if entry.context <= 0
-        else int(entry.context * CATALOG_WINDOW_SHARE)
-        if entry.remote
-        else min(int(entry.context * CATALOG_WINDOW_SHARE), local_cap)
-        for entry in entries
-    ]
-    return min(windows, default=local_cap)
-
-
-def token_ceiling(entries: list[CatalogEntry], max_tokens: int) -> int:
-    if entries and all(entry.free and entry.remote for entry in entries):
-        return 0
-    return max_tokens
-
-
-def read_profile_file(name: str, label: str, configured: str) -> str | None:
-    if not configured:
-        return None
-    path = Path(configured).expanduser()
-    try:
-        return path.read_text().strip()
-    except (OSError, UnicodeDecodeError) as exc:
-        raise ModelUnavailable(f"профиль {name}: {label} {path} не читается: {exc}") from None
-
-
-class ModelUnavailable(Exception):
-    pass
-
-
-def _check_prompt_set(model: str, passport: ModelPassport) -> None:
-    keys = [f"{passport.prompt_set}/intro", f"{passport.prompt_set}/reminder"]
-    if passport.include_setting:
-        keys.append(f"{passport.prompt_set}/setting")
-    for key in keys:
-        try:
-            prompt_text(key)
-        except (ContentError, FileNotFoundError, KeyError, PromptTextsMissing) as exc:
-            raise ModelUnavailable(
-                PROMPT_SET_MISSING_REASON.format(
-                    prompt_set=passport.prompt_set, model=model, missing=f"{key} ({exc})"
-                )
-            ) from None
-
-
-def _write_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-
-
-def _effective_call_adapter(
-    profile: DevlabProfileConfig | None, passport: ModelPassport
-) -> str:
-    if profile is None or not profile.code_mode:
-        return protocol.CALL_ADAPTER_TOOL
-    if profile.call_adapter is not None:
-        return profile.call_adapter
-    if passport.call_adapter != protocol.DEFAULT_CALL_ADAPTER:
-        return passport.call_adapter
-    return profile.protocol or passport.call_adapter
-
-
-def _resolve_adapter(model: str, adapter_name: str) -> CallAdapter:
-    try:
-        return resolve_call_adapter(adapter_name)
-    except ValueError as exc:
-        raise ModelUnavailable(f"модель {model!r}: {exc}") from None
-
-
-class ParkedEntry(BaseModel):
-    job: dict[str, Any]
-    answered: bool = False
-    released: bool = False
-    asked_at: float = Field(default_factory=time.time)
-    parked_for_restart: bool = False
-
-
-class AgentState(BaseModel):
-    cursor: int = 0
-    job: dict[str, Any] | None = None
-    parked: dict[str, ParkedEntry] = Field(default_factory=dict)
-    spend: dict[str, SpendState] = Field(default_factory=dict)
-
-
-class OutboxItem(BaseModel):
-    job_id: str
-    kind: str
-    payload: dict[str, Any] = Field(default_factory=dict)
-
-
-class Outbox(BaseModel):
-    items: list[OutboxItem] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -245,16 +74,6 @@ class AgentSettings(WorkerSettings):
     steps_upload_interval_s: float = STEPS_UPLOAD_INTERVAL_S
     slots: SlotRegistry = field(default_factory=SlotRegistry)
     models_kind: str = MODELS_ANY
-
-
-@dataclass
-class JobRun:
-    job: Job
-    root: Path
-    mirror: ProjectMirror
-    repo: AgentRepo | None = None
-    sandbox: ManagedSandbox | None = None
-    parked: bool = False
 
 
 class AgentWorker(WorkerLoops):
@@ -272,24 +91,20 @@ class AgentWorker(WorkerLoops):
         self._models = models
         self._sandboxes = sandboxes
         self._catalog = catalog
-        self._spends: dict[str, JobSpend] = {}
-        self._phases: dict[str, str] = {}
         prune_notes(settings.work_dir / NOTES_DIR, NOTES_KEEP_S)
-        self._state_path = settings.work_dir / AGENT_STATE_FILE
-        self._outbox_path = settings.work_dir / OUTBOX_FILE
-        self._state = load_model(AgentState, self._state_path)
-        self._outbox = load_model(Outbox, self._outbox_path)
-        self._resume = Job(**self._state.job) if self._state.job else None
+        self._store = AgentStateStore(settings.work_dir)
+        self._spend_book = SpendBook(self._store)
+        self._resume = Job(**self._store.state.job) if self._store.state.job else None
         self._current = self._resume.id if self._resume else None
-        self._busy.outbox_size = lambda: len(self._outbox.items)
+        self._busy.outbox_size = lambda: len(self._store.outbox.items)
         self._busy.restore(
             {
                 key: entry.asked_at
-                for key, entry in self._state.parked.items()
+                for key, entry in self._store.state.parked.items()
                 if not entry.answered and not entry.released
             }
         )
-        for key, entry in self._state.parked.items():
+        for key, entry in self._store.state.parked.items():
             if entry.answered and not entry.parked_for_restart:
                 self._busy.started(key)
         if self._resume:
@@ -297,71 +112,44 @@ class AgentWorker(WorkerLoops):
         self._task: asyncio.Task[None] | None = None
         self._stopped: set[str] = set()
         self._parked_sandboxes: dict[str, ManagedSandbox] = {}
-        self._drain_lock = asyncio.Lock()
+        self._link = AgentHubLink(hub, self._store, self.scrub, self._cancel_closed_job)
+        self._finisher = JobFinisher(
+            self._store,
+            self._busy,
+            self._link,
+            self._parked_sandboxes,
+            self._spend_book.spend_of,
+            self._notes_of,
+            settings.retry_interval_s,
+            self.scrub,
+        )
 
     @property
     def cursor(self) -> int:
-        return self._state.cursor
+        return self._store.state.cursor
 
     @property
     def held_jobs(self) -> list[str]:
         current = [self._resume.id] if self._resume else []
-        return [*current, *self._state.parked]
+        return [*current, *self._store.state.parked]
 
     @property
     def parked_jobs(self) -> list[str]:
-        return list(self._state.parked)
+        return list(self._store.state.parked)
 
     @property
     def pending_messages(self) -> list[OutboxItem]:
-        return list(self._outbox.items)
-
-    def _save(self, **changes: Any) -> None:
-        self._state = self._state.model_copy(update=changes)
-        save_model(self._state, self._state_path)
-
-    def _save_outbox(self) -> None:
-        save_model(self._outbox, self._outbox_path)
-
-    async def send(self, job_id: str, kind: str, payload: dict[str, Any]) -> None:
-        self._outbox.items.append(OutboxItem(job_id=job_id, kind=kind, payload=payload))
-        self._save_outbox()
-        await self.drain()
-
-    async def drain(self) -> None:
-        async with self._drain_lock:
-            while self._outbox.items:
-                item = self._outbox.items[0]
-                try:
-                    await self._hub.post(item.job_id, item.kind, item.payload)
-                except HubRequestError as exc:
-                    text = self.scrub(str(exc))
-                    if not exc.permanent:
-                        log.info(
-                            "Сообщение %s по заданию %s задержано: %s", item.kind, item.job_id, text
-                        )
-                        return
-                    log.warning(
-                        "Сообщение %s по заданию %s отвергнуто: %s", item.kind, item.job_id, text
-                    )
-                    if (
-                        item.job_id == self._current
-                        and denied_as_final(exc)
-                        and item.job_id not in self._stopped
-                    ):
-                        log.warning("Задание %s закрыто на хабе, снимаю", item.job_id)
-                        self._stopped.add(item.job_id)
-                        if self._task is not None:
-                            self._task.cancel()
-                self._outbox.items.pop(0)
-                self._save_outbox()
+        return list(self._store.outbox.items)
 
     async def poll_once(self) -> None:
-        messages, cursor = await self._hub.poll(self._state.cursor)
-        for message in messages:
-            await self._on_message(message)
-        if cursor != self._state.cursor:
-            self._save(cursor=cursor)
+        await self._link.poll_once(self._on_message)
+
+    def _cancel_closed_job(self, job_id: str) -> None:
+        if job_id == self._current and job_id not in self._stopped:
+            log.warning("Задание %s закрыто на хабе, снимаю", job_id)
+            self._stopped.add(job_id)
+            if self._task is not None:
+                self._task.cancel()
 
     async def _on_message(self, message: Message) -> None:
         job_id = message.job_id
@@ -372,107 +160,68 @@ class AgentWorker(WorkerLoops):
                 self._stopped.add(job_id)
                 if self._task is not None:
                     self._task.cancel()
-            elif job_id in self._state.parked:
+            elif job_id in self._store.state.parked:
                 await self._close_parked(job_id, protocol.MSG_STOPPED, STOPPED_REASON)
-        elif message.kind == protocol.MSG_ANSWER and job_id in self._state.parked:
+        elif message.kind == protocol.MSG_ANSWER and job_id in self._store.state.parked:
             await self._accept_answer(job_id, text)
-        elif message.kind == protocol.MSG_RELEASE and job_id in self._state.parked:
+        elif message.kind == protocol.MSG_RELEASE and job_id in self._store.state.parked:
             self._release_hold(job_id)
         elif message.kind == protocol.MSG_RESUME:
-            if job_id in self._state.parked:
+            if job_id in self._store.state.parked:
                 await self._forget(job_id)
 
     def _release_hold(self, job_id: str) -> None:
-        entry = self._state.parked[job_id].model_copy(update={"released": True})
-        self._save(parked={**self._state.parked, job_id: entry})
+        entry = self._store.state.parked[job_id].model_copy(update={"released": True})
+        self._store.save(parked={**self._store.state.parked, job_id: entry})
         self._busy.released(job_id)
 
-    def _job_root(self, job_id: str) -> Path:
-        return self._settings.work_dir / AGENT_DIR / job_id
-
     async def _accept_answer(self, job_id: str, text: str) -> None:
-        path = self._job_root(job_id) / DIALOG_FILE
+        path = job_setup.job_root(self._settings.work_dir, job_id) / DIALOG_FILE
         if not path.exists():
             await self._close_parked(job_id, protocol.MSG_FAILED, LOST_DIALOG_REASON)
             return
         dialog = load_model(Dialog, path)
         save_model(dialog.model_copy(update={"answer": text}), path)
-        entry = self._state.parked[job_id].model_copy(update={"answered": True})
+        entry = self._store.state.parked[job_id].model_copy(update={"answered": True})
         self._busy.started(job_id)
-        self._save(parked={**self._state.parked, job_id: entry})
-
-    def _without_parked(self, job_id: str) -> dict[str, ParkedEntry]:
-        return {key: value for key, value in self._state.parked.items() if key != job_id}
+        self._store.save(parked={**self._store.state.parked, job_id: entry})
 
     @property
     def progress(self) -> dict[str, int]:
-        return {
-            job_id: self._spends[job_id].replies() for job_id in self.jobs if job_id in self._spends
-        }
+        return self._spend_book.progress(self.jobs)
 
     @property
     def live(self) -> dict[str, dict[str, Any]]:
-        live = {}
-        for job_id in self.jobs:
-            if job_id not in self._spends:
-                continue
-            entry = self._spends[job_id].live()
-            if job_id in self._phases:
-                entry[protocol.FIELD_PHASE] = self._phases[job_id]
-            live[job_id] = entry
-        return live
-
-    def _set_phase(self, job_id: str, phase: str | None) -> None:
-        if phase is None:
-            self._phases.pop(job_id, None)
-        else:
-            self._phases[job_id] = phase
-
-    def _spend_of(self, job: Job) -> JobSpend:
-        spend = self._spends.get(job.id)
-        if spend is None:
-            state = self._state.spend.get(job.id) or SpendState(
-                base_cost=job.cost_usd, base_tokens=job.tokens
-            )
-            spend = JobSpend(state, lambda saved: self._save_spend(job.id, saved))
-            self._spends[job.id] = spend
-        return spend
-
-    def _save_spend(self, job_id: str, state: SpendState) -> None:
-        self._save(spend={**self._state.spend, job_id: state})
-
-    def _drop_spend(self, job_id: str) -> None:
-        self._spends.pop(job_id, None)
-        if job_id in self._state.spend:
-            self._save(spend={k: v for k, v in self._state.spend.items() if k != job_id})
+        return self._spend_book.live(self.jobs)
 
     async def _forget(self, job_id: str) -> None:
         self._busy.finished(job_id)
-        self._drop_spend(job_id)
-        self._save(parked=self._without_parked(job_id))
+        self._spend_book.drop(job_id)
+        self._store.save(parked=self._store.without_parked(job_id))
         sandbox = self._parked_sandboxes.pop(job_id, None)
         if sandbox is not None:
             with contextlib.suppress(Exception):
                 await asyncio.shield(sandbox.aclose())
-        shutil.rmtree(self._job_root(job_id), ignore_errors=True)
+        shutil.rmtree(job_setup.job_root(self._settings.work_dir, job_id), ignore_errors=True)
 
     async def _close_parked(self, job_id: str, kind: str, text: str) -> None:
-        job = Job(**self._state.parked[job_id].job)
-        self._save(parked=self._without_parked(job_id))
-        root = self._job_root(job_id)
-        run = JobRun(job, root, self._mirror(job, root))
-        run.repo = self._make_repo(run)
+        job = Job(**self._store.state.parked[job_id].job)
+        self._store.save(parked=self._store.without_parked(job_id))
+        root = job_setup.job_root(self._settings.work_dir, job_id)
+        mirror = job_setup.make_mirror(job, root, self._settings.hub_url, self._settings.token)
+        run = JobRun(job, root, mirror)
+        run.repo = job_setup.make_repo(run, self._settings.push_interval_s)
         try:
             await run.repo.open()
-            await self._abandon(run, text)
+            await self._finisher.abandon(run, text)
         except (GitError, HubRequestError, OSError) as exc:
             log.warning("wip задания %s не закрыта: %s", job_id, self.scrub(str(exc)))
         finally:
             await run.repo.aclose()
-        await self._upload_steps(job_id, root)
+        await self._link.upload_steps(job_id, root)
         await self._forget(job_id)
         payload = {protocol.PAYLOAD_TEXT: text} if kind == protocol.MSG_FAILED else {}
-        await self.send(job_id, kind, payload)
+        await self._link.send(job_id, kind, payload)
 
     async def claim_once(self) -> bool:
         if self._settings.park.active:
@@ -482,13 +231,13 @@ class AgentWorker(WorkerLoops):
             ready = next(
                 (
                     key
-                    for key, entry in self._state.parked.items()
+                    for key, entry in self._store.state.parked.items()
                     if entry.answered or entry.parked_for_restart
                 ),
                 None,
             )
             if ready is not None:
-                resumed = Job(**self._state.parked[ready].job)
+                resumed = Job(**self._store.state.parked[ready].job)
         available: list[str] = []
         if resumed is None:
             try:
@@ -510,15 +259,15 @@ class AgentWorker(WorkerLoops):
 
     async def handle(self, job: Job, resumed: bool = False) -> None:
         self._current = job.id
-        self._save(job=asdict(job), parked=self._without_parked(job.id))
-        root = self._job_root(job.id)
+        self._store.save(job=asdict(job), parked=self._store.without_parked(job.id))
+        root = job_setup.job_root(self._settings.work_dir, job.id)
         if not resumed:
             await self._forget(job.id)
         self._busy.started(job.id)
-        await self.send(job.id, protocol.MSG_STARTED, {protocol.PAYLOAD_MODEL: job.model})
+        await self._link.send(job.id, protocol.MSG_STARTED, {protocol.PAYLOAD_MODEL: job.model})
         try:
             if job.id in self._stopped:
-                await self.send(job.id, protocol.MSG_STOPPED, {})
+                await self._link.send(job.id, protocol.MSG_STOPPED, {})
             else:
                 self._task = asyncio.create_task(self._work(job, root))
                 try:
@@ -527,54 +276,37 @@ class AgentWorker(WorkerLoops):
                     self._task = None
         finally:
             self._settings.slots.release(job.base_branch)
-        if job.id not in self._state.parked:
+        if job.id not in self._store.state.parked:
             self._busy.finished(job.id)
             shutil.rmtree(root, ignore_errors=True)
-            self._drop_spend(job.id)
+            self._spend_book.drop(job.id)
         self._stopped.discard(job.id)
         self._current = None
-        self._save(job=None)
-
-    def _mirror(self, job: Job, root: Path) -> ProjectMirror:
-        name = check_project_name(job.project)
-        return ProjectMirror(
-            root / MIRROR_DIR, remote_url(self._settings.hub_url, name), self._settings.token
-        )
+        self._store.save(job=None)
 
     async def _work(self, job: Job, root: Path) -> None:
-        run = JobRun(job, root, self._mirror(job, root))
+        mirror = job_setup.make_mirror(job, root, self._settings.hub_url, self._settings.token)
+        run = JobRun(job, root, mirror)
         try:
             result = await self._execute(run)
-            await self._conclude(run, result)
+            await self._finisher.conclude(run, result)
         except asyncio.CancelledError:
             if job.id not in self._stopped:
-                await asyncio.shield(self._suspend(run))
+                await asyncio.shield(self._finisher.suspend(run))
                 raise
-            await self._fail_or_stop(run, protocol.MSG_STOPPED, STOPPED_REASON)
-        except ModelUnavailable as exc:
-            await self._fail_or_stop(run, protocol.MSG_FAILED, str(exc))
+            await self._finisher.fail_or_stop(run, protocol.MSG_STOPPED, STOPPED_REASON)
+        except job_setup.ModelUnavailable as exc:
+            await self._finisher.fail_or_stop(run, protocol.MSG_FAILED, str(exc))
         except Exception as exc:
             text = self.scrub(f"{type(exc).__name__}: {exc}")[:FAILED_TEXT_CHARS]
             log.warning("Задание %s не выполнено: %s", job.id, text)
-            await self._fail_or_stop(run, protocol.MSG_FAILED, text)
+            await self._finisher.fail_or_stop(run, protocol.MSG_FAILED, text)
         finally:
-            await self._release(run)
-
-    def _make_repo(self, run: JobRun) -> AgentRepo:
-        job = run.job
-        return AgentRepo(
-            run.mirror,
-            run.root / WORK_DIR,
-            run.root / GIT_DIR,
-            job.id,
-            agent_author(job.model),
-            push_interval_s=self._settings.push_interval_s,
-            base_branch=job.base_branch,
-        )
+            await self._finisher.release(run)
 
     async def _execute(self, run: JobRun) -> AgentResult:
         job = run.job
-        repo = self._make_repo(run)
+        repo = job_setup.make_repo(run, self._settings.push_interval_s)
         run.repo = repo
         await repo.open()
         project, external = await load_project_spec(
@@ -583,13 +315,13 @@ class AgentWorker(WorkerLoops):
             lambda: run.mirror.read_file(repo.base, SPEC_FILE),
         )
         spec = AgentSpec.from_project(project)
-        profile_name, profile = self._profile_of(job)
-        checked_entries = await self._check_model(
-            job, project, code_mode=bool(profile and profile.code_mode)
+        profile_name, profile = job_setup.profile_of(self._settings.profiles, job)
+        checked_entries = await job_setup.check_model(
+            self._catalog, job, project, code_mode=bool(profile and profile.code_mode)
         )
         passport = resolve_passport(checked_entries)
-        adapter_name = _effective_call_adapter(profile, passport)
-        adapter = _resolve_adapter(job.model, adapter_name)
+        adapter_name = job_setup.effective_call_adapter(profile, passport)
+        adapter = job_setup.resolve_adapter(job.model, adapter_name)
         if profile is not None:
             spec = replace(
                 spec,
@@ -617,13 +349,13 @@ class AgentWorker(WorkerLoops):
             free_reads=tuple(sorted(free_read_paths(job.task))),
             draft_path=draft_path(job.task, spec.write_prefixes),
         )
-        role_text = self._role_text(profile_name, profile)
-        intro_text, reminder_text = self._code_mode_overrides(profile_name, profile)
+        role_text = job_setup.role_text(profile_name, profile)
+        intro_text, reminder_text = job_setup.code_mode_overrides(profile_name, profile)
         await self._warn_closed_tracked(run, repo.base, spec)
-        baseline = await self._baseline(run, repo.base)
+        baseline = await job_setup.baseline(run, repo.base)
         base_dir = run.root / BASE_DIR
         resumed = job.id in self._parked_sandboxes or (run.root / DIALOG_FILE).exists()
-        review_diff = await self._prepare_review_diff(
+        review_diff = await job_setup.prepare_review_diff(
             run, repo, base_dir, baseline, resumed=resumed
         )
         if review_diff:
@@ -634,18 +366,22 @@ class AgentWorker(WorkerLoops):
         )
         run.sandbox = sandbox
         await (sandbox.resume() if held else sandbox.start())
-        spend = self._spend_of(job)
+        spend = self._spend_book.spend_of(job)
         spend.switch_model(job.model)
         entries = await self._catalog.entries(job.model)
-        rules = await self._rules(run, project, repo.base, external)
-        limits = self._limits_for(spend, entries, profile)
+        rules = await job_setup.read_rules(
+            run, project, repo.base, external, self._settings.specs_dir
+        )
+        limits = job_setup.limits_for(self._settings.limits, spend, entries, profile)
         spend.set_context_limit(limits.context_tokens)
         chat = self._models(
             job.model,
             job.id,
             spec.chat_style,
             reminder_text,
-            lambda active: self._set_phase(job.id, protocol.PHASE_MODEL_WAIT if active else None),
+            lambda active: self._spend_book.set_phase(
+                job.id, protocol.PHASE_MODEL_WAIT if active else None
+            ),
             spec.prompt_set,
             spec.use_prompt_style,
         )
@@ -664,7 +400,7 @@ class AgentWorker(WorkerLoops):
                 sandbox,
                 spec,
                 self._settings.slots.heavy,
-                lambda active: self._set_phase(
+                lambda active: self._spend_book.set_phase(
                     job.id, protocol.PHASE_FINISH_TESTS if active else None
                 ),
                 task=job.task,
@@ -674,8 +410,8 @@ class AgentWorker(WorkerLoops):
             on_step=lambda title: self._step_done(run, title),
             spend=spend.total_cost,
             tokens=spend.segment_tokens,
-            trace=self._steps_trace(run.root).record,
-            overflow_hint=rules_hint(rules),
+            trace=self._link.steps_trace(run.root).record,
+            overflow_hint=job_setup.rules_hint(rules),
             on_fold=spend.note_fold,
             park=lambda: self._settings.park.active,
         )
@@ -715,21 +451,10 @@ class AgentWorker(WorkerLoops):
     def _notes_of(self, job_id: str) -> AgentNotes:
         return AgentNotes(self._settings.work_dir / NOTES_DIR / f"{job_id}{NOTES_SUFFIX}")
 
-    def _steps_trace(self, root: Path) -> StepTrace:
-        return StepTrace(root / STEPS_FILE, scrub=self.scrub)
-
-    async def _upload_steps(self, job_id: str, root: Path) -> None:
-        try:
-            data = self._steps_trace(root).tail(protocol.STEPS_MAX_BYTES)
-            if data:
-                await self._hub.upload_log(job_id, protocol.LOG_FILE_STEPS, data)
-        except (HubRequestError, OSError) as exc:
-            log.warning("Журнал шагов задания %s не выгружен: %s", job_id, self.scrub(str(exc)))
-
     async def _upload_steps_while_running(self, job_id: str, root: Path) -> None:
         while True:
             await asyncio.sleep(self._settings.steps_upload_interval_s)
-            await self._upload_steps(job_id, root)
+            await self._link.upload_steps(job_id, root)
 
     def _answered_dialog(self, run: JobRun) -> Dialog | None:
         path = run.root / DIALOG_FILE
@@ -737,68 +462,6 @@ class AgentWorker(WorkerLoops):
             return None
         dialog = load_model(Dialog, path)
         return dialog if dialog.answer is not None or dialog.parked else None
-
-    def _profile_of(self, job: Job) -> tuple[str, DevlabProfileConfig | None]:
-        name = job.params.get(protocol.PARAM_PROFILE, protocol.DEFAULT_PROFILE)
-        return name, self._settings.profiles.get(name)
-
-    def _role_text(self, name: str, profile: DevlabProfileConfig | None) -> str | None:
-        if profile is None or not profile.prompt_file:
-            return None
-        role = read_profile_file(name, "файл роли", profile.prompt_file)
-        if not profile.plan_check:
-            return role
-        return f"{role}\n\n{task_template.architect_section()}"
-
-    def _code_mode_overrides(
-        self, name: str, profile: DevlabProfileConfig | None
-    ) -> tuple[str | None, str | None]:
-        if profile is None or not profile.code_mode:
-            return None, None
-        intro = read_profile_file(name, "файл вводного текста", profile.intro_file)
-        reminder = read_profile_file(name, "файл напоминания", profile.reminder_file)
-        return intro, reminder
-
-    def _limits_for(
-        self,
-        spend: JobSpend,
-        entries: list[CatalogEntry],
-        profile: DevlabProfileConfig | None = None,
-    ) -> AgentLimits:
-        limits = self._settings.limits
-        factor = 1 + spend.extensions
-        if profile is not None and profile.max_steps is not None:
-            limits = replace(limits, max_steps=profile.max_steps)
-        if profile is not None and profile.max_wall_s is not None:
-            limits = replace(limits, max_wall_s=profile.max_wall_s)
-        if profile is not None and profile.max_tokens is not None:
-            limits = replace(limits, max_tokens=profile.max_tokens)
-        if profile is not None:
-            limits = replace(
-                limits,
-                quick_steps=profile.quick_steps,
-                quick_params=dict(profile.quick_params),
-                params=dict(profile.params),
-                max_red_runs=0 if profile.expect_red else limits.max_red_runs,
-            )
-        return replace(
-            limits,
-            context_tokens=window_tokens(entries, limits.context_tokens),
-            max_cost_usd=limits.max_cost_usd * factor,
-            max_tokens=token_ceiling(entries, limits.max_tokens) * factor,
-        )
-
-    async def _check_model(
-        self, job: Job, project: ProjectSpec, *, code_mode: bool = False
-    ) -> list[CatalogEntry]:
-        entries = await self._catalog.entries(job.model)
-        if not entries:
-            raise ModelUnavailable(MODEL_MISSING_REASON.format(model=job.model))
-        if not project.agent.allow_remote_models and any(e.remote for e in entries):
-            raise ModelUnavailable(REMOTE_FORBIDDEN_REASON.format(model=job.model))
-        if not code_mode:
-            _check_prompt_set(job.model, resolve_passport(entries))
-        return entries
 
     async def _warn_closed_tracked(self, run: JobRun, base: str, spec: AgentSpec) -> None:
         if not spec.secret_paths or (run.root / DIALOG_FILE).exists():
@@ -809,185 +472,18 @@ class AgentWorker(WorkerLoops):
         shown = ", ".join(closed[:CLOSED_TRACKED_SHOWN])
         text = CLOSED_TRACKED_WARNING.format(count=len(closed), paths=shown)
         log.warning("Задание %s: %s", run.job.id, text)
-        self._steps_trace(run.root).record({"event": "warning", "text": text})
-        await self.send(run.job.id, protocol.MSG_STEP_DONE, {protocol.PAYLOAD_TEXT: text})
+        self._link.steps_trace(run.root).record({"event": "warning", "text": text})
+        await self._link.send(run.job.id, protocol.MSG_STEP_DONE, {protocol.PAYLOAD_TEXT: text})
 
     async def _step_done(self, run: JobRun, title: str) -> None:
         repo = run.repo
         assert repo is not None
-        await self._retry(lambda: repo.milestone(title), ABANDON_ATTEMPTS)
-        report = self._spend_of(run.job).take_report()
-        await self.send(
+        await self._finisher.retry(lambda: repo.milestone(title), ABANDON_ATTEMPTS)
+        report = self._spend_book.spend_of(run.job).take_report()
+        await self._link.send(
             run.job.id, protocol.MSG_STEP_DONE, {protocol.PAYLOAD_TEXT: title, **report}
         )
 
-    async def _baseline(self, run: JobRun, base: str) -> dict[str, str]:
-        target = run.root / BASE_DIR
-        shutil.rmtree(target, ignore_errors=True)
-        await run.mirror.export(base, target)
-        return await asyncio.to_thread(LocalSandbox(target).snapshot)
-
-    async def _prepare_review_diff(
-        self,
-        run: JobRun,
-        repo: AgentRepo,
-        base_dir: Path,
-        baseline: dict[str, str],
-        *,
-        resumed: bool = False,
-    ) -> str:
-        compare_ref = run.job.params.get(protocol.PARAM_COMPARE_REF, "")
-        if not isinstance(compare_ref, str) or not compare_ref.strip():
-            return ""
-        rel = f"{protocol.REVIEW_DIFF_DIR}/{run.job.id}.diff"
-        existing = repo.workdir / rel
-        if resumed and existing.is_file():
-            patch = await asyncio.to_thread(existing.read_bytes)
-            await asyncio.to_thread(_write_bytes, base_dir / rel, patch)
-        else:
-            patch = await run.mirror.diff_refs(compare_ref.strip(), repo.base)
-            await asyncio.to_thread(_write_bytes, existing, patch)
-            await asyncio.to_thread(_write_bytes, base_dir / rel, patch)
-        baseline[rel] = hashlib.sha256(patch).hexdigest()
-        await repo.exclude_path(rel)
-        return rel
-
-    async def _rules(
-        self, run: JobRun, project: ProjectSpec, base: str, external: Path | None
-    ) -> list[tuple[str, str]]:
-        rules = []
-        specs_dir = self._settings.specs_dir
-        for name in project.agent.rules:
-            if external is None or specs_dir is None:
-                data = await run.mirror.read_file(base, name)
-            else:
-                data = read_external_rule(specs_dir, name)
-            if data is not None:
-                text = data.decode("utf-8", errors="replace")
-                log.info("Файл правил %s: %d симв.", name, len(text))
-                rules.append((name, text))
-        return rules
-
-    async def _conclude(self, run: JobRun, result: AgentResult) -> None:
-        job = run.job
-        repo = run.repo
-        assert repo is not None
-        spend = self._spend_of(job)
-        await self._upload_steps(job.id, run.root)
-        if result.status is AgentStatus.ASKED:
-            assert result.dialog is not None
-            if result.crane in SPEND_CRANES:
-                spend.extend()
-            if result.crane is Crane.PARK:
-                await self._park_for_restart(run, result.dialog)
-            else:
-                usage = {**spend.take_report(), protocol.PAYLOAD_MODEL: job.model}
-                await self._park(run, result.dialog, usage, result.crane)
-            return
-        if result.status is AgentStatus.FINISHED:
-            self._notes_of(job.id).discard()
-            await self._retry(lambda: repo.finish(result.summary), None)
-            usage = {**spend.take_report(), protocol.PAYLOAD_MODEL: job.model}
-            await self.send(
-                job.id, protocol.MSG_DONE, {protocol.PAYLOAD_SUMMARY: result.summary, **usage}
-            )
-            return
-        usage = {**spend.take_report(), protocol.PAYLOAD_MODEL: job.model}
-        reason = f"{FAILURE_PREFIX[result.status]}: {result.reason}"
-        if result.status is AgentStatus.MODEL_FAILED:
-            await self._retry(lambda: repo.flush(), None)
-            await self.send(job.id, protocol.MSG_REQUEUE, {protocol.PAYLOAD_TEXT: reason, **usage})
-            return
-        await self._abandon(run, reason)
-        await self.send(job.id, protocol.MSG_FAILED, {protocol.PAYLOAD_TEXT: reason, **usage})
-
-    async def _stop_parked_sandbox(self, run: JobRun) -> None:
-        assert run.sandbox is not None
-        try:
-            await asyncio.wait_for(run.sandbox.stop(), SANDBOX_STOP_TIMEOUT_S)
-        except TimeoutError:
-            log.warning("Остановка песочницы задания %s не уложилась в предел", run.job.id)
-        except Exception as exc:
-            log.warning("Контейнер задания %s не остановлен: %s", run.job.id, self.scrub(str(exc)))
-
-    async def _park(
-        self, run: JobRun, dialog: Dialog, usage: dict[str, Any], result_crane: Crane | None = None
-    ) -> None:
-        job = run.job
-        assert run.repo is not None and run.sandbox is not None
-        save_model(dialog, run.root / DIALOG_FILE)
-        await self._stop_parked_sandbox(run)
-        await self._retry(run.repo.flush, None)
-        self._parked_sandboxes[job.id] = run.sandbox
-        run.parked = True
-        self._busy.waiting_owner(job.id)
-        asked_at = self._busy.waiting_since()[job.id]
-        parked = {**self._state.parked, job.id: ParkedEntry(job=asdict(job), asked_at=asked_at)}
-        self._save(job=None, parked=parked)
-        crane_payload = {protocol.PAYLOAD_CRANE: True} if result_crane else {}
-        await self.send(
-            job.id,
-            protocol.MSG_QUESTION,
-            {protocol.PAYLOAD_TEXT: dialog.question, **usage, **crane_payload},
-        )
-
-    async def _park_for_restart(self, run: JobRun, dialog: Dialog) -> None:
-        job = run.job
-        repo = run.repo
-        assert repo is not None and run.sandbox is not None
-        save_model(dialog, run.root / DIALOG_FILE)
-        await self._stop_parked_sandbox(run)
-        await self._retry(lambda: repo.milestone("парковка перед рестартом"), None)
-        self._parked_sandboxes[job.id] = run.sandbox
-        run.parked = True
-        parked = {
-            **self._state.parked,
-            job.id: ParkedEntry(job=asdict(job), answered=True, parked_for_restart=True),
-        }
-        self._save(job=None, parked=parked)
-        self._busy.finished(job.id)
-
-    async def _fail_or_stop(self, run: JobRun, kind: str, text: str) -> None:
-        await self._upload_steps(run.job.id, run.root)
-        await self._abandon(run, text)
-        payload = {protocol.PAYLOAD_TEXT: text} if kind == protocol.MSG_FAILED else {}
-        payload.update(self._spend_of(run.job).take_report())
-        await self.send(run.job.id, kind, payload)
-
-    async def _abandon(self, run: JobRun, reason: str) -> None:
-        repo = run.repo
-        if repo is None:
-            return
-        try:
-            await self._retry(lambda: repo.abandon(reason), ABANDON_ATTEMPTS)
-        except (GitError, HubRequestError, OSError) as exc:
-            log.warning("wip задания %s не закрыта: %s", run.job.id, self.scrub(str(exc)))
-
-    async def _retry(self, operation: Callable[[], Awaitable[T]], attempts: int | None) -> T:
-        tried = 0
-        while True:
-            tried += 1
-            try:
-                return await operation()
-            except (GitError, HubRequestError, OSError) as exc:
-                if attempts is not None and tried >= attempts:
-                    raise
-                log.warning(
-                    "Повтор через %g с: %s", self._settings.retry_interval_s, self.scrub(str(exc))
-                )
-            await asyncio.sleep(self._settings.retry_interval_s)
-
-    async def _suspend(self, run: JobRun) -> None:
-        if run.repo is not None:
-            with contextlib.suppress(Exception):
-                await run.repo.flush()
-
-    async def _release(self, run: JobRun) -> None:
-        if run.repo is not None:
-            await asyncio.shield(run.repo.aclose())
-        if run.sandbox is not None and not run.parked:
-            await asyncio.shield(run.sandbox.aclose())
-
     async def run(self, heartbeat: bool = True) -> None:
-        await self.drain()
-        await self.run_loops(extra=[(self.drain, "Исходящие сообщения")], heartbeat=heartbeat)
+        await self._link.drain()
+        await self.run_loops(extra=[(self._link.drain, "Исходящие сообщения")], heartbeat=heartbeat)

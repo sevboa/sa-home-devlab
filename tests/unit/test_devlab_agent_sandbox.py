@@ -15,7 +15,8 @@ from sa_home_devlab.agent.sandbox import (
 )
 from sa_home_devlab.agent.script import parse_reply, request_payload, worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import ToolBox, ToolError
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import ToolError
 from sa_home_devlab.config import DevlabConfig
 from sa_home_devlab.executor import wrapper
 from sa_home_devlab.executor.agent_sandbox import PodmanSandbox

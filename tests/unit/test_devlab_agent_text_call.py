@@ -5,12 +5,7 @@ import sys
 import pytest
 
 from sa_home_devlab.agent.guard import FinishGuard
-from sa_home_devlab.agent.loop import (
-    CODE_NUDGE_TEXT,
-    NUDGE_TEXT,
-    TEXT_CALL_TEXT,
-    AgentLoop,
-)
+from sa_home_devlab.agent.loop import CODE_NUDGE_TEXT, NUDGE_TEXT, TEXT_CALL_TEXT, AgentLoop
 from sa_home_devlab.agent.model import ModelReply
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec

@@ -6,17 +6,17 @@ import pytest
 
 from sa_home_devlab import protocol
 from sa_home_devlab.agent.dialog import ANSWER_PREFIX
-from sa_home_devlab.agent.loop import AgentLimits, AgentStatus
+from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus
 from sa_home_devlab.agent.model import ModelError
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import (
+from sa_home_devlab.agent.tools_base import (
     TOOL_ASK_OWNER,
     TOOL_FINISH,
     TOOL_RUN_TESTS,
     TOOL_STEP_DONE,
 )
-from sa_home_devlab.executor.agent_worker import AGENT_DIR
+from sa_home_devlab.executor.agent_state import AGENT_DIR
 from tests.unit import test_devlab_executor_flow as executor_tests
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
 from tests.unit.test_devlab_agent import GREEN_TEST, RED_TEST, edit, make_loop
@@ -121,7 +121,7 @@ async def test_step_done_runs_only_changed_test_files(tmp_path, test_argv, touch
     spec = AgentSpec(test_argv=test_argv, diff_prefixes=("src/",))
     model = ScriptedChatModel(STEP, ModelError("конец"))
     loop, _ = make_loop(tmp_path, model, spec=spec)
-    loop._on_step = on_step
+    loop._finisher._on_step = on_step
     (tmp_path / "tests" / "test_gone.py").unlink()
     for name, text in touched.items():
         (tmp_path / name).write_text(text)
@@ -202,7 +202,7 @@ async def test_question_answer_continues_same_dialog(env):
     assert journal == ["start", "stop"]
     assert worker.parked_jobs == [job_id]
     assert await hub_branch(env, wip_of(job_id))
-    question = await env.store.queue.last_message(job_id, protocol.MSG_QUESTION)
+    question = await env.store.queue.lookup.last_message(job_id, protocol.MSG_QUESTION)
     assert question.payload[protocol.PAYLOAD_TEXT] == "какой формат?"
     assert not await worker.claim_once()
 
@@ -318,5 +318,5 @@ async def test_step_limit_crane_becomes_question_not_failure(env):
     assert await worker.claim_once()
 
     assert await env.status(job_id) == protocol.STATUS_WAITING_OWNER
-    question = await env.store.queue.last_message(job_id, protocol.MSG_QUESTION)
+    question = await env.store.queue.lookup.last_message(job_id, protocol.MSG_QUESTION)
     assert "лимит шагов" in question.payload[protocol.PAYLOAD_TEXT]

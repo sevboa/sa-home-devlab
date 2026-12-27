@@ -41,13 +41,14 @@ from sa_home_devlab.hub.epic_reactions import (
     decide,
 )
 from sa_home_devlab.hub.errors import HubError
-from sa_home_devlab.hub.queue import (
+from sa_home_devlab.hub.queue import HubQueue
+from sa_home_devlab.hub.queue_jobs import (
     JOB_ID_ALPHABET,
     JOB_ID_LENGTH,
-    PROJECT_NAME_RE,
-    HubQueue,
-    _valid_base_branch,
+    insert_agent_job,
+    valid_base_branch,
 )
+from sa_home_devlab.hub.queue_projects import PROJECT_NAME_RE
 from sa_home_devlab.hub.task_parts import compose_task, part_reasons
 from sa_home_devlab.hub.tool_texts import Phrase, Phrases
 from sa_home_devlab.wire import Job, Message
@@ -235,7 +236,7 @@ class HubEpics:
         self._queue = queue
         self._git_root = git_root
         self._lock = asyncio.Lock()
-        queue.observers.append(self.sync)
+        queue.events.observers.append(self.sync)
 
     async def submit(
         self,
@@ -250,9 +251,9 @@ class HubEpics:
         if isinstance(priority, bool) or not isinstance(priority, int):
             raise HubError("epic_priority_integer")
         tasks = parse_tasks(raw_tasks)
-        if not await self._queue.has_project(project):
+        if not await self._queue.projects.has(project):
             raise HubError("project_unknown", project=project)
-        if not _valid_base_branch(base_branch):
+        if not valid_base_branch(base_branch):
             raise HubError(
                 "epic_base_branch_invalid",
                 base_prefix=protocol.BASE_BRANCH_PREFIX,
@@ -336,7 +337,7 @@ class HubEpics:
         if client is not None and epic.client != client:
             raise HubError("epic_missing", epic_id=epic_id)
         tasks = await self._tasks(epic_id)
-        statuses = await self._queue.job_statuses([t.job_id for t in tasks if t.job_id])
+        statuses = await self._queue.lookup.job_statuses([t.job_id for t in tasks if t.job_id])
         current = next((t.idx for t in tasks if t.outcome != OUTCOME_DONE), None)
         return {
             "id": epic.id,
@@ -424,7 +425,7 @@ class HubEpics:
             tasks = await self._tasks(epic_id)
             current = next((t for t in tasks if t.outcome != OUTCOME_DONE), None)
             if current is not None and current.job_id is not None:
-                job = await self._queue.get_job(current.job_id)
+                job = await self._queue.lookup.get_job(current.job_id)
                 if job.status in (protocol.STATUS_FAILED, protocol.STATUS_STOPPED):
                     await self._queue.post_from_client(
                         job.client,
@@ -472,7 +473,7 @@ class HubEpics:
         current = next((t for t in tasks if t.outcome != OUTCOME_DONE), None)
         if current is None or current.job_id is None:
             return
-        job = await self._queue.get_job(current.job_id)
+        job = await self._queue.lookup.get_job(current.job_id)
         if job.status in (
             protocol.STATUS_QUEUED,
             protocol.STATUS_RUNNING,
@@ -502,7 +503,7 @@ class HubEpics:
         task = next(t for t in await self._tasks(epic_id) if t.idx == idx)
         if task.outcome != OUTCOME_DONE:
             return False
-        job = await self._queue.get_job(job_id)
+        job = await self._queue.lookup.get_job(job_id)
         if job.status != protocol.STATUS_DONE:
             return True
         try:
@@ -563,7 +564,7 @@ class HubEpics:
         for earlier in (tasks[i] for i in task.depends_on):
             if earlier.profile != protocol.PROFILE_TESTER or earlier.job_id is None:
                 continue
-            message = await self._queue.last_message(earlier.job_id, protocol.MSG_DONE)
+            message = await self._queue.lookup.last_message(earlier.job_id, protocol.MSG_DONE)
             summary = message.payload.get(protocol.PAYLOAD_SUMMARY) if message else None
             if isinstance(summary, str):
                 red += parse_red_tests(summary)
@@ -587,7 +588,7 @@ class HubEpics:
                 continue
             if task.job_id is None:
                 continue
-            message = await self._queue.last_message(task.job_id, protocol.MSG_DONE)
+            message = await self._queue.lookup.last_message(task.job_id, protocol.MSG_DONE)
             summary = message.payload.get(protocol.PAYLOAD_SUMMARY) if message else None
             if isinstance(summary, str):
                 red += parse_red_tests(summary)
@@ -619,7 +620,7 @@ class HubEpics:
         ]
         extra = neighbors_note(plan_tasks, task.idx) if is_tester else ""
         async with self._db.transaction() as conn:
-            job = await HubQueue._insert_agent_job(
+            job = await insert_agent_job(
                 conn,
                 epic.client,
                 epic.project,
@@ -644,7 +645,7 @@ class HubEpics:
             )
 
     async def _stop_live_architect(self, client: str, architect_job_id: str) -> None:
-        architect = await self._queue.get_job(architect_job_id)
+        architect = await self._queue.lookup.get_job(architect_job_id)
         if architect.status in ARCHITECT_LIVE_STATUSES:
             await self._queue.post_from_client(
                 client, architect_job_id, protocol.MSG_STOP, {}, observe=False
@@ -668,7 +669,7 @@ class HubEpics:
 
     async def _job_tail(self, job: Job) -> str:
         steps = joblogs.read_tail(
-            self._queue.logs_root,
+            self._queue.observation.logs_root,
             job.id,
             protocol.LOG_FILE_STEPS,
             protocol.EPIC_ARCHITECT_TAIL_BYTES,
@@ -692,7 +693,7 @@ class HubEpics:
             else epic.branch
         )
         async with self._db.transaction() as conn:
-            arch = await HubQueue._insert_agent_job(
+            arch = await insert_agent_job(
                 conn,
                 epic.client,
                 epic.project,
@@ -718,7 +719,7 @@ class HubEpics:
     async def _architect_done(
         self, epic: Epic, task: EpicTask, tasks: Sequence[EpicTask], job: Job, arch_id: str
     ) -> None:
-        message = await self._queue.last_message(arch_id, protocol.MSG_DONE)
+        message = await self._queue.lookup.last_message(arch_id, protocol.MSG_DONE)
         summary = message.payload.get(protocol.PAYLOAD_SUMMARY) if message else None
         if not isinstance(summary, str):
             return await self._architect_unclear(epic, task, job, summary or "")
@@ -838,7 +839,7 @@ class HubEpics:
         await self._update_task(
             epic.id, task.idx, architect_answers=answers, architect_job_id=None
         )
-        msg = await self._queue.last_message(job.id, protocol.MSG_QUESTION)
+        msg = await self._queue.lookup.last_message(job.id, protocol.MSG_QUESTION)
         original = msg.payload.get(protocol.PAYLOAD_TEXT, "") if msg else ""
         if original:
             combined = f"Вопрос работника: {original}\n\nРазбор архитектора:\n{summary}"
@@ -853,7 +854,7 @@ class HubEpics:
         if epic.status == protocol.EPIC_WAITING_OWNER and epic.question == question:
             return
         await self._set_epic(epic.id, protocol.EPIC_WAITING_OWNER, question)
-        await self._queue.notify_client(
+        await self._queue.inbox.notify_client(
             job.id,
             protocol.MSG_EPIC_WAITING,
             {protocol.PAYLOAD_TEXT: question, protocol.PARAM_EPIC: epic.id},
@@ -875,9 +876,9 @@ class HubEpics:
             if current.job_id is None:
                 await self._enqueue(epic, current, tasks)
                 return
-            job = await self._queue.get_job(current.job_id)
+            job = await self._queue.lookup.get_job(current.job_id)
             if trigger and trigger == current.architect_job_id:
-                arch = await self._queue.get_job(trigger)
+                arch = await self._queue.lookup.get_job(trigger)
                 if arch.status in (protocol.STATUS_QUEUED, protocol.STATUS_RUNNING):
                     return
                 if arch.status == protocol.STATUS_DONE:
@@ -896,7 +897,7 @@ class HubEpics:
             return
 
     async def _announce_done(self, epic_id: str) -> None:
-        push = self._queue._chat_sender
+        push = self._queue.events.chat_sender
         if push is None:
             return
         try:
@@ -946,7 +947,7 @@ class HubEpics:
         architect_job_done = False
         tester_active = False
         if job.status == protocol.STATUS_WAITING_OWNER:
-            msg = await self._queue.last_message(job.id, protocol.MSG_QUESTION)
+            msg = await self._queue.lookup.last_message(job.id, protocol.MSG_QUESTION)
             question_text = msg.payload.get(protocol.PAYLOAD_TEXT, "") if msg else ""
             is_crane = bool(msg and msg.payload.get(protocol.PAYLOAD_CRANE))
             architect_saw_question = bool(
@@ -954,7 +955,7 @@ class HubEpics:
             )
         elif job.status in TERMINAL_RETRY_STATUSES:
             if architect and task.architect_job_id is not None:
-                arch_job = await self._queue.get_job(task.architect_job_id)
+                arch_job = await self._queue.lookup.get_job(task.architect_job_id)
                 architect_job_done = bool(arch_job and arch_job.status == protocol.STATUS_DONE)
             elif not task.outcome and task.architect_job_id is None and task.architect_answers > 0:
                 tester_idx = _tester_idx(task, tasks)

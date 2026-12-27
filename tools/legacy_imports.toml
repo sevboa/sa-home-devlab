@@ -20,7 +20,7 @@ target = "models.neighbor"
 
 [[known]]
 source = "executor/ask.py"
-target = "hub.mcp_tools"
+target = "hub.mcp_jobs"
 
 [[known]]
 source = "executor/wrapper.py"

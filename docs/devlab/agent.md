@@ -103,10 +103,10 @@
   проверка расхождения паспортов между шлюзами.
 - `src/sa_home_devlab/executor/routing.py`: `CatalogEntry`, `ModelPassport` и `resolve_passport`
   пробрасывают `call_adapter` из каталога хаба.
-- `src/sa_home_devlab/executor/agent_worker.py`: `_effective_call_adapter` (для не-`code_mode`
+- `src/sa_home_devlab/executor/agent_job_setup.py`: `effective_call_adapter` (для не-`code_mode`
   всегда `tool`, иначе `profile.call_adapter`, иначе не-дефолтный `call_adapter` модели из
   каталога, иначе устаревший `profile.protocol` как запасной вариант при дефолтном адаптере
-  модели, иначе `tool`) и `_resolve_adapter`, вызываемые до старта песочницы с переводом
+  модели, иначе `tool`) и `resolve_adapter`, вызываемые до старта песочницы с переводом
   неизвестного имени в `ModelUnavailable`; в `AgentSpec` передаются `allow_ask_owner` и
   `call_adapter`; в `code_mode` чат оборачивается в `AdapterChat`, а в `build_system` передаётся
   `call_format` из `adapter.format_hint(spec.prompt_lang)`.
@@ -116,6 +116,27 @@
 - `src/sa_home_devlab/agent/script.py`: `PROLOGUE` добавляет существующие каталоги `plugins/*/src`
   в `sys.path`; добавлен текст отказа `ASK_OWNER_PROFILE_DENIED`.
 - `src/sa_home_devlab/agent/tools.py`: `ToolBox.ask_owner_enabled` скрывает `ask_owner` из схем
-  инструментов, описания `execute`, API скрипта и блокирует прямой вызов, когда
+  инструментов (`tools_schemas.py`), описания `execute`, API скрипта и блокирует прямой вызов, когда
   `allow_ask_owner = false` (или при `expect_red`); `src/sa_home_devlab/agent/model.py:_prompt_lang`
   учитывает английские определения инструментов при выборе языка напоминания.
+
+## Модули цикла и набора инструментов (2026-12-27)
+
+Цикл агента и набор инструментов разложены по модулям композицией: главный класс держит
+сотрудников и зовёт их методы.
+
+- `agent/loop.py`: `AgentLoop` (шаг цикла, `run`, выполнение вызовов, стоп-краны по лимитам).
+- `agent/loop_state.py`: `Crane`, `AgentStatus`, `AgentLimits`, `AgentResult`, `Segment`.
+- `agent/loop_cranes.py`: `RepeatGuard` (повторы, почти-повторы, неизвестные инструменты,
+  повторные отказы среды), `red_streak`, `output_shown`.
+- `agent/loop_finish.py`: `Finisher` (`finish`, `step_done`, `check_step`, `ask`, `order_test`,
+  закрытие открытых шагов) и тексты отказов и приёма финиша.
+- `agent/loop_trace.py`: `LoopJournal` (записи трассы шагов и вызовов).
+- `agent/tools.py`: `ToolBox` (определения инструментов, разбор вызовов-выражений, диспетчер).
+- `agent/tools_base.py`: имена инструментов, `ToolError`, `ToolOutcome`, `ControlRequest`, `argument`.
+- `agent/tools_schemas.py`: схемы инструментов и описания `execute` по языкам и стилям.
+- `agent/tools_fs.py`: `FileTools` (список, чтение, поиск, правка, запись файлов).
+- `agent/tools_exec.py`: `CommandTools` (команды и узкий прогон тестов), `without_xdist`.
+- `agent/tools_script.py`: `ScriptRunner` (`execute`, `search`, настройка процесса скрипта).
+- `agent/tools_host.py`: `HostCalls` (ответы хоста на вызовы из скрипта: заметки, чтения, diff,
+  проверки комментариев).

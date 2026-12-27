@@ -7,7 +7,8 @@ from sa_home_devlab.agent.model import ModelError
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.script import api_stubs
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import TOOL_EXECUTE, TOOL_WRITE_FILE, ToolBox, ToolError
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE, TOOL_WRITE_FILE, ToolError
 from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
 from tests.unit.test_devlab_agent import GREEN_TEST, make_loop
 
@@ -28,13 +29,13 @@ def project(tmp_path):
 
 
 def test_order_test_name_is_the_one_the_answer_tool_uses():
-    from sa_home_devlab.agent.tools import TOOL_ORDER_TEST
+    from sa_home_devlab.agent.tools_base import TOOL_ORDER_TEST
 
     assert TOOL_ORDER_TEST == "order_test"
 
 
 def test_plain_definitions_offer_order_test_with_path_and_reason(project):
-    from sa_home_devlab.agent.tools import TOOL_ORDER_TEST
+    from sa_home_devlab.agent.tools_base import TOOL_ORDER_TEST
 
     box = plain_box(project)
     parameters = next(
@@ -51,7 +52,7 @@ def test_script_api_lists_order_test():
 
 
 def test_script_execute_description_offers_order_test(project):
-    from sa_home_devlab.agent.tools import TOOL_ORDER_TEST
+    from sa_home_devlab.agent.tools_base import TOOL_ORDER_TEST
 
     box = plain_box(project, code_mode=True)
     description = next(
@@ -63,7 +64,7 @@ def test_script_execute_description_offers_order_test(project):
 
 
 async def test_plain_call_gives_control_with_path_and_reason(project):
-    from sa_home_devlab.agent.tools import TOOL_ORDER_TEST
+    from sa_home_devlab.agent.tools_base import TOOL_ORDER_TEST
 
     outcome = await plain_box(project).call(
         TOOL_ORDER_TEST, {"path": ORDER_TEST_PATH, "reason": ORDER_TEST_REASON}

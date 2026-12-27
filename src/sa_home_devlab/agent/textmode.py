@@ -8,7 +8,7 @@ from typing import Any
 
 from sa_home_devlab.agent.loop import CODE_NUDGE_TEXT, TEXT_CALL_TEXT
 from sa_home_devlab.agent.model import ModelReply, ToolCall
-from sa_home_devlab.agent.tools import TOOL_EXECUTE
+from sa_home_devlab.agent.tools_base import TOOL_EXECUTE
 
 OBSERVATION = "Observation:"
 FUNCTIONS_HEAD = "## Functions inside the python code block"

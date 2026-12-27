@@ -6,7 +6,8 @@ from sa_home_node.process import run
 from sa_home_devlab import protocol
 from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools import TOOL_WRITE_FILE, ToolBox, ToolError
+from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.agent.tools_base import TOOL_WRITE_FILE, ToolError
 from sa_home_devlab.hub.repos import init_bare
 from sa_home_devlab.hub.store import HubStore
 
@@ -49,7 +50,7 @@ async def store(tmp_path):
     hub_store = HubStore(tmp_path)
     await hub_store.open()
     await init_bare(hub_store.git_root, PROJECT)
-    await hub_store.queue.add_project(PROJECT)
+    await hub_store.queue.projects.add(PROJECT)
     await git(
         hub_store,
         "update-ref",
@@ -123,14 +124,14 @@ async def commit(store, parent, name, content):
 
 async def answer_job(store):
     await store.epics.submit(CLIENT, PROJECT, BASE, plan(), notes=NOTE)
-    job = await store.queue.claim(EXECUTOR, [MODEL])
+    job = await store.queue.dispatch.claim(EXECUTOR, [MODEL])
     assert job is not None
     await store.queue.post_from_executor(
         job.id, S.MSG_QUESTION, {S.PAYLOAD_TEXT: QUESTION}, executor=EXECUTOR
     )
     architects = [
         j
-        for j in await store.queue.list_jobs(CLIENT)
+        for j in await store.queue.lookup.list_jobs(CLIENT)
         if j.params.get(S.PARAM_PROFILE) == S.PROFILE_ARCHITECT_ANSWER
     ]
     assert len(architects) == 1
@@ -139,7 +140,7 @@ async def answer_job(store):
 
 async def resume_answer(store, arch, payload):
     await store.queue.post_from_client(CLIENT, arch.id, S.MSG_RESUME, payload)
-    return await store.queue.get_job(arch.id)
+    return await store.queue.lookup.get_job(arch.id)
 
 
 async def locked_after_resume(store, arch, payload):
