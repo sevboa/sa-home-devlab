@@ -197,7 +197,11 @@ def _effective_call_adapter(
 ) -> str:
     if profile is None or not profile.code_mode:
         return protocol.CALL_ADAPTER_TOOL
-    return profile.call_adapter or profile.protocol or passport.call_adapter
+    if profile.call_adapter is not None:
+        return profile.call_adapter
+    if passport.call_adapter != protocol.DEFAULT_CALL_ADAPTER:
+        return passport.call_adapter
+    return profile.protocol or passport.call_adapter
 
 
 def _resolve_adapter(model: str, adapter_name: str) -> CallAdapter:

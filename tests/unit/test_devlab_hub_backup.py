@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import logging
 import sqlite3
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -324,10 +325,19 @@ async def test_fsck_loop_alerts_once_on_single_path_and_writes_stamp(tmp_path: P
     await store.open()
     repo = await repos.init_bare(store.git_root, "demo")
     await store.close()
-    objects = [p for p in (repo / "objects").rglob("*") if p.is_file() and "pack" not in p.parts]
-    assert objects
-    objects[0].chmod(0o644)
-    objects[0].write_bytes(b"corrupted object bytes")
+    head = (
+        await asyncio.to_thread(
+            subprocess.run,
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    ).stdout.strip()
+    commit_obj = repo / "objects" / head[:2] / head[2:]
+    assert commit_obj.is_file()
+    commit_obj.chmod(0o644)
+    commit_obj.write_bytes(b"corrupted object bytes")
 
     broadcast_calls: list[tuple[str, dict]] = []
 

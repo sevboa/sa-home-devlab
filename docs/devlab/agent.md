@@ -104,11 +104,12 @@
 - `src/sa_home_devlab/executor/routing.py`: `CatalogEntry`, `ModelPassport` и `resolve_passport`
   пробрасывают `call_adapter` из каталога хаба.
 - `src/sa_home_devlab/executor/agent_worker.py`: `_effective_call_adapter` (для не-`code_mode`
-  всегда `tool`, иначе `profile.call_adapter or profile.protocol or passport.call_adapter`) и
-  `_resolve_adapter`, вызываемые до старта песочницы с переводом неизвестного имени в
-  `ModelUnavailable`; в `AgentSpec` передаются `allow_ask_owner` и `call_adapter`; в `code_mode`
-  чат оборачивается в `AdapterChat`, а в `build_system` передаётся `call_format` из
-  `adapter.format_hint(spec.prompt_lang)`.
+  всегда `tool`, иначе `profile.call_adapter`, иначе не-дефолтный `call_adapter` модели из
+  каталога, иначе устаревший `profile.protocol` как запасной вариант при дефолтном адаптере
+  модели, иначе `tool`) и `_resolve_adapter`, вызываемые до старта песочницы с переводом
+  неизвестного имени в `ModelUnavailable`; в `AgentSpec` передаются `allow_ask_owner` и
+  `call_adapter`; в `code_mode` чат оборачивается в `AdapterChat`, а в `build_system` передаётся
+  `call_format` из `adapter.format_hint(spec.prompt_lang)`.
 - `src/sa_home_devlab/agent/textmode.py`: `CODE_BLOCK`, `_extract_blocks` и `reply_code` проверяют
   кандидата через `ast.parse` и продолжают до следующей закрывающей ограды, если тройные обратные
   кавычки встретились внутри строкового литерала.

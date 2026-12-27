@@ -867,22 +867,32 @@ class ToolBox:
 
     def _serve_reads(self, args: dict[str, Any]) -> dict[str, Any]:
         path, digest = args.get("path"), args.get("digest")
-        numbers = [args.get(key) for key in ("start", "end", "total")]
+        start, end, total = args.get("start"), args.get("end"), args.get("total")
         if self._markup is None or not isinstance(path, str) or not isinstance(digest, str):
             return {"ok": True, "value": ""}
-        if not all(type(number) is int for number in numbers):
+        if not (
+            isinstance(start, int)
+            and not isinstance(start, bool)
+            and isinstance(end, int)
+            and not isinstance(end, bool)
+            and isinstance(total, int)
+            and not isinstance(total, bool)
+        ):
             return {"ok": True, "value": ""}
-        start, end, total = numbers
         return {"ok": True, "value": self._markup.record_read(path, digest, start, end, total)}
 
     def _serve_seen(self, args: dict[str, Any]) -> dict[str, Any]:
         path, digest = args.get("path"), args.get("digest")
-        numbers = [args.get(key) for key in ("start", "end")]
+        start, end = args.get("start"), args.get("end")
         if self._repeats is None or not isinstance(path, str) or not isinstance(digest, str):
             return {"ok": True, "value": ""}
-        if not all(type(number) is int for number in numbers):
+        if not (
+            isinstance(start, int)
+            and not isinstance(start, bool)
+            and isinstance(end, int)
+            and not isinstance(end, bool)
+        ):
             return {"ok": True, "value": ""}
-        start, end = numbers
         return {"ok": True, "value": self._repeats.check(path, digest, start, end, self._calls)}
 
     def _serve_todo(self, args: dict[str, Any]) -> dict[str, Any]:

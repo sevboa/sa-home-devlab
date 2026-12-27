@@ -14,6 +14,7 @@ import pytest
 from pydantic import ValidationError
 
 from sa_home_devlab import protocol
+from sa_home_devlab.agent import textmode
 from sa_home_devlab.agent import tools as tools_module
 from sa_home_devlab.agent.adapters import (
     CALL_ADAPTERS,
@@ -30,7 +31,7 @@ from sa_home_devlab.agent.model import ModelReply, ToolCall
 from sa_home_devlab.agent.prompt import build_system
 from sa_home_devlab.agent.script import worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.textmode import FUNCTIONS_HEAD, OBSERVATION, reply_code
+from sa_home_devlab.agent.textmode import FUNCTIONS_HEAD, NO_CODE_TEXT, OBSERVATION, reply_code
 from sa_home_devlab.agent.tools import TOOL_EXECUTE
 from sa_home_devlab.config import DevlabModelConfig, DevlabProfileConfig
 from sa_home_devlab.executor import agent_worker as agent_worker_module
@@ -133,6 +134,23 @@ def test_call_adapter_registry_resolve_and_format_hints():
 
     with pytest.raises(ValueError, match="unknown"):
         resolve_call_adapter("unknown")
+
+
+def test_text_hints_match_no_code_contract_and_drop_dead_protocol_symbols():
+    hint_en = TextCallAdapter().format_hint("en")
+    for text in (hint_en, NO_CODE_TEXT):
+        assert "Thought:" in text
+        assert "python" in text
+        assert "one" in text
+
+    bracket_adapter = BracketTextCallAdapter()
+    for lang in ("en", "ru"):
+        hint = bracket_adapter.format_hint(lang)
+        assert "[TOOL_CALLS]" not in hint
+        assert "[ARGS]" not in hint
+
+    assert not hasattr(textmode, "PROTOCOL_TEXT")
+    assert not hasattr(textmode, "TextProtocolChat")
 
 
 async def test_tool_call_adapter_leaves_request_reply_and_omitted_extra_untouched():
@@ -478,13 +496,25 @@ def test_catalog_entry_from_hub_call_adapter():
             "text_bracket",
             "text",
         ),
-        (DevlabProfileConfig(code_mode=True, protocol="text"), "text_bracket", "text"),
-        (DevlabProfileConfig(code_mode=True, protocol="tool"), "text_bracket", "tool"),
+        (DevlabProfileConfig(code_mode=True, call_adapter="tool"), "text_bracket", "tool"),
+        (DevlabProfileConfig(code_mode=True, protocol="text"), "text_bracket", "text_bracket"),
+        (DevlabProfileConfig(code_mode=True, protocol="tool"), "text_bracket", "text_bracket"),
+        (DevlabProfileConfig(code_mode=True, protocol="text"), "tool", "text"),
     ],
 )
 def test_effective_call_adapter_precedence(profile, passport_adapter, expected):
     passport = ModelPassport(call_adapter=passport_adapter)
     assert _effective_call_adapter(profile, passport) == expected
+
+
+def test_bracket_adapter_parses_bracket_call_after_inline_fence_prose():
+    content = 'Thought: calling ls. ```python and call [TOOL_CALLS]ls[ARGS]{"prefix": "src/"}\n```'
+    reply = BracketTextCallAdapter().parse_reply(ModelReply(content), 0)
+    assert len(reply.tool_calls) == 1
+    call = reply.tool_calls[0]
+    assert call.id == "text_0"
+    assert call.name == TOOL_EXECUTE
+    assert json.loads(call.arguments) == {"code": "print(ls(prefix='src/'))"}
 
 
 def test_build_system_inserts_call_format_only_in_code_mode():
@@ -527,7 +557,7 @@ def test_build_system_inserts_call_format_only_in_code_mode():
     [
         (True, "text_bracket", None, None, "en", "text_bracket"),
         (True, "text_bracket", "tool", "text", "ru", "tool"),
-        (True, "text_bracket", None, "text", "en", "text"),
+        (True, "text_bracket", None, "text", "en", "text_bracket"),
         (False, "text_bracket", None, None, "ru", "tool"),
     ],
 )
