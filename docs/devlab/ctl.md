@@ -1,12 +1,17 @@
+# nodectl devlab: wait и watch
+
 ## 2026-12-29: wait видит зависшее задание
 
 `snapshot.call_status` вызывает `devlab_status` с `peek=True`, так что опрос `wait` не помечает
-ответ последним для клиента (`hub/poll_memory`). `snapshot.wait_command` дополнительно смотрит на
-поле `activity`: `stalled` в первом круге уходит в stderr (`snapshot.stalled_activity_line`,
-`{"id", "status", "event": "stalled", "detail": "no steps for N min"}`) и не сбивает первый ответ
-клиенту; повтор того же задания печатается в stdout и выходит с кодом 0; после смены активности
-(`working` и др.) задание считается заново. Прочие активности и отсутствие `activity` — как
-раньше, по статусу. При тайм-ауте задание с уже показанным `stalled` в сводку не дублируется.
+ответ последним для клиента (`hub/poll_memory`). `snapshot.wait_command` дополнительно смотрит на поле `activity`:
+события круга собирает `snapshot.round_event_lines` — все задания круга печатаются в stdout сразу
+(`snapshot.wait_event_line` по терминальному статусу, `snapshot.stalled_activity_line` для `stalled`
+в виде `{"id", "status", "event": "stalled", "detail": "no steps for N min"}`, N = `idle_s // 60`).
+`stalled` в первом успешном круге (`successful_rounds == 1`) уходит в stderr один раз, ожидание идёт
+дальше; повтор того же задания печатается в stdout и выходит с кодом 0; после смены активности
+(`working` и др.) задание считается заново. Прочие активности и отсутствие `activity` — как раньше,
+по статусу. При тайм-ауте строка статуса печатается на каждое задание из списка, включая уже
+показанные `stalled`.
 
 ## 2026-12-27: wait ждёт несколько заданий, watch живёт до --timeout
 

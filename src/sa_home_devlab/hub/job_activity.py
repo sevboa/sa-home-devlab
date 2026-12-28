@@ -22,16 +22,14 @@ def last_news_at(
     return max(stamps) if stamps else None
 
 
-def idle_seconds(
-    started: datetime | None,
-    news: datetime | None,
-    progress_changed: datetime | None,
-    now: datetime,
-) -> int:
-    last = last_news_at(started, news, progress_changed)
-    if last is None:
+def stalled_after_last_news(stalled_at: datetime | None, last_news: datetime | None) -> bool:
+    return stalled_at is not None and last_news is not None and stalled_at > last_news
+
+
+def idle_seconds(last_news: datetime | None, now: datetime) -> int:
+    if last_news is None:
         return 0
-    return max(0, int((now - last).total_seconds()))
+    return max(0, int((now - last_news).total_seconds()))
 
 
 def executor_silent(started: datetime | None, live_changed_at: datetime | None, now: datetime) -> bool:
@@ -43,7 +41,7 @@ def executor_silent(started: datetime | None, live_changed_at: datetime | None, 
 
 def running_agent_activity(
     started: datetime | None,
-    news: datetime | None,
+    last_news: datetime | None,
     stalled_at: datetime | None,
     live_phase: Any,
     live_changed_at: datetime | None,
@@ -54,7 +52,7 @@ def running_agent_activity(
         return ACTIVITY_EXECUTOR_SILENT
     if live_phase in FRESH_PHASES and fresh_phase(started, live_changed_at):
         return str(live_phase)
-    if stalled_at is not None and news is not None and stalled_at > news:
+    if stalled_after_last_news(stalled_at, last_news):
         return ACTIVITY_STALLED
     if idle_s >= QUIET_S:
         return ACTIVITY_QUIET

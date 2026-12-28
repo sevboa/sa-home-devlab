@@ -39,7 +39,7 @@ LIVE_KEYS = (
 )
 
 
-def parse(stamp):
+def parse_stamp(stamp: str | None) -> datetime | None:
     return datetime.fromisoformat(stamp) if stamp else None
 
 
@@ -144,22 +144,26 @@ class QueueObservation:
         return {row["job_id"]: json.loads(row["data"]) for row in await cur.fetchall()}
 
     async def news_times(self, job_id: str) -> dict[str, datetime | None]:
-        cur = await self._transactions.db.conn.execute(
+        return await self.job_news(self._transactions.db.conn, job_id)
+
+    async def job_news(self, conn: Any, job_id: str) -> dict[str, datetime | None]:
+        cur = await conn.execute(
             NEWS_TIME_SQL, (protocol.MSG_STALLED, protocol.MSG_STALLED, job_id)
         )
         row = await cur.fetchone()
         if row is None:
-            return {"news": None, "stalled": None, "progress_changed": None}
+            return {"started": None, "news": None, "stalled": None, "progress_changed": None}
         return {
-            "news": parse(row["news"]),
-            "stalled": parse(row["stalled"]),
-            "progress_changed": parse(row["progress_changed"]),
+            "started": parse_stamp(row["started"]),
+            "news": parse_stamp(row["news"]),
+            "stalled": parse_stamp(row["stalled"]),
+            "progress_changed": parse_stamp(row["progress_changed"]),
         }
 
     async def live_changed_at(self, job_id: str) -> datetime | None:
         cur = await self._transactions.db.conn.execute(LIVE_CHANGED_SQL, (job_id,))
         row = await cur.fetchone()
-        return parse(row["changed"]) if row else None
+        return parse_stamp(row["changed"]) if row else None
 
     async def flag_stalled(
         self, threshold_s: float, executor_alive: bool, now: datetime | None = None
@@ -168,30 +172,21 @@ class QueueObservation:
         flagged: list[Message] = []
         async with self._transactions.transaction() as conn:
             cur = await conn.execute(
-                "SELECT j.id, j.started, ("
-                " SELECT MAX(created) FROM messages WHERE job_id = j.id AND kind != ?) AS news,"
-                " (SELECT MAX(created) FROM messages WHERE job_id = j.id AND kind = ?) AS flagged,"
-                " (SELECT changed FROM job_progress WHERE job_id = j.id) AS progress_changed"
-                " FROM jobs j WHERE j.status = ? AND j.kind = ?",
-                (
-                    protocol.MSG_STALLED,
-                    protocol.MSG_STALLED,
-                    protocol.STATUS_RUNNING,
-                    protocol.JOB_KIND_AGENT,
-                ),
+                "SELECT id FROM jobs WHERE status = ? AND kind = ?",
+                (protocol.STATUS_RUNNING, protocol.JOB_KIND_AGENT),
             )
-            rows = await cur.fetchall()
-            for row in rows:
-                last = job_activity.last_news_at(
-                    parse(row["started"]), parse(row["news"]), parse(row["progress_changed"])
+            running_job_ids = [row["id"] for row in await cur.fetchall()]
+            for job_id in running_job_ids:
+                news = await self.job_news(conn, job_id)
+                last_news = job_activity.last_news_at(
+                    news["started"], news["news"], news["progress_changed"]
                 )
-                if last is None:
+                if last_news is None:
                     continue
-                silent = (now - last).total_seconds()
+                silent = (now - last_news).total_seconds()
                 if silent < threshold_s:
                     continue
-                flagged_at = parse(row["flagged"])
-                if flagged_at and flagged_at > last:
+                if job_activity.stalled_after_last_news(news["stalled"], last_news):
                     continue
                 payload = {
                     protocol.PAYLOAD_SILENT_MIN: int(silent // 60),
@@ -199,7 +194,7 @@ class QueueObservation:
                 }
                 flagged.append(
                     await post_message(
-                        conn, row["id"], protocol.DIRECTION_TO_CLIENT, protocol.MSG_STALLED, payload
+                        conn, job_id, protocol.DIRECTION_TO_CLIENT, protocol.MSG_STALLED, payload
                     )
                 )
         for msg in flagged:

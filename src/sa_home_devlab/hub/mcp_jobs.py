@@ -269,19 +269,18 @@ async def list_jobs(
 async def status(ctx: Context, id: str, peek: bool = False) -> Any:
     job = await ctx.store.queue.lookup.get_job(id, ctx.job_owner())
     view = job_view(job)
-    lives = await ctx.store.queue.observation.live_views([job.id])
-    view.update(live_fields(job, lives.get(job.id, {})))
+    live = (await ctx.store.queue.observation.live_views([job.id])).get(job.id, {})
+    view.update(live_fields(job, live))
     if job.kind == protocol.JOB_KIND_TEST:
         view["result"] = await test_outcome(ctx, job)
     view.update(await status_message(ctx, job))
-    note = protocol.PROGRESS_COUNTER_FIELDS
+    volatile_fields = protocol.PROGRESS_COUNTER_FIELDS
     if job.kind == protocol.JOB_KIND_AGENT and job.status == protocol.STATUS_RUNNING:
-        view.update(await running_activity(ctx, job))
-        note = (*protocol.PROGRESS_COUNTER_FIELDS, protocol.FIELD_ACTIVITY)
+        view.update(await running_activity(ctx, job, live))
     if peek:
         return view
     unchanged = ctx.store.poll_memory.mark(
-        ctx.client, protocol.TOOL_STATUS, {protocol.FIELD_ID: id}, view, note
+        ctx.client, protocol.TOOL_STATUS, {protocol.FIELD_ID: id}, view, volatile_fields
     )
     if unchanged.get(protocol.FIELD_UNCHANGED) and protocol.FIELD_ACTIVITY in view:
         unchanged[protocol.FIELD_NOTE] = poll_memory.running_note(
@@ -290,20 +289,22 @@ async def status(ctx: Context, id: str, peek: bool = False) -> Any:
     return unchanged
 
 
-async def running_activity(ctx: Context, job: Any) -> dict[str, Any]:
+async def running_activity(
+    ctx: Context, job: Any, live: dict[str, Any]
+) -> dict[str, Any]:
     observation = ctx.store.queue.observation
     news = await observation.news_times(job.id)
-    live = await observation.live_views([job.id])
-    changed_at = await observation.live_changed_at(job.id)
+    live_changed_at = await observation.live_changed_at(job.id)
     now = utc_now()
     started = datetime.fromisoformat(job.started) if job.started else None
-    idle_s = job_activity.idle_seconds(started, news["news"], news["progress_changed"], now)
+    last_news = job_activity.last_news_at(started, news["news"], news["progress_changed"])
+    idle_s = job_activity.idle_seconds(last_news, now)
     activity = job_activity.running_agent_activity(
         started,
-        news["news"],
+        last_news,
         news["stalled"],
-        live.get(job.id, {}).get(protocol.FIELD_PHASE),
-        changed_at,
+        live.get(protocol.FIELD_PHASE),
+        live_changed_at,
         idle_s,
         now,
     )

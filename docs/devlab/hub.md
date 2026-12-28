@@ -21,8 +21,8 @@ all_jobs_clients = ["web"]
 `mcp_jobs.status` для идущего задания агента (`STATUS_RUNNING`, `JOB_KIND_AGENT`) дополняет ответ
 полями `activity` и `idle_s` (`hub/job_activity.py`, `running_agent_activity`, `idle_seconds`):
 последний шаг — это `started` задания, последнее не-`stalled` сообщение (`messages`) или
-`job_progress.changed` (`hub/queue_observe.py`, `news_times`), а `idle_s` = `now - last_news`,
-не меньше нуля. Порядок активностей: `executor_silent` (нет живых данных дольше
+`job_progress.changed` (`hub/queue_observe.py`, `job_news`, тот же запрос у `flag_stalled`),
+а `idle_s` = `now - last_news`, не меньше нуля. Порядок активностей: `executor_silent` (нет живых данных дольше
 `hub/store.HEARTBEAT_FRESH_S`) > `model_wait`/`finish_tests` (свежая фаза: `job_live.changed` не
 старше `started`) > `stalled` (последнее `stalled`-сообщение новее последнего шага) > `quiet`
 (`idle_s >= hub/job_activity.QUIET_S`) > `working`. Поля не добавляются test-заданиям и заданиям
@@ -32,7 +32,8 @@ all_jobs_clients = ["web"]
 
 Параметр `peek=true` (`protocol.FIELD_PEEK`) отдаёт тот же вид без обращения к
 `HubStore.poll_memory`: ответ `nodectl devlab wait` не должен сбивать подсказку следующему
-вызову клиента из чата.
+вызову клиента из чата. Живые данные задания (`hub/queue_observe.py`, `live_views`,
+`live_changed_at`) читаются один раз на вызов `mcp_jobs.status` и передаются в `running_activity`.
 
 # Задания из чата без git: devlab_branches, devlab_base, devlab_file, devlab_diff
 

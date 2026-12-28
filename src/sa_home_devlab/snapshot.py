@@ -392,6 +392,28 @@ def wait_summary(job_id: str, view: dict[str, Any]) -> str:
     return json.dumps(line, ensure_ascii=False)
 
 
+def round_event_lines(
+    views: dict[str, dict[str, Any]],
+    stalled_seen: set[str],
+    first_round: bool,
+) -> list[tuple[bool, str]]:
+    lines: list[tuple[bool, str]] = []
+    for job_id, view in views.items():
+        status = view.get("status") or "unknown"
+        if WAIT_EVENTS_BY_STATUS.get(status):
+            stalled_seen.discard(job_id)
+            lines.append((False, wait_event_line(job_id, view)))
+            continue
+        if view.get(protocol.FIELD_ACTIVITY) == protocol.MSG_STALLED:
+            if job_id in stalled_seen:
+                continue
+            stalled_seen.add(job_id)
+            lines.append((first_round, stalled_activity_line(job_id, view)))
+            continue
+        stalled_seen.discard(job_id)
+    return lines
+
+
 def wait_event_line(job_id: str, view: dict[str, Any]) -> str:
     status = view.get("status") or "unknown"
     event = WAIT_EVENTS_BY_STATUS.get(status, protocol.MSG_QUESTION)
@@ -428,15 +450,15 @@ def wait_command(
     pending = list(dict.fromkeys(job_ids))
     deadline = clock() + timeout
     failures = 0
-    rounds = 0
+    successful_rounds = 0
     views: dict[str, dict[str, Any]] = {}
     stalled_seen: set[str] = set()
     while True:
-        rounds += 1
         try:
             for job_id in pending:
                 views[job_id] = poll(url, token, job_id)
             failures = 0
+            successful_rounds += 1
         except HubUnavailable as exc:
             failures += 1
             if failures >= WAIT_MAX_HUB_FAILURES:
@@ -446,34 +468,20 @@ def wait_command(
             print(f"Ошибка: {str(exc).replace(token, '***')}", file=sys.stderr)
             return 1
         else:
-            events = [
-                wait_event_line(job_id, view)
-                for job_id, view in views.items()
-                if WAIT_EVENTS_BY_STATUS.get(view.get("status") or "unknown")
-            ]
-            if events:
-                for line in events:
-                    print(line, flush=True)
+            lines = round_event_lines(views, stalled_seen, successful_rounds == 1)
+            if any(not to_stderr for to_stderr, _ in lines):
+                for to_stderr, line in lines:
+                    if to_stderr:
+                        print(line, file=sys.stderr, flush=True)
+                    else:
+                        print(line, flush=True)
                 return 0
-            for job_id in pending:
-                if views.get(job_id, {}).get(protocol.FIELD_ACTIVITY) != protocol.MSG_STALLED:
-                    stalled_seen.discard(job_id)
-                    continue
-                if job_id in stalled_seen:
-                    continue
-                line = stalled_activity_line(job_id, views[job_id])
-                stalled_seen.add(job_id)
-                if rounds == 1:
-                    print(line, file=sys.stderr, flush=True)
-                    continue
-                print(line, flush=True)
-                return 0
+            for _, line in lines:
+                print(line, file=sys.stderr, flush=True)
         remaining = deadline - clock()
         if remaining <= 0:
             print(f"Тайм-аут {timeout:g} с: задания не завершились", file=sys.stderr)
             for job_id in pending:
-                if job_id in stalled_seen:
-                    continue
                 print(wait_summary(job_id, views.get(job_id, {})), flush=True)
             return EXIT_TIMEOUT
         sleep(min(interval, remaining))
