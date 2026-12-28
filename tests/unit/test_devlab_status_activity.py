@@ -13,6 +13,7 @@ import sa_home_devlab.hub as hub_package
 from sa_home_devlab import protocol
 from sa_home_devlab.hub.poll_memory import UNCHANGED_NOTE
 from sa_home_devlab.hub.store import HEARTBEAT_FRESH_S
+from sa_home_devlab.snapshot import HubUnavailable
 from tests.unit.support import hub_mcp_env
 from tests.unit.support.hub_mcp_env import BASE, MODEL, PROJECT, call, register, submit
 from tests.unit.test_devlab_watch_wait import FakeSettings, SteadyClock
@@ -372,7 +373,7 @@ def test_wait_stalled_from_first_round_is_reported_once_and_keeps_waiting(capsys
     )
     captured = capsys.readouterr()
     assert code == 124
-    assert captured.out.strip() == ""
+    assert wait_lines(captured) == [{"id": "abc123", "status": protocol.STATUS_RUNNING}]
     assert captured.err.count('"event": "stalled"') == 1
 
 
@@ -467,6 +468,138 @@ def test_wait_without_activity_keeps_waiting_as_before(capsys, token_file):
         clock=clock,
     )
     assert code == 124
+
+
+def hub_unavailable_then(replies: list):
+    polls = {"count": 0}
+
+    def fake_poll(url, token, job_id):
+        polls["count"] += 1
+        reply = replies[min(polls["count"], len(replies)) - 1]
+        if isinstance(reply, HubUnavailable):
+            raise reply
+        return reply
+
+    return fake_poll
+
+
+def rounds_poll(rounds: list[dict[str, dict]]):
+    seen: dict[str, int] = {}
+
+    def fake_poll(url, token, job_id):
+        index = seen.get(job_id, 0)
+        seen[job_id] = index + 1
+        return rounds[min(index, len(rounds) - 1)][job_id]
+
+    return fake_poll
+
+
+def wait_lines(captured) -> list[dict]:
+    return [json.loads(item) for item in captured.out.splitlines() if item.strip()]
+
+
+async def test_quiet_activity_change_clears_unchanged(client, store, alice, clock):
+    await register(client, store, alice)
+    job_id = await start_agent(client, alice, store)
+    first = await status_of(client, alice, store, job_id)
+    assert first["activity"] == "working"
+    clock.advance(QUIET_S)
+    await live_beat(store, job_id, clock)
+    quiet = await status_of(client, alice, store, job_id)
+    assert quiet["activity"] == "quiet"
+    assert quiet["idle_s"] == QUIET_S
+    assert protocol.FIELD_UNCHANGED not in quiet
+
+
+async def test_stalled_message_does_not_stall_job_after_new_progress(client, store, alice, clock):
+    await register(client, store, alice)
+    job_id = await start_agent(client, alice, store)
+    clock.advance(QUIET_S)
+    await mark_stalled(store, job_id, clock)
+    clock.advance(100)
+    await grow_progress(store, job_id, clock)
+    await live_beat(store, job_id, clock)
+    view = await status_of(client, alice, store, job_id)
+    assert view["activity"] == "working"
+    assert view["idle_s"] == 0
+
+
+def test_wait_two_stalled_jobs_in_one_round_report_both(capsys, token_file):
+    from sa_home_devlab.snapshot import wait_command
+
+    clock = SteadyClock()
+    code = wait_command(
+        FakeSettings(),
+        ["abc123", "def456"],
+        interval=10.0,
+        timeout=25.0,
+        token_path=token_file,
+        poll=rounds_poll(
+            [
+                {"abc123": working_view(), "def456": working_view()},
+                {"abc123": stalled_view(), "def456": stalled_view(idle_s=3000)},
+            ]
+        ),
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    assert wait_lines(captured) == [
+        {"id": "abc123", "status": protocol.STATUS_RUNNING, "event": "stalled", "detail": "no steps for 46 min"},
+        {"id": "def456", "status": protocol.STATUS_RUNNING, "event": "stalled", "detail": "no steps for 50 min"},
+    ]
+    assert captured.err.count('"event": "stalled"') == 0
+
+
+def test_wait_reports_done_and_stalled_in_same_round(capsys, token_file):
+    from sa_home_devlab.snapshot import wait_command
+
+    clock = SteadyClock()
+    code = wait_command(
+        FakeSettings(),
+        ["abc123", "def456"],
+        interval=10.0,
+        timeout=60.0,
+        token_path=token_file,
+        poll=rounds_poll(
+            [
+                {"abc123": working_view(), "def456": working_view()},
+                {
+                    "abc123": {"status": protocol.STATUS_DONE, "result": "ok"},
+                    "def456": stalled_view(idle_s=2760),
+                },
+            ]
+        ),
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    assert wait_lines(captured) == [
+        {"id": "abc123", "status": protocol.STATUS_DONE, "event": "done", "result": "ok"},
+        {"id": "def456", "status": protocol.STATUS_RUNNING, "event": "stalled", "detail": "no steps for 46 min"},
+    ]
+
+
+def test_wait_first_round_hub_unavailable_still_treats_stalled_as_first_round(capsys, token_file):
+    from sa_home_devlab.snapshot import HubUnavailable, wait_command
+
+    clock = SteadyClock()
+    code = wait_command(
+        FakeSettings(),
+        ["abc123"],
+        interval=10.0,
+        timeout=25.0,
+        token_path=token_file,
+        poll=hub_unavailable_then([HubUnavailable("hub down"), stalled_view()]),
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    captured = capsys.readouterr()
+    assert code == 124
+    assert wait_lines(captured) == [{"id": "abc123", "status": protocol.STATUS_RUNNING}]
+    assert captured.err.count('"event": "stalled"') == 1
 
 
 def test_call_status_passes_peek(monkeypatch):
