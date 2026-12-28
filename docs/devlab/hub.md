@@ -16,6 +16,24 @@ all_jobs_clients = ["web"]
 
 Поле `role` добавлено в `mcp_core.Context` (по умолчанию `ROLE_CLIENT`), передаётся из `mcp_http.py` при создании контекста.
 
+## 2026-12-29: devlab_status показывает, идёт ли задание
+
+`mcp_jobs.status` для идущего задания агента (`STATUS_RUNNING`, `JOB_KIND_AGENT`) дополняет ответ
+полями `activity` и `idle_s` (`hub/job_activity.py`, `running_agent_activity`, `idle_seconds`):
+последний шаг — это `started` задания, последнее не-`stalled` сообщение (`messages`) или
+`job_progress.changed` (`hub/queue_observe.py`, `news_times`), а `idle_s` = `now - last_news`,
+не меньше нуля. Порядок активностей: `executor_silent` (нет живых данных дольше
+`hub/store.HEARTBEAT_FRESH_S`) > `model_wait`/`finish_tests` (свежая фаза: `job_live.changed` не
+старше `started`) > `stalled` (последнее `stalled`-сообщение новее последнего шага) > `quiet`
+(`idle_s >= hub/job_activity.QUIET_S`) > `working`. Поля не добавляются test-заданиям и заданиям
+не в `running`; `idle_s` входит в `protocol.PROGRESS_COUNTER_FIELDS`, а `activity` — в отпечаток
+`devlab_status`, так что смена активности снимает `unchanged`, а рост `idle_s` его оставляет.
+При `unchanged: true` подсказка — `hub/poll_memory.running_note` ("статус тот же, задание …").
+
+Параметр `peek=true` (`protocol.FIELD_PEEK`) отдаёт тот же вид без обращения к
+`HubStore.poll_memory`: ответ `nodectl devlab wait` не должен сбивать подсказку следующему
+вызову клиента из чата.
+
 # Задания из чата без git: devlab_branches, devlab_base, devlab_file, devlab_diff
 
 2026-12-18. Клиенту без git (чат) нечем было создать `base/<имя>`, а `devlab_submit` без готовой ветки отказывал советом `git push`. Теперь:

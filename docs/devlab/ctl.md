@@ -1,4 +1,12 @@
-# nodectl devlab: wait и watch
+## 2026-12-29: wait видит зависшее задание
+
+`snapshot.call_status` вызывает `devlab_status` с `peek=True`, так что опрос `wait` не помечает
+ответ последним для клиента (`hub/poll_memory`). `snapshot.wait_command` дополнительно смотрит на
+поле `activity`: `stalled` в первом круге уходит в stderr (`snapshot.stalled_activity_line`,
+`{"id", "status", "event": "stalled", "detail": "no steps for N min"}`) и не сбивает первый ответ
+клиенту; повтор того же задания печатается в stdout и выходит с кодом 0; после смены активности
+(`working` и др.) задание считается заново. Прочие активности и отсутствие `activity` — как
+раньше, по статусу. При тайм-ауте задание с уже показанным `stalled` в сводку не дублируется.
 
 ## 2026-12-27: wait ждёт несколько заданий, watch живёт до --timeout
 

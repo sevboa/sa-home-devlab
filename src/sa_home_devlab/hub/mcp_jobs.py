@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any
 
+from sa_home_node.time import utc_now
+
 from sa_home_devlab import protocol
-from sa_home_devlab.hub import joblogs, repos
+from sa_home_devlab.hub import job_activity, joblogs, poll_memory, repos
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.mcp_core import Context, check_ref_name
 from sa_home_devlab.hub.mcp_inbox import send
@@ -263,7 +266,7 @@ async def list_jobs(
     }
 
 
-async def status(ctx: Context, id: str) -> Any:
+async def status(ctx: Context, id: str, peek: bool = False) -> Any:
     job = await ctx.store.queue.lookup.get_job(id, ctx.job_owner())
     view = job_view(job)
     lives = await ctx.store.queue.observation.live_views([job.id])
@@ -271,9 +274,40 @@ async def status(ctx: Context, id: str) -> Any:
     if job.kind == protocol.JOB_KIND_TEST:
         view["result"] = await test_outcome(ctx, job)
     view.update(await status_message(ctx, job))
-    return ctx.store.poll_memory.mark(
-        ctx.client, protocol.TOOL_STATUS, {protocol.FIELD_ID: id}, view, protocol.PROGRESS_COUNTER_FIELDS
+    note = protocol.PROGRESS_COUNTER_FIELDS
+    if job.kind == protocol.JOB_KIND_AGENT and job.status == protocol.STATUS_RUNNING:
+        view.update(await running_activity(ctx, job))
+        note = (*protocol.PROGRESS_COUNTER_FIELDS, protocol.FIELD_ACTIVITY)
+    if peek:
+        return view
+    unchanged = ctx.store.poll_memory.mark(
+        ctx.client, protocol.TOOL_STATUS, {protocol.FIELD_ID: id}, view, note
     )
+    if unchanged.get(protocol.FIELD_UNCHANGED) and protocol.FIELD_ACTIVITY in view:
+        unchanged[protocol.FIELD_NOTE] = poll_memory.running_note(
+            view[protocol.FIELD_ACTIVITY], view[protocol.FIELD_IDLE_S]
+        )
+    return unchanged
+
+
+async def running_activity(ctx: Context, job: Any) -> dict[str, Any]:
+    observation = ctx.store.queue.observation
+    news = await observation.news_times(job.id)
+    live = await observation.live_views([job.id])
+    changed_at = await observation.live_changed_at(job.id)
+    now = utc_now()
+    started = datetime.fromisoformat(job.started) if job.started else None
+    idle_s = job_activity.idle_seconds(started, news["news"], news["progress_changed"], now)
+    activity = job_activity.running_agent_activity(
+        started,
+        news["news"],
+        news["stalled"],
+        live.get(job.id, {}).get(protocol.FIELD_PHASE),
+        changed_at,
+        idle_s,
+        now,
+    )
+    return {protocol.FIELD_ACTIVITY: activity, protocol.FIELD_IDLE_S: idle_s}
 
 
 LIST_REASON_CHARS = 300

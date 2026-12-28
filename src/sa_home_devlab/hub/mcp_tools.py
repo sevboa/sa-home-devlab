@@ -149,7 +149,7 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         protocol.TOOL_STATUS,
-        (ID,),
+        (ID, Param(protocol.FIELD_PEEK, "boolean")),
         mcp_jobs.status,
     ),
     Tool(

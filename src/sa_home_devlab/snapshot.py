@@ -356,7 +356,7 @@ def call_tool(url: str, token: str, name: str, arguments: dict[str, Any]) -> dic
 
 
 def call_status(url: str, token: str, job_id: str) -> dict[str, Any]:
-    return call_tool(url, token, protocol.TOOL_STATUS, {"id": job_id})
+    return call_tool(url, token, protocol.TOOL_STATUS, {"id": job_id, protocol.FIELD_PEEK: True})
 
 
 WAIT_EVENTS_BY_STATUS = {
@@ -371,6 +371,18 @@ WAIT_DETAIL_FIELDS_BY_STATUS = {
     protocol.STATUS_STOPPED: "reason",
     protocol.STATUS_WAITING_OWNER: protocol.FIELD_QUESTION,
 }
+
+
+def stalled_activity_line(job_id: str, view: dict[str, Any]) -> str:
+    idle_s = view.get(protocol.FIELD_IDLE_S)
+    line: dict[str, Any] = {
+        "id": job_id,
+        "status": view.get("status") or "unknown",
+        "event": protocol.MSG_STALLED,
+    }
+    if idle_s is not None:
+        line["detail"] = f"no steps for {int(idle_s) // 60} min"
+    return json.dumps(line, ensure_ascii=False)
 
 
 def wait_summary(job_id: str, view: dict[str, Any]) -> str:
@@ -416,8 +428,11 @@ def wait_command(
     pending = list(dict.fromkeys(job_ids))
     deadline = clock() + timeout
     failures = 0
+    rounds = 0
     views: dict[str, dict[str, Any]] = {}
+    stalled_seen: set[str] = set()
     while True:
+        rounds += 1
         try:
             for job_id in pending:
                 views[job_id] = poll(url, token, job_id)
@@ -440,10 +455,25 @@ def wait_command(
                 for line in events:
                     print(line, flush=True)
                 return 0
+            for job_id in pending:
+                if views.get(job_id, {}).get(protocol.FIELD_ACTIVITY) != protocol.MSG_STALLED:
+                    stalled_seen.discard(job_id)
+                    continue
+                if job_id in stalled_seen:
+                    continue
+                line = stalled_activity_line(job_id, views[job_id])
+                stalled_seen.add(job_id)
+                if rounds == 1:
+                    print(line, file=sys.stderr, flush=True)
+                    continue
+                print(line, flush=True)
+                return 0
         remaining = deadline - clock()
         if remaining <= 0:
             print(f"Тайм-аут {timeout:g} с: задания не завершились", file=sys.stderr)
             for job_id in pending:
+                if job_id in stalled_seen:
+                    continue
                 print(wait_summary(job_id, views.get(job_id, {})), flush=True)
             return EXIT_TIMEOUT
         sleep(min(interval, remaining))

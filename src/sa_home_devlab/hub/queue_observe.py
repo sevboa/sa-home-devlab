@@ -9,13 +9,22 @@ from typing import Any
 from sa_home_node.time import utc_now
 
 from sa_home_devlab import protocol
-from sa_home_devlab.hub import joblogs, repos
+from sa_home_devlab.hub import job_activity, joblogs, repos
 from sa_home_devlab.hub.queue_dispatch import READY_SQL
 from sa_home_devlab.hub.queue_events import QueueEvents
 from sa_home_devlab.hub.queue_projects import QueueProjects
 from sa_home_devlab.hub.queue_rows import load_job, post_message, question_marks
 from sa_home_devlab.hub.queue_transactions import QueueTransactions
 from sa_home_devlab.wire import Message
+
+NEWS_TIME_SQL = (
+    "SELECT j.started,"
+    " (SELECT MAX(created) FROM messages WHERE job_id = j.id AND kind != ?) AS news,"
+    " (SELECT MAX(created) FROM messages WHERE job_id = j.id AND kind = ?) AS stalled,"
+    " (SELECT changed FROM job_progress WHERE job_id = j.id) AS progress_changed"
+    " FROM jobs j WHERE j.id = ?"
+)
+LIVE_CHANGED_SQL = "SELECT changed FROM job_live WHERE job_id = ?"
 
 LIVE_KEYS = (
     protocol.FIELD_MODEL_STEPS,
@@ -28,6 +37,10 @@ LIVE_KEYS = (
     protocol.FIELD_CONTEXT_LIMIT,
     protocol.FIELD_FOLDS,
 )
+
+
+def parse(stamp):
+    return datetime.fromisoformat(stamp) if stamp else None
 
 
 class QueueObservation:
@@ -130,6 +143,24 @@ class QueueObservation:
         )
         return {row["job_id"]: json.loads(row["data"]) for row in await cur.fetchall()}
 
+    async def news_times(self, job_id: str) -> dict[str, datetime | None]:
+        cur = await self._transactions.db.conn.execute(
+            NEWS_TIME_SQL, (protocol.MSG_STALLED, protocol.MSG_STALLED, job_id)
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return {"news": None, "stalled": None, "progress_changed": None}
+        return {
+            "news": parse(row["news"]),
+            "stalled": parse(row["stalled"]),
+            "progress_changed": parse(row["progress_changed"]),
+        }
+
+    async def live_changed_at(self, job_id: str) -> datetime | None:
+        cur = await self._transactions.db.conn.execute(LIVE_CHANGED_SQL, (job_id,))
+        row = await cur.fetchone()
+        return parse(row["changed"]) if row else None
+
     async def flag_stalled(
         self, threshold_s: float, executor_alive: bool, now: datetime | None = None
     ) -> list[Message]:
@@ -140,7 +171,7 @@ class QueueObservation:
                 "SELECT j.id, j.started, ("
                 " SELECT MAX(created) FROM messages WHERE job_id = j.id AND kind != ?) AS news,"
                 " (SELECT MAX(created) FROM messages WHERE job_id = j.id AND kind = ?) AS flagged,"
-                " (SELECT changed FROM job_progress WHERE job_id = j.id) AS progress"
+                " (SELECT changed FROM job_progress WHERE job_id = j.id) AS progress_changed"
                 " FROM jobs j WHERE j.status = ? AND j.kind = ?",
                 (
                     protocol.MSG_STALLED,
@@ -151,14 +182,16 @@ class QueueObservation:
             )
             rows = await cur.fetchall()
             for row in rows:
-                stamps = [s for s in (row["started"], row["news"], row["progress"]) if s]
-                if not stamps:
+                last = job_activity.last_news_at(
+                    parse(row["started"]), parse(row["news"]), parse(row["progress_changed"])
+                )
+                if last is None:
                     continue
-                last = max(datetime.fromisoformat(s) for s in stamps)
                 silent = (now - last).total_seconds()
                 if silent < threshold_s:
                     continue
-                if row["flagged"] and datetime.fromisoformat(row["flagged"]) > last:
+                flagged_at = parse(row["flagged"])
+                if flagged_at and flagged_at > last:
                     continue
                 payload = {
                     protocol.PAYLOAD_SILENT_MIN: int(silent // 60),
