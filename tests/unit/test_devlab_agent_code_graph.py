@@ -301,18 +301,21 @@ async def test_modules_under_a_nested_src_are_named_from_their_package(project):
     assert run.output == "plugins/memory/src/memory_plugin/service.py:1: memory_plugin.service.serve"
 
 
-@pytest.mark.parametrize(
-    ("pattern", "hinted"),
-    [("hook", True), ("getattr", True), ("alpha\\(", False), ("нет_такого", False)],
-)
-async def test_grep_of_a_name_without_a_definition_points_to_the_graph_once(project, pattern, hinted):
-    code = f"grep({pattern!r})\ngrep({pattern!r})"
-    run = await run_script(project, code)
-    assert run.output.count("callers(") == (1 if hinted else 0)
+@pytest.mark.parametrize("pattern", ["hook", "getattr", "alpha\\("])
+async def test_grep_of_a_word_without_a_definition_adds_nothing(project, pattern):
+    run = await run_script(project, f"_ = grep({pattern!r})")
+    assert run.output == ""
+
+
+async def test_grep_in_a_folder_names_only_the_place_of_a_definition_outside_it(project):
+    run = await run_script(project, "_ = grep('alpha', 'src/b.py')")
+    assert run.output == (
+        "[определение «alpha»: src/a.py:1-2, код — source('alpha'), вызовы — callers('alpha')]"
+    )
 
 
 async def test_grep_of_a_defined_name_prints_its_code_and_callers_before_the_matches(project):
-    run = await run_script(project, "print(chr(10).join(grep('alpha', 'src/b.py')))")
+    run = await run_script(project, "print(chr(10).join(grep('alpha', 'src/')))")
     assert not run.failed
     assert run.output.splitlines() == [
         "[определение «alpha»:]",
@@ -321,6 +324,9 @@ async def test_grep_of_a_defined_name_prints_its_code_and_callers_before_the_mat
         "    return 1",
         "[кто вызывает «alpha»:]",
         *(f"  {line}" for line in CALLERS_OF_ALPHA),
+        "src/a.py:1:def alpha():",
+        "src/a.py:6:    alpha()",
+        "src/a.py:11:        return alpha()",
         "src/b.py:1:from a import alpha",
         "src/b.py:5:    alpha()",
     ]

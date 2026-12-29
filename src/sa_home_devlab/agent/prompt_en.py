@@ -207,8 +207,8 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         "class Result: ...",
         ("outcome of run()/run_tests(): code: int, output: str (output tail), ok: bool (code == "
         "0); print(r) prints \"[код N]\" and the output; run_tests() appends lines "
-        "\"комментарии запрещены: path:line ...\" and sets ok=False if changed .py files under "
-        "code contain comments or docstrings"),
+        "\"комментарии запрещены: path:line ...\" and sets ok=False if changed .py files "
+        "contain comments or docstrings"),
     ),
     (
         "StepRejected",

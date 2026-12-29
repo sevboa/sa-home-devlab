@@ -304,7 +304,6 @@ _STATE = {
     "max_test_funcs": 0,
     "owned_test_files": set(),
     "empty_searches": {},
-    "graph_hints": set(),
     "grep_shown": set(),
     "grep_room": 0,
 }
@@ -781,38 +780,28 @@ def grep(
     if not found:
         _note_empty_search(pattern)
     else:
-        _note_code_name_search(pattern)
+        _show_definition(pattern, tuple(prefixes))
     return found
 
 
 _CODE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
-def _note_code_name_search(pattern):
-    if not _CODE_NAME.fullmatch(pattern) or _show_definition(pattern):
+def _show_definition(name, prefixes):
+    if not _CODE_NAME.fullmatch(name) or name in _STATE["grep_shown"]:
         return
-    if pattern in _STATE["graph_hints"] or next(_python_files(), None) is None:
-        return
-    _STATE["graph_hints"].add(pattern)
-    print(
-        f"[«{pattern}» похоже на имя из кода: граф разбирает импорты и находит точнее grep — "
-        f"definition({pattern!r}), callers({pattern!r}), importers({pattern!r})]"
-    )
-
-
-def _show_definition(name):
-    if name in _STATE["grep_shown"]:
-        return True
     found = _found_definitions(name)
     if not found:
-        return False
+        return
     _STATE["grep_shown"].add(name)
-    for text in _definition_notes(name, found):
+    notes = list(_definition_notes(name, found))
+    if not any(relative.startswith(prefixes) for relative, _, _, _ in found):
+        notes = notes[-1:]
+    for text in notes:
         if len(text) < _STATE["grep_room"]:
             _STATE["grep_room"] -= len(text) + 1
             print(text)
             break
-    return True
 
 
 def _definition_notes(name, found):
