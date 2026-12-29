@@ -37,8 +37,47 @@ def estimate_tokens(value: Any) -> int:
     return len(json.dumps(value, ensure_ascii=False)) // CHARS_PER_TOKEN + 1
 
 
+def _without_reasoning(message: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in message.items() if key not in REASONING_FIELDS}
+
+
+def estimate_messages(messages: list[dict[str, Any]]) -> int:
+    return estimate_tokens([_without_reasoning(message) for message in messages])
+
+
 def _size(message: dict[str, Any]) -> int:
-    return len(json.dumps(message, ensure_ascii=False))
+    return len(json.dumps(_without_reasoning(message), ensure_ascii=False))
+
+
+class RequestSize:
+    def __init__(self, messages_budget: int, request_limit: int) -> None:
+        self._messages_budget = messages_budget
+        self._request_limit = request_limit
+        self._measured: tuple[int, dict[str, Any]] | None = None
+
+    def measure(self, tokens_in: int, reply_message: dict[str, Any]) -> None:
+        self._measured = (tokens_in, reply_message) if tokens_in > 0 else None
+
+    def forget(self) -> None:
+        self._measured = None
+
+    def _reply_index(self, messages: list[dict[str, Any]]) -> int | None:
+        if self._measured is None:
+            return None
+        reply_message = self._measured[1]
+        backwards = range(len(messages) - 1, -1, -1)
+        return next((index for index in backwards if messages[index] is reply_message), None)
+
+    def tokens(self, messages: list[dict[str, Any]]) -> int:
+        reply_index = self._reply_index(messages)
+        if self._measured is None or reply_index is None:
+            return estimate_messages(messages)
+        return self._measured[0] + estimate_messages(messages[reply_index:])
+
+    def fits(self, messages: list[dict[str, Any]]) -> bool:
+        measured = self._reply_index(messages) is not None
+        limit = self._request_limit if measured else self._messages_budget
+        return self.tokens(messages) <= limit
 
 
 class _Window:
@@ -63,7 +102,7 @@ class _Window:
         self.sizes[index] = size
 
     def tokens(self) -> int:
-        return estimate_tokens(self.messages)
+        return estimate_messages(self.messages)
 
 
 def _old_boundary(messages: list[dict[str, Any]], keep_recent: int) -> int:
@@ -276,18 +315,21 @@ def fold_old_results(
     keep_recent: int,
     notes_text: Callable[[], str] | None = None,
     on_fold: Callable[[], None] | None = None,
+    *,
+    crowded: bool = False,
 ) -> int:
     window = _Window(messages, budget_tokens)
-    if window.fits():
+    if window.fits() and not crowded:
         return window.tokens()
     if on_fold is not None:
         on_fold()
     if notes_text is not None and set_notes_block(messages, notes_text()):
         window.reset()
-        if window.fits():
+        if window.fits() and not crowded:
             return window.tokens()
     boundary = _old_boundary(messages, keep_recent)
-    window.limit = max(1, int(budget_tokens * FOLD_TARGET_SHARE))
+    folded_from = min(budget_tokens, window.tokens())
+    window.limit = max(1, int(folded_from * FOLD_TARGET_SHARE))
     for stage in (_fold_reasoning, _fold_tool_outputs, _fold_arguments, _fold_replies):
         if stage(window, boundary):
             return window.tokens()

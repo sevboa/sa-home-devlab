@@ -27,6 +27,7 @@ EXECUTE_DESCRIPTION_EN = (
     "StepRejected with the reason and a stop. "
     "Questions about code (where a name is defined, who calls it, who imports a module) go to "
     "definition(), callers(), importers(): they parse imports and are exact; grep() is for text. "
+    "To see or change one function use source() and replace_source() instead of reading the file. "
     "Functions:\n"
 )
 EXECUTE_CODE_EN = "Python code"
@@ -71,6 +72,27 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         "def definition(name: str) -> list[str]: ...",
         ("definitions of name in the working tree at call time, lines \"path:line: qualified "
         "name\"; several - the line \"уточни: несколько определений\", none - \"не найдено: name\""),
+    ),
+    (
+        "source",
+        "def source(name: str) -> str: ...",
+        ("code of one function, method or class by name: first line \"path:start-end\", then its exact "
+        "text with decorators; several definitions - the same lines as definition(), pass the name "
+        "with its class or module"),
+    ),
+    (
+        "replace_source",
+        "def replace_source(name: str, new: str) -> None: ...",
+        ("replace the whole function, method or class, decorators included, with new; no old text "
+        "needed; new may be written without indentation and may hold several definitions; a missing or "
+        "ambiguous name, code that does not parse, a closed path, new comments or docstrings in .py "
+        "under src/ and tests/ - EditError, the file is not changed"),
+    ),
+    (
+        "outline",
+        "def outline(path: str) -> list[str]: ...",
+        ("contents of a .py file: lines \"start-end: qualified name\" for every class, function and "
+        "method; cheaper than read() of a large file"),
     ),
     (
         "callers",
@@ -268,6 +290,7 @@ EXECUTE_DESCRIPTION_CB_V5_EN = (
     "and the value of the last expression. "
     "Questions about code (where a name is defined, who calls it, who imports a module) go to "
     "definition(), callers(), importers(): they parse imports and are exact; grep() is for text. "
+    "To see or change one function use source() and replace_source() instead of reading the file. "
     "Functions:\n"
 )
 SCRIPT_CLIPPED_HINT_CB_V5_EN = "; print less or read a narrower range with start and end"

@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from sa_home_devlab.agent.context import (
+    RequestSize,
     estimate_tokens,
     fold_old_results,
     pinned_report,
@@ -195,7 +196,9 @@ class AgentLoop:
         self._finisher.task_steps = [number for number, _ in task_steps(opening)]
         self._journal.emit(event="start", resumed=resume is not None)
         tools_tokens = estimate_tokens(self._tools.definitions)
-        budget = limits.context_tokens - limits.reply_tokens - tools_tokens
+        request_limit = limits.context_tokens - limits.reply_tokens
+        budget = request_limit - tools_tokens
+        request_size = RequestSize(budget, request_limit)
         while True:
             crane = self._crane(seg)
             if crane is not None:
@@ -208,21 +211,21 @@ class AgentLoop:
                     dialog=Dialog(messages=messages, question=PARK_QUESTION, parked=True),
                     crane=Crane.PARK,
                 )
-            before = (
-                estimate_tokens(messages)
-                if self._journal.enabled or self._on_fold is not None
-                else 0
-            )
-            window = fold_old_results(
-                messages,
-                budget,
-                limits.keep_recent,
-                self._tools.notes_text,
-                self._tools.reset_reads,
-            )
+            before = window = request_size.tokens(messages)
+            crowded = not request_size.fits(messages)
+            if crowded:
+                window = fold_old_results(
+                    messages,
+                    budget,
+                    limits.keep_recent,
+                    self._tools.notes_text,
+                    self._tools.reset_reads,
+                    crowded=True,
+                )
+                request_size.forget()
             if self._on_fold is not None and window < before:
                 self._on_fold()
-            if window > budget:
+            if crowded and window > budget:
                 return self._result(
                     AgentStatus.CONTEXT_OVERFLOW,
                     seg,
@@ -263,6 +266,7 @@ class AgentLoop:
             seg.context_tokens = reply.tokens_in
             seg.tokens_out += reply.tokens_out
             messages.append(reply.as_message())
+            request_size.measure(reply.tokens_in, messages[-1])
             if not reply.tool_calls:
                 result = self._idle_reply(
                     seg, reply, messages, window, window < before, model_s, quick
