@@ -15,6 +15,15 @@ REPEAT_TURN = (
     "содержимое выше, ответ тот же.\nПовтор выполняется, когда меняются файлы или вывод "
     "того вызова свёрнут."
 )
+TEXT_CALL_TEXT = (
+    "Вызов пришёл текстом в ответе, а должен прийти вызовом инструмента (tool_calls); "
+    "текст ответа не выполняется"
+)
+READ_DENIAL_HEAD = "Чтение не выполнено"
+READ_DENIAL_LIMIT = 6
+READ_DENIAL_REASON = (
+    f"{READ_DENIAL_LIMIT} отказов в чтении подряд без правок и прогона тестов"
+)
 CODE_REPEAT_TURN = (
     "Вызов не выполнен: он повторяет вызов {number} (повтором считается и тот же код с другими "
     "числами), файлы с тех пор не менялись — содержимое выше, ответ тот же."
@@ -75,6 +84,22 @@ class RepeatGuard:
         self._limits = limits
         self._tools = tools
 
+    def collapse_text_calls(self, messages: list[dict[str, Any]]) -> None:
+        index = 0
+        while index + 1 < len(messages):
+            reply = messages[index]
+            nudge = messages[index + 1]
+            text_call = (
+                reply.get("role") == "assistant"
+                and not reply.get("tool_calls")
+                and nudge.get("role") == "user"
+                and str(nudge.get("content") or "").startswith(TEXT_CALL_TEXT)
+            )
+            if not text_call:
+                index += 1
+                continue
+            del messages[index : index + 2]
+
     def collapse_repeat(self, messages: list[dict[str, Any]], index: int, seg: Segment) -> None:
         del messages[index:]
         if seg.turn_message is not None and messages and messages[-1] is seg.turn_message:
@@ -86,7 +111,7 @@ class RepeatGuard:
     def denial_repeat(self, seg: Segment, entry: tuple[str, str]) -> str | None:
         if seg.denial is None:
             return None
-        if seg.denial.startswith("Чтение не выполнено"):
+        if seg.denial.startswith(READ_DENIAL_HEAD):
             return None
         key = (seg.denial, entry[1])
         known = seg.denials.get(key)

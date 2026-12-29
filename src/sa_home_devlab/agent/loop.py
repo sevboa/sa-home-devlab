@@ -18,10 +18,14 @@ from sa_home_devlab.agent.dialog import Dialog
 from sa_home_devlab.agent.guard import FinishGuard
 from sa_home_devlab.agent.loop_cranes import (
     CODE_REPEAT_TURN,
+    READ_DENIAL_HEAD,
+    READ_DENIAL_LIMIT,
+    READ_DENIAL_REASON,
     REPEAT_REASON,
     REPEAT_SKIPPED,
     REPEAT_TURN,
     REPEAT_TURNS,
+    TEXT_CALL_TEXT,
     RepeatGuard,
     call_label,
     output_shown,
@@ -73,10 +77,6 @@ CODE_NUDGE_TEXT = (
     'задание закрывает finish("итог") внутри него.'
 )
 TEXT_CALL = re.compile(r"<tool_call>|^\s*[A-Za-z_]\w*\s*\(", re.MULTILINE)
-TEXT_CALL_TEXT = (
-    "Вызов пришёл текстом в ответе, а должен прийти вызовом инструмента (tool_calls); "
-    "текст ответа не выполняется"
-)
 FINISH_NUDGE = (
     "Ты несколько шагов без правок после зелёного прогона. "
     "Если работа закончена — вызови finish, иначе продолжай правки."
@@ -168,6 +168,8 @@ class AgentLoop:
         limits = self._limits
         if limits.max_red_runs and seg.red_runs >= limits.max_red_runs:
             return Crane.RED_RUNS, f"{seg.red_runs} красных прогонов тестов подряд без улучшения"
+        if seg.read_denials >= READ_DENIAL_LIMIT:
+            return Crane.REPEAT, READ_DENIAL_REASON
         if seg.steps >= limits.max_steps:
             return Crane.STEPS, f"исчерпан лимит шагов {limits.max_steps}"
         if self._clock() - seg.started >= limits.max_wall_s:
@@ -269,6 +271,7 @@ class AgentLoop:
                     return result
                 continue
             seg.idle = 0
+            self._repeat_guard.collapse_text_calls(messages)
             reply_index = len(messages) - 1
             finished = await self._handle_calls(reply.tool_calls, seg)
             self._journal.step(seg, reply, window, window < before, model_s, quick)
@@ -455,6 +458,10 @@ class AgentLoop:
                 seg.edits_since_green = 0
                 seg.nudged = False
         seg.denial = outcome.denial
+        if seg.denial is not None and seg.denial.startswith(READ_DENIAL_HEAD):
+            seg.read_denials += 1
+        if outcome.mutating or outcome.green is not None:
+            seg.read_denials = 0
         if outcome.mutating:
             seg.edits_since_green += 1
             if self._on_change is not None:

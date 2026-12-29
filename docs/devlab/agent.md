@@ -1,5 +1,20 @@
 # docs/devlab/agent.md
 
+## 2026-12-29: схлопывание текстовых вызовов и стоп-кран отказов в чтении
+
+- `agent/loop_cranes.py:RepeatGuard.collapse_text_calls(messages)`: после настоящего вызова
+  проходит по `messages` и убирает пары подряд — ответ `assistant` без `tool_calls`, а сразу за ним
+  сообщение `user` с текстом, начинающимся с `TEXT_CALL_TEXT`. Без состояния Segment, поэтому пары
+  уходят и после возобновления отрезка, и когда сворачивание заменило словари сообщений. Обычный
+  текст с `CODE_NUDGE_TEXT` и его напоминание остаются.
+- `agent/loop_cranes.py`: `READ_DENIAL_LIMIT = 6`, `READ_DENIAL_REASON` — стоп-кран
+  `Crane.REPEAT` при 6 отказах в чтении подряд. Счётчик `Segment.read_denials` растёт в
+  `AgentLoop._run_tool` при `outcome.denial`, начинающемся с `READ_DENIAL_HEAD` («Чтение не
+  выполнено»), и обнуляется на правке файла (`outcome.mutating`) и на `run_tests()`
+  (`outcome.green is not None`); удачные чтения счёт не сбрасывают.
+- `RepeatGuard.denial_repeat` теперь различает отказы по `READ_DENIAL_HEAD` и не трогает их
+  общим повторным отказам (`max_repeats + REPEAT_TURNS`).
+
 ## 2026-12-19: definition/callers/callees в скрипте агента
 
 Агент в скрипте видит, где определено имя, кто его вызывает и что вызывает само определение.
