@@ -89,9 +89,10 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "replace_source",
-        "def replace_source(name: str, new: str) -> None: ...",
+        "def replace_source(name: str, *new: str) -> None: ...",
         ("заменить функцию, метод или класс целиком, вместе с декораторами, на new; старый текст не "
-        "нужен; new можно писать без отступа и из нескольких определений; имени нет или оно не "
+        "нужен; new можно писать без отступа и из нескольких определений, одним текстом или "
+        "несколькими; имени нет или оно не "
         "одно, код не разбирается, закрытый путь, новые комментарии или докстринги в коде "
         ".py — EditError, файл не меняется"),
     ),
@@ -1130,9 +1131,41 @@ def _with_indent(new, indent):
     )
 
 
-def replace_source(name, new):
-    if not isinstance(new, str) or not new.strip():
+def _definitions_in(owner):
+    body = getattr(owner, "body", None)
+    return [item for item in body if isinstance(item, _DEFINITION_NODES)] if isinstance(body, list) else []
+
+
+def _definitions_beside(source, node):
+    for owner in ast.walk(ast.parse(source)):
+        around = _definitions_in(owner)
+        if any(item.lineno == node.lineno for item in around):
+            return {item.name for item in around if item.lineno != node.lineno}
+    return set()
+
+
+def _defined_names(text):
+    try:
+        tree = ast.parse(f"if True:\n{text}" if text[:1].isspace() else text)
+    except (SyntaxError, ValueError):
+        return set()
+    return {item.name for item in _definitions_in(tree.body[0] if text[:1].isspace() else tree)}
+
+
+def _check_not_repeated(relative, before, node, texts):
+    added = set().union(*map(_defined_names, texts)) - {node.name}
+    repeated = sorted(added & _definitions_beside(before, node))
+    if repeated:
+        raise EditError(
+            f"рядом с {node.name} в {relative} уже есть {', '.join(repeated)}: правка не применена; "
+            "каждое определение меняй своим replace_source()"
+        )
+
+
+def replace_source(name, *new):
+    if not new or not all(isinstance(text, str) and text.strip() for text in new):
         raise EditError("new должен быть непустой строкой с кодом")
+    texts = [text.strip("\r\n") for text in new]
     found = _found_definitions(name)
     if len(found) != 1:
         raise EditError("\n".join([*definition(name), "правка не применена"]))
@@ -1140,11 +1173,13 @@ def replace_source(name, new):
     relative = _writable(found_in)
     before = graph["source"]
     start, end = _definition_span(node)
+    _check_not_repeated(relative, before, node, texts)
     lines = _SOURCE_LINE.findall(before)
     old_first, old_last = lines[start - 1], lines[end - 1]
     indent = old_first[: len(old_first) - len(old_first.lstrip())]
     ending = old_last[len(old_last.rstrip("\r\n")) :]
-    body = _with_indent(new.strip("\r\n"), indent) + ending
+    between = "\n\n" if indent else "\n\n\n"
+    body = between.join(_with_indent(text, indent) for text in texts) + ending
     after = "".join([*lines[: start - 1], body, *lines[end:]])
     try:
         ast.parse(after)
@@ -1842,15 +1877,18 @@ def check(paths=None):
     return Result(0 if ok else 1, "\n".join(sections))
 
 
+def _differs_from_backup(relative):
+    try:
+        with _real_open(relative, "rb") as handle:
+            return handle.read() != _BACKUPS[relative]
+    except OSError:
+        return _BACKUPS[relative] is not None
+
+
 def _finalize():
     changed = set()
-    for relative, old in _BACKUPS.items():
-        try:
-            with _real_open(relative, "rb") as handle:
-                current = handle.read()
-        except OSError:
-            current = None
-        if current != old:
+    for relative in _BACKUPS:
+        if _differs_from_backup(relative):
             changed.add(relative)
     now = _stats()
     for relative in now.keys() | _BASE.keys():
@@ -1931,6 +1969,17 @@ def _restore_api():
     return notes
 
 
+def _stopped_note(last_line, error):
+    at = error.__traceback__.tb_next
+    if last_line is None or at is None:
+        return ""
+    stored = ", ".join(sorted(relative for relative in _BACKUPS if _differs_from_backup(relative)))
+    parts = [f"правки до неё записаны: {stored}"] if stored else []
+    if at.tb_lineno < last_line:
+        parts.append("код после неё не выполнен")
+    return f"[скрипт остановлен на строке {at.tb_lineno}: {'; '.join(parts)}]" if parts else ""
+
+
 def _drop_project_modules():
     stale = [
         name
@@ -1958,11 +2007,14 @@ def _run_one(code):
     failed = False
     denial = None
     control = None
+    last_line = None
+    stopped = ""
     sys.stdout = buffer
     try:
         try:
             tree = ast.parse(code, _CONFIG["filename"])
             last = None
+            last_line = tree.body[-1].lineno if tree.body else None
             if tree.body and isinstance(tree.body[-1], ast.Expr):
                 last = ast.Expression(tree.body.pop().value)
             exec(compile(tree, _CONFIG["filename"], "exec"), _namespace)
@@ -1977,6 +2029,7 @@ def _run_one(code):
         except EditError as error:
             denial = str(error)
             print(denial)
+            stopped = _stopped_note(last_line, error)
         except StepRejected as error:
             print(f"StepRejected: {error}")
         except BaseException as error:
@@ -1984,6 +2037,9 @@ def _run_one(code):
             traceback.print_exception(
                 type(error), error, error.__traceback__.tb_next, file=sys.stdout
             )
+            stopped = _stopped_note(last_line, error)
+        if stopped:
+            print(stopped)
         over = _over_limit_note()
         if over:
             print(over)
