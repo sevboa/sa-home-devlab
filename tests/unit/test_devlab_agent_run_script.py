@@ -311,8 +311,8 @@ async def test_guard_rejection_lists_failed_tests_before_tail(tmp_path, through,
     loop, _ = make_loop(tmp_path, model, spec=spec, files=files)
     await loop.run("s", "t")
     answer = model.seen[1][-1]["content"]
-    assert f"упавшие тесты:\nFAILED {first_failed}" in answer
-    assert answer.index("упавшие тесты:") < answer.index("хвост вывода:")
+    assert f"× assert False\nFAILED {first_failed}" in answer
+    assert answer.index("упавшие тесты: ") < answer.index("хвост вывода:")
 
 
 @pytest.mark.parametrize(

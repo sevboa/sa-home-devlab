@@ -15,6 +15,19 @@ from sa_home_node.time import utc_now
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import joblogs, repos
+from sa_home_devlab.hub.epic_final import (
+    FINAL_RUN_TITLE,
+    FIX_TITLE,
+    FinalFix,
+    FinalGreen,
+    FinalPending,
+    FinalRun,
+    FinalWait,
+    failed_test_files,
+    failure_names,
+    fix_task_text,
+    judge,
+)
 from sa_home_devlab.hub.epic_plan import (
     PlanTask,
     check_plan,
@@ -46,6 +59,7 @@ from sa_home_devlab.hub.queue_jobs import (
     JOB_ID_ALPHABET,
     JOB_ID_LENGTH,
     insert_agent_job,
+    insert_full_test_job,
     valid_base_branch,
 )
 from sa_home_devlab.hub.queue_projects import PROJECT_NAME_RE
@@ -60,11 +74,11 @@ OUTCOME_FAILED = "failed"
 OUTCOME_STOPPED = "stopped"
 EPIC_ID_ATTEMPTS = 20
 RESUME_AFTER_TEST_FIX = "Продолжение после ТЕСТ НЕВЕРЕН: тестер завершился."
-ARCHITECT_LIVE_STATUSES = (
-    protocol.STATUS_QUEUED,
-    protocol.STATUS_RUNNING,
-    protocol.STATUS_WAITING_OWNER,
-)
+LIVE_JOB_STATUSES = (protocol.STATUS_QUEUED, *protocol.ACTIVE_STATUSES)
+FINAL_REPORT_MESSAGES = {
+    protocol.STATUS_DONE: protocol.MSG_TEST_DONE,
+    protocol.STATUS_FAILED: protocol.MSG_FAILED,
+}
 
 
 @dataclass(frozen=True)
@@ -99,6 +113,8 @@ class Epic:
     notes: str = ""
     priority: int = 0
     carried_red: str = ""
+    final_job_id: str | None = None
+    final_fix_rounds: int = 0
 
 
 EPIC_FIELDS = frozenset(field.name for field in fields(Epic))
@@ -230,6 +246,26 @@ def _tester_idx(task: EpicTask, tasks: Sequence[EpicTask]) -> int | None:
     return next((i for i in task.depends_on if tasks[i].profile == protocol.PROFILE_TESTER), None)
 
 
+async def insert_epic_task(
+    conn: aiosqlite.Connection, epic_id: str, idx: int, task: PlanTask, job_id: str | None = None
+) -> None:
+    await conn.execute(
+        "INSERT INTO epic_tasks (epic_id, idx, title, task, model, profile, paths, depends_on,"
+        " job_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            epic_id,
+            idx,
+            task.title,
+            task.task,
+            task.model,
+            task.profile,
+            json.dumps(list(task.paths), ensure_ascii=False),
+            json.dumps(list(task.depends_on)),
+            job_id,
+        ),
+    )
+
+
 class HubEpics:
     def __init__(self, db: Database, queue: HubQueue, git_root: Path) -> None:
         self._db = db
@@ -291,20 +327,7 @@ class HubEpics:
                         ),
                     )
                     for i, t in enumerate(tasks):
-                        await conn.execute(
-                            "INSERT INTO epic_tasks (epic_id, idx, title, task, model, profile,"
-                            " paths, depends_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                            (
-                                epic_id,
-                                i,
-                                t.title,
-                                t.task,
-                                t.model,
-                                t.profile,
-                                json.dumps(list(t.paths), ensure_ascii=False),
-                                json.dumps(list(t.depends_on)),
-                            ),
-                        )
+                        await insert_epic_task(conn, epic_id, i, t)
             except BaseException:
                 await repos.delete_branch(self._git_root, project, branch)
                 raise
@@ -350,6 +373,7 @@ class HubEpics:
             "finished": epic.finished,
             protocol.FIELD_NOTES: epic.notes,
             "current": current,
+            protocol.FIELD_FINAL_RUN: await self._final_run_view(epic),
             "tasks": [
                 {
                     "index": t.idx,
@@ -369,6 +393,20 @@ class HubEpics:
                 }
                 for t in tasks
             ],
+        }
+
+    async def _final_run_view(self, epic: Epic) -> dict[str, Any] | None:
+        if epic.final_job_id is None:
+            return None
+        run = await self._final_run(epic, epic.final_job_id)
+        return {
+            protocol.FIELD_JOB_ID: run.job_id,
+            "job_status": run.job_status,
+            "fix_rounds": run.fix_rounds,
+            protocol.PAYLOAD_FAILURES: failure_names(
+                run.report.get(protocol.PAYLOAD_FAILURES) or []
+            ),
+            protocol.PAYLOAD_FLAKY: failure_names(run.report.get(protocol.PAYLOAD_FLAKY) or []),
         }
 
     async def task_totals(self, epic_ids: Collection[str]) -> dict[str, int]:
@@ -411,8 +449,8 @@ class HubEpics:
                     protocol.FIELD_QUESTION: epic.question,
                     "done": sum(1 for t in tasks if t.outcome == OUTCOME_DONE),
                     "total": len(tasks),
-                    "current_title": current.title if current else "",
-                    "current_job": current.job_id if current else None,
+                    "current_title": current.title if current else FINAL_RUN_TITLE,
+                    "current_job": current.job_id if current else epic.final_job_id,
                 }
             )
         return summaries
@@ -435,7 +473,7 @@ class HubEpics:
                         observe=False,
                     )
                 if current.architect_job_id:
-                    await self._stop_live_architect(job.client, current.architect_job_id)
+                    await self._stop_live_job(job.client, current.architect_job_id)
                 await self._update_task(
                     epic_id,
                     current.idx,
@@ -444,6 +482,8 @@ class HubEpics:
                     failures=0,
                     architect_job_id=None,
                 )
+            if current is None:
+                await self._forget_finished_final_run(epic)
             await self._set_epic(epic_id, protocol.EPIC_RUNNING)
             await self._advance(epic_id)
             status = (await self._load(epic_id)).status
@@ -455,31 +495,25 @@ class HubEpics:
             if epic.status == protocol.EPIC_DONE:
                 raise HubError("epic_already_done", epic_id=epic_id)
             await self._set_epic(epic_id, protocol.EPIC_STOPPED)
-            await self._stop_current(epic_id)
+            await self._stop_current(epic)
             return {protocol.FIELD_ID: epic_id, protocol.FIELD_STATUS: protocol.EPIC_STOPPED}
 
     async def delete(self, epic_id: str) -> dict[str, Any]:
         async with self._lock:
             epic = await self._load(epic_id)
-            await self._stop_current(epic_id)
+            await self._stop_current(epic)
             async with self._db.transaction() as conn:
                 await conn.execute("DELETE FROM epic_tasks WHERE epic_id = ?", (epic_id,))
                 await conn.execute("DELETE FROM epics WHERE id = ?", (epic_id,))
             await repos.delete_branch(self._git_root, epic.project, epic.branch)
             return {protocol.FIELD_ID: epic_id, protocol.FIELD_STATUS: protocol.EPIC_DELETED}
 
-    async def _stop_current(self, epic_id: str) -> None:
-        tasks = await self._tasks(epic_id)
+    async def _stop_current(self, epic: Epic) -> None:
+        tasks = await self._tasks(epic.id)
         current = next((t for t in tasks if t.outcome != OUTCOME_DONE), None)
-        if current is None or current.job_id is None:
-            return
-        job = await self._queue.lookup.get_job(current.job_id)
-        if job.status in (
-            protocol.STATUS_QUEUED,
-            protocol.STATUS_RUNNING,
-            protocol.STATUS_WAITING_OWNER,
-        ):
-            await self._queue.post_from_client(job.client, job.id, protocol.MSG_STOP, observe=False)
+        job_id = current.job_id if current else epic.final_job_id
+        if job_id is not None:
+            await self._stop_live_job(epic.client, job_id)
 
     async def sync(self, job_id: str) -> None:
         cur = await self._db.conn.execute(
@@ -489,12 +523,23 @@ class HubEpics:
         )
         row = await cur.fetchone()
         if row is None:
+            await self._sync_final_run(job_id)
             return
         trigger = None if row["job_id"] == job_id else row["architect_job_id"]
         async with self._lock:
             if trigger is None and await self._remerge(row["epic_id"], row["idx"], job_id):
                 return
             await self._advance(row["epic_id"], trigger)
+
+    async def _sync_final_run(self, job_id: str) -> None:
+        cur = await self._db.conn.execute(
+            "SELECT id FROM epics WHERE final_job_id = ?", (job_id,)
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return
+        async with self._lock:
+            await self._advance(row["id"])
 
     async def _remerge(self, epic_id: str, idx: int, job_id: str) -> bool:
         epic = await self._load(epic_id)
@@ -521,7 +566,23 @@ class HubEpics:
             await self._update_task(
                 epic.id, task.idx, commit_sha=sha, marked=utc_now().isoformat()
             )
+            await self._restart_final_run(epic)
         return True
+
+    async def _restart_final_run(self, epic: Epic) -> None:
+        if epic.status == protocol.EPIC_DONE or epic.final_job_id is None:
+            return
+        await self._stop_live_job(epic.client, epic.final_job_id)
+        await self._update_epic(epic.id, final_job_id=None)
+        await self._ensure_running(epic)
+        await self._advance(epic.id)
+
+    async def _forget_finished_final_run(self, epic: Epic) -> None:
+        if epic.final_job_id is None:
+            return
+        job = await self._queue.lookup.get_job(epic.final_job_id)
+        if job.status in protocol.TERMINAL_STATUSES:
+            await self._update_epic(epic.id, final_job_id=None, final_fix_rounds=0)
 
     async def resume_all(self) -> None:
         cur = await self._db.conn.execute(
@@ -545,6 +606,13 @@ class HubEpics:
             await conn.execute(
                 "UPDATE epics SET status = ?, question = ?, finished = ?, notes = ? WHERE id = ?",
                 (status, question, finished, notes, epic_id),
+            )
+
+    async def _update_epic(self, epic_id: str, **fields: Any) -> None:
+        columns = ", ".join(f"{name} = ?" for name in fields)
+        async with self._db.transaction() as conn:
+            await conn.execute(
+                f"UPDATE epics SET {columns} WHERE id = ?", (*fields.values(), epic_id)
             )
 
     async def _update_task(self, epic_id: str, idx: int, **fields: Any) -> None:
@@ -644,12 +712,10 @@ class HubEpics:
                 (job.id, epic.id, task.idx),
             )
 
-    async def _stop_live_architect(self, client: str, architect_job_id: str) -> None:
-        architect = await self._queue.lookup.get_job(architect_job_id)
-        if architect.status in ARCHITECT_LIVE_STATUSES:
-            await self._queue.post_from_client(
-                client, architect_job_id, protocol.MSG_STOP, {}, observe=False
-            )
+    async def _stop_live_job(self, client: str, job_id: str) -> None:
+        job = await self._queue.lookup.get_job(job_id)
+        if job.status in LIVE_JOB_STATUSES:
+            await self._queue.post_from_client(client, job_id, protocol.MSG_STOP, observe=False)
 
     async def _architect_saw(self, epic_id: str, idx: int, question: Message) -> bool:
         cur = await self._db.conn.execute(
@@ -845,17 +911,17 @@ class HubEpics:
             combined = f"Вопрос работника: {original}\n\nРазбор архитектора:\n{summary}"
         else:
             combined = summary
-        await self._wait(epic, job, combined)
+        await self._wait(epic, job.id, combined)
 
     async def _architect_failed(self, epic: Epic, task: EpicTask, tasks, job: Job) -> None:
         return await self._react(epic, task, tasks, job, architect=False)
 
-    async def _wait(self, epic: Epic, job: Job, question: str) -> None:
+    async def _wait(self, epic: Epic, job_id: str, question: str) -> None:
         if epic.status == protocol.EPIC_WAITING_OWNER and epic.question == question:
             return
         await self._set_epic(epic.id, protocol.EPIC_WAITING_OWNER, question)
         await self._queue.inbox.notify_client(
-            job.id,
+            job_id,
             protocol.MSG_EPIC_WAITING,
             {protocol.PAYLOAD_TEXT: question, protocol.PARAM_EPIC: epic.id},
         )
@@ -870,8 +936,8 @@ class HubEpics:
             if epic.status == protocol.EPIC_STOPPED:
                 return
             if current is None:
-                await self._set_epic(epic_id, protocol.EPIC_DONE, finished=utc_now().isoformat())
-                await self._announce_done(epic_id)
+                if await self._advance_final_run(epic, tasks):
+                    continue
                 return
             if current.job_id is None:
                 await self._enqueue(epic, current, tasks)
@@ -896,6 +962,86 @@ class HubEpics:
             await self._react(epic, current, tasks, job)
             return
 
+    async def _advance_final_run(self, epic: Epic, tasks: Sequence[EpicTask]) -> bool:
+        if epic.final_job_id is None:
+            await self._start_final_run(epic)
+            return False
+        run = await self._final_run(epic, epic.final_job_id)
+        match judge(run):
+            case FinalPending():
+                await self._resume_final_wait(epic)
+            case FinalGreen():
+                await self._set_epic(epic.id, protocol.EPIC_DONE, finished=utc_now().isoformat())
+                await self._announce_done(epic.id)
+            case FinalWait(text=text):
+                await self._wait(epic, run.job_id, text)
+            case FinalFix() as verdict:
+                await self._add_fix_task(epic, tasks, run.job_id, verdict)
+                return True
+        return False
+
+    async def _final_run(self, epic: Epic, job_id: str) -> FinalRun:
+        job = await self._queue.lookup.get_job(job_id)
+        kind = FINAL_REPORT_MESSAGES.get(job.status)
+        message = await self._queue.lookup.last_message(job_id, kind) if kind else None
+        report = message.payload if message else {}
+        return FinalRun(epic.id, job_id, job.status, report, epic.final_fix_rounds)
+
+    async def _start_final_run(self, epic: Epic) -> None:
+        async with self._db.transaction() as conn:
+            job = await insert_full_test_job(
+                conn, epic.client, epic.project, epic.branch, {protocol.PARAM_EPIC: epic.id}
+            )
+            await conn.execute(
+                "UPDATE epics SET final_job_id = ? WHERE id = ?", (job.id, epic.id)
+            )
+
+    async def _resume_final_wait(self, epic: Epic) -> None:
+        if epic.status == protocol.EPIC_WAITING_OWNER:
+            await self._update_epic(epic.id, final_fix_rounds=0)
+            await self._ensure_running(epic)
+
+    async def _add_fix_task(
+        self, epic: Epic, tasks: Sequence[EpicTask], run_id: str, verdict: FinalFix
+    ) -> None:
+        names = failure_names(verdict.failures)
+        existing = await repos.tests_listing(self._git_root, epic.project, epic.branch)
+        text = fix_task_text(run_id, verdict, failed_test_files(names, existing))
+        developer = next(
+            (t for t in reversed(tasks) if t.profile != protocol.PROFILE_TESTER), None
+        )
+        fix = PlanTask(
+            FIX_TITLE.format(job_id=run_id),
+            text,
+            developer.model if developer else tasks[-1].model,
+            developer.profile if developer else protocol.DEFAULT_PROFILE,
+        )
+        idx = len(tasks)
+        async with self._db.transaction() as conn:
+            job = await insert_agent_job(
+                conn,
+                epic.client,
+                epic.project,
+                fix.model,
+                fix.task,
+                epic.branch,
+                epic.priority,
+                fix.profile,
+                protocol.PURPOSE_DEV,
+                extra_params={
+                    protocol.PARAM_EPIC: epic.id,
+                    protocol.PARAM_EPIC_INDEX: idx,
+                    protocol.PARAM_EPIC_LOCKED: tester_locked_files([*tasks, fix], idx),
+                    protocol.PARAM_EPIC_RED_TESTS: names,
+                },
+            )
+            await insert_epic_task(conn, epic.id, idx, fix, job.id)
+            await conn.execute(
+                "UPDATE epics SET final_job_id = NULL, final_fix_rounds = final_fix_rounds + 1"
+                " WHERE id = ?",
+                (epic.id,),
+            )
+
     async def _announce_done(self, epic_id: str) -> None:
         push = self._queue.events.chat_sender
         if push is None:
@@ -918,7 +1064,7 @@ class HubEpics:
         except HubError as exc:
             await self._wait(
                 epic,
-                job,
+                job.id,
                 f"Эпик {epic.id}, задача {task.idx}: слить {source} в {epic.branch} не "
                 f"вышло ({exc}). Исправь ветку и верни задание в очередь или останови.",
             )
@@ -995,9 +1141,9 @@ class HubEpics:
             case SpawnArchitect(text=text):
                 await self._architect_job(epic, task, tasks, job, text)
             case WaitOwner(text=text):
-                await self._wait(epic, job, text)
+                await self._wait(epic, job.id, text)
             case StopLiveArchitect(client=client, architect_job_id=arch_id):
-                await self._stop_live_architect(client, arch_id)
+                await self._stop_live_job(client, arch_id)
             case ResumeAfterTestFix():
                 await self._resume_after_test_fix(job)
             case AutoResumeFailed(text=text):

@@ -26,11 +26,12 @@ class QueueEvents:
         self.observers: list[Callable[[str], Awaitable[None]]] = []
         self.chat_sender: HubWatchPush | None = None
         self._db = db
+        self._watch = HubWatch(db)
         self._emitter = emitter
         self._finish_events: dict[str, asyncio.Event] = {}
 
     def attach_chat_sender(self, sender: ChatSender) -> None:
-        self.chat_sender = HubWatchPush(HubWatch(self._db), sender)
+        self.chat_sender = HubWatchPush(self._watch, sender)
 
     async def push_watch(self, job_id: str, status: str, reason: str) -> None:
         if self.chat_sender is None:
@@ -85,14 +86,7 @@ class QueueEvents:
     async def emit_job(self, job: Job, kind: str, text: str = "") -> None:
         if self._emitter is None:
             return
-        epic = ""
-        if job.id:
-            cur = await self._db.conn.execute(
-                "SELECT epic_id FROM epic_tasks WHERE job_id = ? LIMIT 1", (job.id,)
-            )
-            row = await cur.fetchone()
-            if row:
-                epic = row["epic_id"]
+        epic = await self._watch.epic_of_job(job.id)
         session = job.params.get(protocol.PARAM_SESSION, "")
         low_kinds = {
             protocol.MSG_QUESTION,
@@ -106,20 +100,8 @@ class QueueEvents:
         level = protocol.LEVEL_HIGH
         if kind in low_kinds or kind == protocol.MSG_DONE and not epic:
             level = protocol.LEVEL_LOW
-        elif kind == protocol.MSG_DONE and epic:
-            cur = await self._db.conn.execute(
-                "SELECT idx FROM epic_tasks WHERE epic_id = ? AND outcome = ?"
-                " ORDER BY idx DESC LIMIT 1",
-                (epic, "done"),
-            )
-            last_done = await cur.fetchone()
-            cur = await self._db.conn.execute(
-                "SELECT idx FROM epic_tasks WHERE epic_id = ? ORDER BY idx DESC LIMIT 1",
-                (epic,),
-            )
-            last_task = await cur.fetchone()
-            if last_done and last_task and last_done["idx"] == last_task["idx"]:
-                level = protocol.LEVEL_LOW
+        elif kind in (protocol.MSG_DONE, protocol.MSG_TEST_DONE) and await self._epic_done(epic):
+            level = protocol.LEVEL_LOW
         await self._emitter(protocol.EVENT_DEVLAB_JOB, {
             "job_id": job.id,
             "kind": kind,
@@ -130,3 +112,9 @@ class QueueEvents:
             "session": session,
             "level": level,
         })
+
+    async def _epic_done(self, epic_id: str) -> bool:
+        cur = await self._db.conn.execute(
+            "SELECT 1 FROM epics WHERE id = ? AND status = ?", (epic_id, protocol.EPIC_DONE)
+        )
+        return await cur.fetchone() is not None

@@ -13,7 +13,7 @@ MCP-сервер с способностью claude/channel, который чи
 
 1. Сессия (DEVLAB_SESSION) — событие должно содержать ту же сессию, что и канал.
 2. Уровень детализации (DEVLAB_DETAIL):
-   - low — только события с level=low (question, stalled, executor_offline, epic_waiting, failed, stopped, done последнего задания в эпике)
+   - low — только события с level=low (question, stalled, executor_offline, epic_waiting, failed, stopped, test_done финального прогона, после которого эпик готов)
    - high — все события (low + high: started, step_done, deviation и т.п.)
 
 ## Инструменты

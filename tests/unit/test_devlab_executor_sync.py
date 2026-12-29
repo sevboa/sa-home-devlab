@@ -243,12 +243,6 @@ class TestAgentSandboxFunctions:
         result = call_request(b"not json")
         assert result is None
 
-    def test_failed_tests_function(self):
-        from sa_home_devlab.agent.sandbox import failed_tests
-        output = "FAILED test_a.py::test_one\nFAILED test_b.py::test_two"
-        result = failed_tests(output)
-        assert len(result) == 2
-
     def test_failed_test_ids_function(self):
         from sa_home_devlab.agent.sandbox import failed_test_ids
         output = "FAILED test_a.py::test_one - error\nFAILED test_b.py::test_two - error"

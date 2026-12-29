@@ -409,6 +409,26 @@ async def test_error_in_model_code_keeps_traceback(project):
     assert "Traceback" in run.output and "ZeroDivisionError" in run.output
 
 
+@pytest.mark.parametrize("compact_tests", [False, True])
+async def test_run_tests_groups_failures_by_reason(project, compact_tests):
+    (project / "test_bad.py").write_text(
+        "import pytest\n\n@pytest.mark.parametrize('number', range(60))\n"
+        "def test_bad(number):\n    raise ValueError('broken')\n"
+    )
+    code = "print(run_tests(['test_bad.py']))"
+    run = await run_script(project, code, output_chars=3000, compact_tests=compact_tests)
+    lines = run.output.splitlines()
+    assert lines[:4] == [
+        "[код 1]",
+        "упавшие тесты: 60",
+        "60 × ValueError: broken",
+        "FAILED test_bad.py::test_bad[0]",
+    ]
+    assert "FAILED test_bad.py::test_bad[59]" in lines
+    assert len(run.output) <= 3000 + len("[код 1]\n")
+    assert run.tests.failed == 60
+
+
 async def test_run_tests_appends_comment_notes_and_turns_red(project):
     (project / "test_ok.py").write_text("def test_ok():\n    assert True\n")
     _, on_call = recording({"ok": True, "value": ["комментарии запрещены: src/a.py:2 # да"]})

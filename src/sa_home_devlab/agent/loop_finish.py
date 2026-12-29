@@ -7,7 +7,7 @@ from sa_home_devlab import protocol
 from sa_home_devlab.agent.guard import FinishGuard, red_tests_block
 from sa_home_devlab.agent.loop_cranes import NUMBERS, SPACES
 from sa_home_devlab.agent.loop_state import Segment, StepListener
-from sa_home_devlab.agent.sandbox import FAILED_LINE
+from sa_home_devlab.agent.pytest_failures import FAILED_LINE
 from sa_home_devlab.agent.tools import ToolBox
 from sa_home_devlab.agent.tools_base import TOOL_FINISH, TOOL_STEP_DONE
 

@@ -14,10 +14,11 @@ from sa_home_devlab.agent.prompt_en import (
     SCRIPT_API_R2_EN,
     SCRIPT_CLIPPED_HINT_CB_V5_EN,
 )
+from sa_home_devlab.agent.pytest_failures import clip_tail
 from sa_home_devlab.agent.readstate import RepeatLog
 from sa_home_devlab.agent.remote import SCRIPT_OUTPUT_MAX_CHARS_R2, SCRIPT_RUN_OUTPUT_CHARS_R2
 from sa_home_devlab.agent.resources import resources_config
-from sa_home_devlab.agent.sandbox import Sandbox, clip_head, clip_tail
+from sa_home_devlab.agent.sandbox import Sandbox, clip_head
 from sa_home_devlab.agent.script import (
     SCRIPT_API,
     SCRIPT_API_R2,

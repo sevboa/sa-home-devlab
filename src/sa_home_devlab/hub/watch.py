@@ -15,6 +15,11 @@ WATCHERS_SQL = (
     "ORDER BY chat_id, watched_id"
 )
 
+EPIC_OF_JOB_SQL = (
+    "SELECT epic_id FROM epic_tasks WHERE job_id = ? "
+    "UNION SELECT json_extract(params, ?) FROM jobs WHERE id = ? AND kind = ? LIMIT 1"
+)
+
 WATCH_SQL = "INSERT OR IGNORE INTO watch_subscriptions (chat_id, watched_id) VALUES (?, ?)"
 
 UNWATCH_SQL = "DELETE FROM watch_subscriptions WHERE chat_id = ? AND watched_id = ?"
@@ -52,10 +57,11 @@ class HubWatch:
 
     async def epic_of_job(self, job_id: str) -> str:
         cur = await self._db.conn.execute(
-            "SELECT epic_id FROM epic_tasks WHERE job_id = ? LIMIT 1", (job_id,)
+            EPIC_OF_JOB_SQL,
+            (job_id, "$." + protocol.PARAM_EPIC, job_id, protocol.JOB_KIND_TEST),
         )
         row = await cur.fetchone()
-        return str(row["epic_id"]) if row else ""
+        return str(row["epic_id"] or "") if row else ""
 
     async def watchers(self, job_id: str, epic_id: str) -> list[dict[str, Any]]:
         cur = await self._db.conn.execute(WATCHERS_SQL, (job_id, epic_id, job_id))

@@ -15,6 +15,8 @@ from typing import Any, Protocol
 
 from sa_home_node.process import run
 
+from sa_home_devlab.agent.pytest_failures import FAILED_LINE, clip_tail, failure_report
+
 IGNORED_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"})
 NOT_FOUND_EXIT_CODE = 127
 TIMEOUT_EXIT_CODE = -1
@@ -27,23 +29,12 @@ BINARY_MARK = "[файл не текстовый]"
 CALL_KEY = "call"
 CALL_UNAVAILABLE = "вызов хоста из скрипта недоступен"
 CALL_FAILED = "сбой хоста при обработке вызова: {error}"
-FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) \S")
 SUMMARY_COUNT = re.compile(r"(\d+) (?:failed|error)")
-FAILED_LIST_MAX = 30
-FAILED_LINE_CHARS = 240
-FAILED_LIST_HEAD = "упавшие тесты:"
-FAILED_TAIL_HEAD = "хвост вывода:"
 CallHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 class SandboxPathError(Exception):
     pass
-
-
-def clip_tail(text: str, limit: int) -> str:
-    if len(text) <= limit:
-        return text
-    return f"[показан конец: {limit} симв. из {len(text)}]\n{text[-limit:]}"
 
 
 def frame(data: bytes) -> bytes:
@@ -58,14 +49,6 @@ def call_request(data: bytes) -> dict[str, Any] | None:
     if isinstance(payload, dict) and CALL_KEY in payload and "output" not in payload:
         return payload
     return None
-
-
-def failed_tests(output: str) -> list[str]:
-    seen: dict[str, None] = {}
-    for line in output.splitlines():
-        if FAILED_LINE.match(line):
-            seen.setdefault(line[:FAILED_LINE_CHARS], None)
-    return list(seen)[:FAILED_LIST_MAX]
 
 
 def failed_test_ids(output: str) -> list[str]:
@@ -97,8 +80,7 @@ class ExecResult:
     def ok(self) -> bool:
         return self.exit_code == 0 and not self.timed_out
 
-    def summary(self, limit: int, timeout_s: float = 0.0) -> str:
-        text = clip_tail(self.output, limit)
+    def _with_head(self, text: str, timeout_s: float) -> str:
         head = (
             f"[таймаут {timeout_s:g} с]"
             if self.timed_out
@@ -106,14 +88,13 @@ class ExecResult:
         )
         return f"{head}\n{text}".rstrip()
 
+    def summary(self, limit: int, timeout_s: float = 0.0) -> str:
+        return self._with_head(clip_tail(self.output, limit), timeout_s)
+
     def failure_summary(self, limit: int, timeout_s: float = 0.0) -> str:
-        failed = [] if self.timed_out else failed_tests(self.output)
-        if not failed:
+        if self.timed_out:
             return self.summary(limit, timeout_s)
-        listing = "\n".join([FAILED_LIST_HEAD, *failed])
-        tail = clip_tail(self.output, max(limit - len(listing), limit // 2))
-        head = EXIT_HEAD.format(code=self.exit_code)
-        return f"{head}\n{listing}\n{FAILED_TAIL_HEAD}\n{tail}".rstrip()
+        return self._with_head(failure_report(self.output, limit), timeout_s)
 
 
 @dataclass(frozen=True)
