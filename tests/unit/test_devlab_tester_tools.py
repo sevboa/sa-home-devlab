@@ -14,7 +14,7 @@ from sa_home_devlab.agent.tools_schemas import EXECUTE_DEFINITION_CB_V5
 PYTEST_ARGV = (sys.executable, "-m", "pytest", "-q")
 ASK_DENIED = "ask_owner недоступен профилю тестера: вопрос не отправлен"
 BASE_NOTE_RED = (
-    "упал тест, существовавший до правок задания; у профиля тестера запись открыта только в tests/"
+    "упал тест, существовавший до правок задания; у профиля тестера запись открыта только в тестах"
 )
 BASE_NOTE_OLD = "упал тест, существовавший до правок задания"
 

@@ -23,9 +23,13 @@ SCRIPT_CLIPPED_HINT = (
 )
 ASK_OWNER_DENIED = "ask_owner недоступен профилю тестера: вопрос не отправлен"
 ASK_OWNER_PROFILE_DENIED = "ask_owner недоступен этому профилю: вопрос не отправлен"
+ORDER_TEST_DENIED = (
+    "order_test недоступен этому профилю: заказ не принят, задание продолжается; "
+    "замечание к тесту напиши в итоге finish()"
+)
 BASE_TEST_NOTE_RED = (
     "упал тест, существовавший до правок задания; у профиля тестера запись открыта "
-    "только в tests/"
+    "только в тестах"
 )
 HOST_CLOSED = "хост закрыл канал: вызов из скрипта не выполнен"
 PROCESS_FORBIDDEN = (
@@ -42,7 +46,7 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
         "glob",
         "def glob(pattern: str) -> list[str]: ...",
         ("пути файлов проекта по шаблону от корня: * внутри каталога, ** через каталоги, ? один "
-        "символ; glob(\"src/**/*.py\")"),
+        "символ; glob(\"**/*.py\")"),
     ),
     (
         "read",
@@ -65,8 +69,9 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
         "grep",
         'def grep(pattern: str, prefix: str = "", context: int = 0) -> list[str]: ...',
         ("регулярное выражение Python по строкам файлов с путём от prefix; возвращает список "
-        "строк «путь:n:строка» (контекст «путь-n-строка»), не больше 200; оболочки нет, срез "
-        "делай в Python: grep(...)[:40], а не | head"),
+        "строк «путь:n:строка» (контекст «путь-n-строка»), не больше 200; pattern — имя функции, "
+        "метода или класса проекта: отдельно печатается его код и кто его вызывает; оболочки "
+        "нет, срез делай в Python: grep(...)[:40], а не | head"),
     ),
     (
         "definition",
@@ -76,9 +81,10 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "source",
-        "def source(name: str) -> str: ...",
+        "def source(name: str, full: bool = False) -> str: ...",
         ("код одной функции, метода или класса по имени: первая строка «путь:начало-конец», дальше "
-        "точный текст с декораторами; несколько определений — те же строки, что у definition(), "
+        "точный текст с декораторами; большой класс — поля и список методов, один метод — "
+        "source(\"Класс.метод\"), весь код — full=True; несколько определений — те же строки, что у definition(), "
         "тогда передай имя с классом или модулем"),
     ),
     (
@@ -86,14 +92,14 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
         "def replace_source(name: str, new: str) -> None: ...",
         ("заменить функцию, метод или класс целиком, вместе с декораторами, на new; старый текст не "
         "нужен; new можно писать без отступа и из нескольких определений; имени нет или оно не "
-        "одно, код не разбирается, закрытый путь, новые комментарии или докстринги в .py под src/ "
-        "и tests/ — EditError, файл не меняется"),
+        "одно, код не разбирается, закрытый путь, новые комментарии или докстринги в коде "
+        "и тестах .py — EditError, файл не меняется"),
     ),
     (
         "outline",
         "def outline(path: str) -> list[str]: ...",
-        ("оглавление файла .py: строки «начало-конец: полное имя» для каждого класса, функции и "
-        "метода; дешевле, чем read() большого файла"),
+        ("оглавление файла .py: строки «начало-конец: имя(параметры)» для каждого класса, функции "
+        "и метода, вложенные с отступом; дешевле, чем read() большого файла"),
     ),
     (
         "callers",
@@ -128,13 +134,13 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
         "def edit(path: str, old: str, new: str) -> None: ...",
         ("заменить в файле единственное вхождение old на new сразу; 0 или больше 1 вхождения "
         "(в тексте номера строк совпадений), закрытый путь, новые комментарии или докстринги "
-        "в .py под src/ и tests/ — EditError, правка не применяется"),
+        "в коде и тестах .py — EditError, правка не применяется"),
     ),
     (
         "write",
         "def write(path: str, content: str) -> None: ...",
         ("создать или перезаписать файл сразу; закрытый путь или новые комментарии и докстринги "
-        "в .py под src/ и tests/ — EditError, правка не применяется"),
+        "в коде и тестах .py — EditError, правка не применяется"),
     ),
     (
         "run",
@@ -206,7 +212,7 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
         ("итог run()/run_tests(): code: int, output: str (хвост вывода), ok: bool (code == "
         "0); print(r) печатает «[код N]» и вывод; run_tests() добавляет в output строки "
         "«комментарии запрещены: путь:строка …» и ставит ok=False, если в изменённых .py "
-        "файлах src/ и tests/ есть комментарии или докстринги"),
+        "файлах кода и тестов есть комментарии или докстринги"),
     ),
     (
         "StepRejected",
@@ -299,6 +305,8 @@ _STATE = {
     "owned_test_files": set(),
     "empty_searches": {},
     "graph_hints": set(),
+    "grep_shown": set(),
+    "grep_room": 0,
 }
 
 
@@ -410,6 +418,8 @@ def ask_owner(question):
 
 
 def order_test(path, reason):
+    if _CONFIG.get("order_test_denied"):
+        raise EditError(_CONFIG["order_test_denied"])
     _signal("order_test", path=path, reason=reason)
 
 
@@ -779,13 +789,56 @@ _CODE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
 def _note_code_name_search(pattern):
-    if not _CODE_NAME.fullmatch(pattern) or pattern in _STATE["graph_hints"]:
+    if not _CODE_NAME.fullmatch(pattern) or _show_definition(pattern):
+        return
+    if pattern in _STATE["graph_hints"] or next(_python_files(), None) is None:
         return
     _STATE["graph_hints"].add(pattern)
     print(
         f"[«{pattern}» похоже на имя из кода: граф разбирает импорты и находит точнее grep — "
         f"definition({pattern!r}), callers({pattern!r}), importers({pattern!r})]"
     )
+
+
+def _show_definition(name):
+    if name in _STATE["grep_shown"]:
+        return True
+    found = _found_definitions(name)
+    if not found:
+        return False
+    _STATE["grep_shown"].add(name)
+    for text in _definition_notes(name, found):
+        if len(text) < _STATE["grep_room"]:
+            _STATE["grep_room"] -= len(text) + 1
+            print(text)
+            break
+    return True
+
+
+def _definition_notes(name, found):
+    if len(found) > 1:
+        places = _first_items(_definition_places(found), _GREP_PLACES, f"definition({name!r})")
+        head = f"[«{name}»: определений {len(found)}, код одного — source() с классом или модулем в имени:]"
+        yield "\n".join([head, *places])
+        return
+    relative, _, _, node = found[0]
+    start, end = _definition_span(node)
+    place = f"{relative}:{start}-{end}"
+    calls = [" ".join(line.split())[:_GREP_LINE_CHARS] for line in callers(name)]
+    calls.sort(key=lambda line: line.endswith("(reference)"))
+    shown_calls = "\n".join(
+        [f"[кто вызывает «{name}»:]", *_first_items(calls, _GREP_PLACES, f"callers({name!r})")]
+    )
+    yield f"[определение «{name}»:]\n{source(name)}\n{shown_calls}"
+    yield f"[определение «{name}»: {place}, код — source({name!r})]\n{shown_calls}"
+    yield f"[определение «{name}»: {place}, код — source({name!r}), вызовы — callers({name!r})]"
+
+
+def _first_items(lines, count, rest):
+    shown = [f"  {line}" for line in lines[:count]]
+    if len(lines) > count:
+        shown.append(f"  ... ещё {len(lines) - count}: {rest}")
+    return shown
 
 
 def _note_empty_search(pattern):
@@ -890,6 +943,15 @@ def _name_nodes(tree, calls):
     ]
 
 
+_CLASS_SOURCE_CHARS = 4000
+_CLASS_FIELDS_CHARS = 1200
+_CLASS_METHODS_CHARS = 2000
+_FIELD_LINE_CHARS = 160
+_PARAMETERS_CHARS = 60
+_GREP_ADDED_CHARS = 5000
+_GREP_PLACES = 10
+_GREP_LINE_CHARS = 200
+_DEFINITION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _GRAPH_SKIPPED_DIRS = frozenset({"build", "dist", "__pycache__"})
 _GRAPH_CACHE = {}
 
@@ -899,8 +961,7 @@ def _skipped_for_graph(relative):
     return any(folder in _GRAPH_SKIPPED_DIRS or folder.startswith(".") for folder in folders)
 
 
-def _cached_graph(relative):
-    source = _text(relative)
+def _cached_graph(relative, source):
     cached = _GRAPH_CACHE.get(relative)
     if cached is not None and cached[0] == source:
         return cached[1]
@@ -909,15 +970,26 @@ def _cached_graph(relative):
     return graph
 
 
-def _code_graph():
+def _python_files():
     for relative in _walk():
-        if not relative.endswith(".py") or _skipped_for_graph(relative):
-            continue
+        if relative.endswith(".py") and not _skipped_for_graph(relative):
+            yield relative
+
+
+def _code_graph(needed=""):
+    for relative in _python_files():
         try:
-            graph = _cached_graph(relative)
-        except (EditError, OSError, SyntaxError, ValueError):
+            text = _text(relative)
+            if not re.search(needed, text):
+                continue
+            graph = _cached_graph(relative, text)
+        except (EditError, OSError, SyntaxError, ValueError, RecursionError):
             continue
         yield relative, graph
+
+
+def _word_of(name):
+    return rf"\b{re.escape(name.rsplit('.', 1)[-1])}\b"
 
 
 def _resolve_target(graph, target, owner):
@@ -965,46 +1037,86 @@ def _cap_graph(lines):
 
 
 def definition(name):
-    found = [
-        f"{relative}:{node.lineno}: {qualified}"
-        for relative, graph in _code_graph()
-        for qualified, node in graph["definitions"].items()
-        if _same_name(qualified, name)
-    ]
-    found.sort()
+    found = _found_definitions(name)
     if not found:
         return [f"не найдено: {name}"]
-    capped = _cap_graph(found)
+    capped = _cap_graph(_definition_places(found))
     if len(found) > 1:
         capped.append("уточни: несколько определений")
     return capped
 
 
+def _definition_places(found):
+    return sorted(f"{relative}:{node.lineno}: {qualified}" for relative, _, qualified, node in found)
+
+
 def _found_definitions(name):
     return [
-        (relative, graph, node)
-        for relative, graph in _code_graph()
+        (relative, graph, qualified, node)
+        for relative, graph in _code_graph(rf"\b(?:def|class)[\s\\]+{_word_of(name)}")
         for qualified, node in graph["definitions"].items()
         if _same_name(qualified, name)
     ]
 
 
 def _definition_span(node):
-    decorated_from = [decorator.lineno for decorator in node.decorator_list]
+    decorated_from = [decorator.lineno for decorator in getattr(node, "decorator_list", [])]
     return min([node.lineno, *decorated_from]), node.end_lineno
 
 
 _SOURCE_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
 
 
-def source(name):
+def source(name, full=False):
     found = _found_definitions(name)
     if len(found) != 1:
         return "\n".join(definition(name))
-    relative, graph, node = found[0]
+    relative, graph, qualified, node = found[0]
     start, end = _definition_span(node)
-    text = "".join(_SOURCE_LINE.findall(graph["source"])[start - 1 : end])
-    return f"{relative}:{start}-{end}\n{text.rstrip(chr(10) + chr(13))}"
+    lines = _SOURCE_LINE.findall(graph["source"])
+    text = "".join(lines[start - 1 : end]).rstrip("\r\n")
+    if isinstance(node, ast.ClassDef) and len(text) > _CLASS_SOURCE_CHARS and not full:
+        text = _class_summary(name, graph, qualified, node, lines, len(text))
+    return f"{relative}:{start}-{end}\n{text}"
+
+
+def _class_summary(name, graph, qualified, node, lines, size):
+    start = _definition_span(node)[0]
+    head = lines[start - 1 : _definition_span(node.body[0])[0] - 1]
+    fields = [
+        _first_line(lines[item.lineno - 1], item.end_lineno > item.lineno)
+        for item in node.body
+        if not isinstance(item, _DEFINITION_NODES)
+    ]
+    method = next(
+        (item.name for item in node.body if isinstance(item, _DEFINITION_NODES[:2])), None
+    )
+    one_method = f"один метод — source({f'{name}.{method}'!r}), " if method else ""
+    return "\n".join(
+        [
+            *_within([*(line.rstrip() for line in head), *fields], _CLASS_FIELDS_CHARS),
+            *_within(_outline_lines(graph, qualified), _CLASS_METHODS_CHARS),
+            f"[класс на {size} знаков показан кратко: {one_method}"
+            f"весь код — source({name!r}, full=True)]",
+        ]
+    )
+
+
+def _first_line(line, continues):
+    text = line.rstrip()
+    if len(text) > _FIELD_LINE_CHARS:
+        return f"{text[:_FIELD_LINE_CHARS]} ..."
+    return f"{text} ..." if continues else text
+
+
+def _within(lines, limit):
+    shown = []
+    for line in lines:
+        limit -= len(line) + 1
+        if limit < 0:
+            return [*shown, f"... ещё {len(lines) - len(shown)} строк"]
+        shown.append(line)
+    return shown
 
 
 def _lines_inside_strings(tree):
@@ -1035,9 +1147,10 @@ def replace_source(name, new):
     found = _found_definitions(name)
     if len(found) != 1:
         raise EditError("\n".join([*definition(name), "правка не применена"]))
-    relative = _writable(found[0][0])
-    before = found[0][1]["source"]
-    start, end = _definition_span(found[0][2])
+    found_in, graph, _, node = found[0]
+    relative = _writable(found_in)
+    before = graph["source"]
+    start, end = _definition_span(node)
     lines = _SOURCE_LINE.findall(before)
     old_first, old_last = lines[start - 1], lines[end - 1]
     indent = old_first[: len(old_first) - len(old_first.lstrip())]
@@ -1058,8 +1171,55 @@ def outline(path):
         graph = _file_graph(relative, _text(relative))
     except (SyntaxError, ValueError) as error:
         raise EditError(f"{relative} не разбирается как Python: {error}") from None
-    spans = [(*_definition_span(node), name) for name, node in graph["definitions"].items()]
-    return _cap_graph([f"{start}-{end}: {name}" for start, end, name in sorted(spans)])
+    return _Lines(_cap_graph(_outline_lines(graph, graph["module"])))
+
+
+class _Lines(list):
+    def __str__(self):
+        return "\n".join(self) or "[]"
+
+    def __getitem__(self, key):
+        found = super().__getitem__(key)
+        return _Lines(found) if isinstance(key, slice) else found
+
+
+def _outline_lines(graph, owner):
+    prefix = f"{owner}."
+    rows = sorted(
+        (*_definition_span(node), qualified[len(prefix) :], node)
+        for qualified, node in graph["definitions"].items()
+        if qualified.startswith(prefix)
+    )
+    return [
+        f"{start}-{end}: {'  ' * inner.count('.')}{_signature(node)}"
+        for start, end, inner, node in rows
+    ]
+
+
+def _signature(node):
+    if isinstance(node, ast.ClassDef):
+        return f"class {node.name}"
+    names = _parameter_names(node.args)
+    shown = ", ".join(names)
+    while len(shown) > _PARAMETERS_CHARS:
+        names.pop()
+        shown = ", ".join([*names, "..."])
+    return f"{node.name}({shown})"
+
+
+def _parameter_names(arguments):
+    names = [item.arg for item in arguments.posonlyargs]
+    if names:
+        names.append("/")
+    names += [item.arg for item in arguments.args]
+    if arguments.vararg:
+        names.append(f"*{arguments.vararg.arg}")
+    elif arguments.kwonlyargs:
+        names.append("*")
+    names += [item.arg for item in arguments.kwonlyargs]
+    if arguments.kwarg:
+        names.append(f"**{arguments.kwarg.arg}")
+    return names
 
 
 CALLERS_INCOMPLETE = (
@@ -1105,7 +1265,7 @@ def _callers_several_definitions(name):
 
 def callers(name):
     found, definitions = [], 0
-    for relative, graph in _code_graph():
+    for relative, graph in _code_graph(_word_of(name)):
         definitions += sum(1 for qualified in graph["definitions"] if _same_name(qualified, name))
         found.extend(_caller_lines(relative, graph, name))
     lines = _cap_graph(sorted(found)) if found else [CALLERS_INCOMPLETE]
@@ -1802,6 +1962,8 @@ def _run_one(code):
     _BASE.update(_stats())
     _STATE["green"] = None
     _STATE["tests"] = None
+    _STATE["grep_shown"].clear()
+    _STATE["grep_room"] = _GREP_ADDED_CHARS
     _drop_project_modules()
     buffer = io.StringIO()
     failed = False
@@ -1944,6 +2106,7 @@ def worker_argv(config: dict[str, object], python: str = "python") -> list[str]:
         "max_matches": SCRIPT_GREP_MAX_MATCHES,
         "max_graph_lines": SCRIPT_CODE_GRAPH_MAX_LINES,
         "ask_denied": ask_denied,
+        "order_test_denied": "" if config.get("allow_order_test", True) else ORDER_TEST_DENIED,
         "base_test_note": BASE_TEST_NOTE_RED if config.get("expect_red") else "",
         "names": [name for name, _, _ in SCRIPT_API]
         + ["Result", "EditError"]

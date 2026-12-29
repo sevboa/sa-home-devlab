@@ -18,7 +18,7 @@ Required. What the agent does not decide on its own:
 - "**Only these may change:** `path`, `path`";
 - what stays as before;
 - decisions stated directly, without saying who made them.
-Tester: one new test file per task; the interface that does not exist yet (names of modules, functions, fields and where new data comes from); the cases the tests cover; paths only under tests/.
+Tester: one new test file per task; the interface that does not exist yet (names of modules, functions, fields and where new data comes from); the cases the tests cover; paths only inside the project's test folders.
 Developer: "Check: <test file>. Do not change the test; if you think it contradicts the intended behaviour, ask"; for a port — "copy as in the sample".
 Architect: the plan file plans/<name>.json.'''
 forbidden = "Never in any field: history and reasons; references to who decided; slicing, order of edits and new names (except the interface for a tester); retelling code and line references; project rules, pytest/ruff commands, \"make the test green\". The assembled text should stay under 1000 characters; the hub rejects more than 1500."

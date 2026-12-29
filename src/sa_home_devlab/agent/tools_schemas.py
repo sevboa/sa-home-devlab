@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
 from sa_home_devlab.agent.prompt_en import (
@@ -135,8 +137,8 @@ SEARCH_DEFINITION = _schema(
     "описании; пустой query — все функции.",
     query=_text("Слово из имени или описания функции; пустая строка — все функции"),
 )
-EXECUTE_DEFINITION = _schema(
-    TOOL_EXECUTE,
+EXECUTE_CODE = "Код Python"
+EXECUTE_DESCRIPTION = (
     "Исполняет код Python в корне проекта (src в sys.path, пакеты проекта импортируются). "
     "Функции ниже уже определены, import для них не нужен; это функции Python, а не "
     "инструменты, вызывай их только внутри кода. Код исполняется сразу, по порядку, "
@@ -150,52 +152,22 @@ EXECUTE_DEFINITION = _schema(
     "идёт дальше, отклонён — StepRejected с причиной и остановка. Вопросы о коде (где "
     "определено имя, кто его вызывает, кто импортирует модуль) — к definition(), callers(), "
     "importers(): они разбирают импорты и точны; grep() — для текста. Увидеть или изменить одну "
-    "функцию — source() и replace_source(), без чтения всего файла. Функции:\n" + api_stubs(""),
-    code=_text("Код Python"),
+    "функцию — source() и replace_source(), без чтения всего файла. Функции:\n"
 )
-
 SEARCH_DEFINITION_EN = _schema(TOOL_SEARCH, SEARCH_DESCRIPTION_EN, query=_text(SEARCH_QUERY_EN))
-EXECUTE_DEFINITION_CB_V5 = _schema(
-    TOOL_EXECUTE,
-    EXECUTE_DESCRIPTION_CB_V5_EN + api_stubs("", SCRIPT_API_CB_V5_EN),
-    code=_text(EXECUTE_CODE_EN),
-)
-EXECUTE_DEFINITION_CB_V5_RED = _schema(
-    TOOL_EXECUTE,
-    EXECUTE_DESCRIPTION_CB_V5_EN + api_stubs("", SCRIPT_API_CB_V5_RED_EN),
-    code=_text(EXECUTE_CODE_EN),
-)
-EXECUTE_DEFINITION_EN = _schema(
-    TOOL_EXECUTE,
-    EXECUTE_DESCRIPTION_EN + api_stubs("", SCRIPT_API_EN),
-    code=_text(EXECUTE_CODE_EN),
-)
+ScriptApi = tuple[tuple[str, str, str], ...]
 
 
-_EXECUTE_HEAD_RU = EXECUTE_DEFINITION["function"]["description"].removesuffix(api_stubs(""))
-EXECUTE_DEFINITION_R2 = _schema(
-    TOOL_EXECUTE,
-    _EXECUTE_HEAD_RU.replace(
-        f"до {SCRIPT_OUTPUT_CHARS} симв.", f"до {SCRIPT_OUTPUT_MAX_CHARS_R2} симв."
-    )
-    + api_stubs("", SCRIPT_API_R2),
-    code=_text("Код Python"),
-)
-EXECUTE_DEFINITION_R2_EN = _schema(
-    TOOL_EXECUTE,
-    EXECUTE_DESCRIPTION_EN.replace(
-        f"up to {SCRIPT_OUTPUT_CHARS} chars", f"up to {SCRIPT_OUTPUT_MAX_CHARS_R2} chars"
-    )
-    + api_stubs("", SCRIPT_API_R2_EN),
-    code=_text(EXECUTE_CODE_EN),
-)
+def visible_api(api: ScriptApi, hidden: frozenset[str]) -> ScriptApi:
+    return tuple(entry for entry in api if entry[0] not in hidden)
 
 
-def without_ask_owner(api: tuple[tuple[str, str, str], ...]) -> tuple[tuple[str, str, str], ...]:
-    return tuple(entry for entry in api if entry[0] != TOOL_ASK_OWNER)
+def hidden_functions(*, allow_ask_owner: bool, allow_order_test: bool) -> frozenset[str]:
+    allowed = {TOOL_ASK_OWNER: allow_ask_owner, TOOL_ORDER_TEST: allow_order_test}
+    return frozenset(name for name, is_allowed in allowed.items() if not is_allowed)
 
 
-def _strip_ask_owner_head(text: str) -> str:
+def _without_ask_owner(text: str) -> str:
     return text.replace(
         "finish() and ask_owner() end the script", "finish() ends the script"
     ).replace(
@@ -203,26 +175,48 @@ def _strip_ask_owner_head(text: str) -> str:
     )
 
 
-def _execute_without_ask_owner(
-    definition: dict[str, Any], api: tuple[tuple[str, str, str], ...]
-) -> dict[str, Any]:
-    description = definition["function"]["description"]
-    head = _strip_ask_owner_head(description.removesuffix(api_stubs("", api)))
-    code_desc = definition["function"]["parameters"]["properties"]["code"]["description"]
+@dataclass(frozen=True)
+class ExecuteText:
+    head: str
+    api: ScriptApi
+    code: str
+
+
+@cache
+def execute_definition(text: ExecuteText, hidden: frozenset[str]) -> dict[str, Any]:
+    head = _without_ask_owner(text.head) if TOOL_ASK_OWNER in hidden else text.head
     return _schema(
         TOOL_EXECUTE,
-        head + api_stubs("", without_ask_owner(api)),
-        code=_text(code_desc),
+        head + api_stubs("", visible_api(text.api, hidden)),
+        code=_text(text.code),
     )
 
 
-TOOL_DEFINITIONS_NO_ASK = [d for d in TOOL_DEFINITIONS if d["function"]["name"] != TOOL_ASK_OWNER]
-EXECUTE_DEFINITION_NO_ASK = _execute_without_ask_owner(EXECUTE_DEFINITION, SCRIPT_API)
-EXECUTE_DEFINITION_EN_NO_ASK = _execute_without_ask_owner(EXECUTE_DEFINITION_EN, SCRIPT_API_EN)
-EXECUTE_DEFINITION_R2_NO_ASK = _execute_without_ask_owner(EXECUTE_DEFINITION_R2, SCRIPT_API_R2)
-EXECUTE_DEFINITION_R2_EN_NO_ASK = _execute_without_ask_owner(
-    EXECUTE_DEFINITION_R2_EN, SCRIPT_API_R2_EN
+EXECUTE_TEXT = ExecuteText(EXECUTE_DESCRIPTION, SCRIPT_API, EXECUTE_CODE)
+EXECUTE_TEXT_EN = ExecuteText(EXECUTE_DESCRIPTION_EN, SCRIPT_API_EN, EXECUTE_CODE_EN)
+EXECUTE_TEXT_CB_V5 = ExecuteText(
+    EXECUTE_DESCRIPTION_CB_V5_EN, SCRIPT_API_CB_V5_EN, EXECUTE_CODE_EN
 )
-EXECUTE_DEFINITION_CB_V5_NO_ASK = _execute_without_ask_owner(
-    EXECUTE_DEFINITION_CB_V5, SCRIPT_API_CB_V5_EN
+EXECUTE_TEXT_CB_V5_RED = ExecuteText(
+    EXECUTE_DESCRIPTION_CB_V5_EN, SCRIPT_API_CB_V5_RED_EN, EXECUTE_CODE_EN
 )
+EXECUTE_TEXT_R2 = ExecuteText(
+    EXECUTE_DESCRIPTION.replace(
+        f"до {SCRIPT_OUTPUT_CHARS} симв.", f"до {SCRIPT_OUTPUT_MAX_CHARS_R2} симв."
+    ),
+    SCRIPT_API_R2,
+    EXECUTE_CODE,
+)
+EXECUTE_TEXT_R2_EN = ExecuteText(
+    EXECUTE_DESCRIPTION_EN.replace(
+        f"up to {SCRIPT_OUTPUT_CHARS} chars", f"up to {SCRIPT_OUTPUT_MAX_CHARS_R2} chars"
+    ),
+    SCRIPT_API_R2_EN,
+    EXECUTE_CODE_EN,
+)
+DEFAULT_HIDDEN = hidden_functions(allow_ask_owner=True, allow_order_test=False)
+EXECUTE_DEFINITION = execute_definition(EXECUTE_TEXT, DEFAULT_HIDDEN)
+EXECUTE_DEFINITION_EN = execute_definition(EXECUTE_TEXT_EN, DEFAULT_HIDDEN)
+EXECUTE_DEFINITION_CB_V5 = execute_definition(EXECUTE_TEXT_CB_V5, DEFAULT_HIDDEN)
+EXECUTE_DEFINITION_R2 = execute_definition(EXECUTE_TEXT_R2, DEFAULT_HIDDEN)
+EXECUTE_DEFINITION_R2_EN = execute_definition(EXECUTE_TEXT_R2_EN, DEFAULT_HIDDEN)

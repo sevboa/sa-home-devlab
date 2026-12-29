@@ -21,6 +21,11 @@ def plain_box(tmp_path, **spec):
     return ToolBox(LocalSandbox(tmp_path), AgentSpec(**spec))
 
 
+ANSWER_SPEC = AgentSpec(
+    test_argv=GREEN_TEST, diff_prefixes=("src/",), code_mode=True, answers_question=True
+)
+
+
 @pytest.fixture
 def project(tmp_path):
     (tmp_path / "src").mkdir()
@@ -37,7 +42,7 @@ def test_order_test_name_is_the_one_the_answer_tool_uses():
 def test_plain_definitions_offer_order_test_with_path_and_reason(project):
     from sa_home_devlab.agent.tools_base import TOOL_ORDER_TEST
 
-    box = plain_box(project)
+    box = plain_box(project, answers_question=True)
     parameters = next(
         definition["function"]["parameters"]
         for definition in box.definitions
@@ -54,7 +59,7 @@ def test_script_api_lists_order_test():
 def test_script_execute_description_offers_order_test(project):
     from sa_home_devlab.agent.tools_base import TOOL_ORDER_TEST
 
-    box = plain_box(project, code_mode=True)
+    box = plain_box(project, code_mode=True, answers_question=True)
     description = next(
         definition["function"]["description"]
         for definition in box.definitions
@@ -66,7 +71,7 @@ def test_script_execute_description_offers_order_test(project):
 async def test_plain_call_gives_control_with_path_and_reason(project):
     from sa_home_devlab.agent.tools_base import TOOL_ORDER_TEST
 
-    outcome = await plain_box(project).call(
+    outcome = await plain_box(project, answers_question=True).call(
         TOOL_ORDER_TEST, {"path": ORDER_TEST_PATH, "reason": ORDER_TEST_REASON}
     )
     assert outcome.control is not None
@@ -76,7 +81,8 @@ async def test_plain_call_gives_control_with_path_and_reason(project):
 
 
 async def test_script_call_gives_control_with_path_and_reason(project):
-    outcome = await plain_box(project, code_mode=True).call(TOOL_EXECUTE, {"code": ORDERED_CODE})
+    box = plain_box(project, code_mode=True, answers_question=True)
+    outcome = await box.call(TOOL_EXECUTE, {"code": ORDERED_CODE})
     assert outcome.control is not None
     assert outcome.control.tool == "order_test"
     assert outcome.control.args["path"] == ORDER_TEST_PATH
@@ -85,8 +91,7 @@ async def test_script_call_gives_control_with_path_and_reason(project):
 
 async def test_answer_job_summary_starts_with_bad_test_head(project):
     model = ScriptedChatModel(tool_reply(TOOL_EXECUTE, "s1", code=ORDERED_CODE), ModelError("конец"))
-    spec = AgentSpec(test_argv=GREEN_TEST, diff_prefixes=("src/",), code_mode=True)
-    loop, _ = make_loop(project, model, spec=spec)
+    loop, _ = make_loop(project, model, spec=ANSWER_SPEC)
     result = await loop.run("s", "задача ответчика")
     assert result.summary is not None
     assert result.summary.startswith(protocol.ANSWER_BAD_TEST)
@@ -94,8 +99,7 @@ async def test_answer_job_summary_starts_with_bad_test_head(project):
 
 async def test_answer_job_summary_names_the_ordered_test_path(project):
     model = ScriptedChatModel(tool_reply(TOOL_EXECUTE, "s1", code=ORDERED_CODE), ModelError("конец"))
-    spec = AgentSpec(test_argv=GREEN_TEST, diff_prefixes=("src/",), code_mode=True)
-    loop, _ = make_loop(project, model, spec=spec)
+    loop, _ = make_loop(project, model, spec=ANSWER_SPEC)
     result = await loop.run("s", "задача ответчика")
     assert result.summary is not None
     assert ORDER_TEST_PATH in result.summary

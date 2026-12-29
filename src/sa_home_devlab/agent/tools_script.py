@@ -34,7 +34,7 @@ from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.tools_base import ControlRequest, StepGate, ToolOutcome, argument
 from sa_home_devlab.agent.tools_exec import CommandTools, without_xdist
 from sa_home_devlab.agent.tools_host import HostCalls
-from sa_home_devlab.agent.tools_schemas import without_ask_owner
+from sa_home_devlab.agent.tools_schemas import hidden_functions, visible_api
 
 SEARCH_EMPTY = 'функций с таким словом нет; search("") покажет все'
 SCRIPT_TOOL_NOTE = (
@@ -102,9 +102,13 @@ class ScriptRunner:
             api = SCRIPT_API_R2_EN if self._spec.prompt_lang == EN else SCRIPT_API_R2
         elif self._repeats is not None:
             api = SCRIPT_API_CB_V5_RED_EN if self._spec.expect_red else SCRIPT_API_CB_V5_EN
-        if not self._spec.ask_owner_enabled:
-            api = without_ask_owner(api)
-        return api_stubs(argument(args, "query", str, ""), api) or SEARCH_EMPTY
+        hidden = hidden_functions(
+            allow_ask_owner=self._spec.ask_owner_enabled,
+            allow_order_test=self._spec.order_test_enabled,
+        )
+        return (
+            api_stubs(argument(args, "query", str, ""), visible_api(api, hidden)) or SEARCH_EMPTY
+        )
 
     def _script_config(self) -> dict[str, Any]:
         spec = self._spec
@@ -126,6 +130,7 @@ class ScriptRunner:
             "claude_read": self._repeats is not None,
             "expect_red": spec.expect_red,
             "allow_ask_owner": spec.ask_owner_enabled,
+            "allow_order_test": spec.order_test_enabled,
             "write_new_only": spec.write_new_only,
             "resources": resources_config(spec.resources),
         }

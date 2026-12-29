@@ -16,12 +16,20 @@ from sa_home_devlab.agent.sandbox import LocalSandbox
 from sa_home_devlab.agent.script import (
     ASK_OWNER_DENIED,
     ASK_OWNER_PROFILE_DENIED,
+    ORDER_TEST_DENIED,
     api_functions,
     worker_argv,
 )
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.tools import ToolBox
-from sa_home_devlab.agent.tools_base import TOOL_ASK_OWNER, TOOL_EXECUTE, TOOL_FINISH, TOOL_SEARCH
+from sa_home_devlab.agent.tools_base import (
+    TOOL_ASK_OWNER,
+    TOOL_EXECUTE,
+    TOOL_FINISH,
+    TOOL_ORDER_TEST,
+    TOOL_SEARCH,
+    ToolError,
+)
 from sa_home_devlab.config import DevlabProfileConfig
 from sa_home_devlab.executor import agent_job_setup
 from sa_home_devlab.executor.agent_state import JobRun
@@ -195,6 +203,50 @@ async def test_expect_red_disables_ask_owner_with_tester_denial(tmp_path, spec_k
         assert TOOL_ASK_OWNER not in found.text
 
 
+@pytest.mark.parametrize("spec_kwargs", MODE_PARAMS)
+@pytest.mark.parametrize(
+    ("role_kwargs", "offered"),
+    [
+        ({}, False),
+        ({"expect_red": True}, False),
+        ({"allow_ask_owner": False}, False),
+        ({"require_verdict": True}, False),
+        ({"answers_question": True, "allow_ask_owner": False}, True),
+    ],
+    ids=["default", "expect-red", "no-ask", "verdict", "answer"],
+)
+async def test_order_test_is_offered_only_to_answering_jobs(
+    tmp_path, spec_kwargs, role_kwargs, offered
+):
+    box = ToolBox(LocalSandbox(tmp_path), AgentSpec(**spec_kwargs, **role_kwargs))
+    assert (TOOL_ORDER_TEST in json.dumps(box.definitions)) is offered
+    if spec_kwargs["code_mode"]:
+        found = await box.call(TOOL_SEARCH, {"query": ""})
+        assert (TOOL_ORDER_TEST in found.text) is offered
+
+
+async def test_order_test_from_a_script_without_the_right_is_denied_and_the_job_goes_on(
+    tmp_path, current_python
+):
+    box = ToolBox(LocalSandbox(tmp_path), AgentSpec(code_mode=True))
+    args = {"path": "tests/unit/test_a.py", "reason": "неверный"}
+    try:
+        in_script = await box.call(TOOL_EXECUTE, {"code": "order_test('tests/unit/test_a.py', 'x')"})
+        as_tool = await box.call(TOOL_ORDER_TEST, args)
+    finally:
+        await box._sandbox.session_close()
+    for outcome in (in_script, as_tool):
+        assert outcome.control is None
+        assert outcome.denial == ORDER_TEST_DENIED
+        assert ORDER_TEST_DENIED in outcome.text
+
+
+async def test_order_test_tool_without_the_right_is_denied(tmp_path):
+    box = ToolBox(LocalSandbox(tmp_path), AgentSpec())
+    with pytest.raises(ToolError, match="заказ не принят"):
+        await box.call(TOOL_ORDER_TEST, {"path": "tests/unit/test_a.py", "reason": "неверный"})
+
+
 @pytest.mark.parametrize("claude_read", [False, True])
 @pytest.mark.parametrize("compact", [False, True])
 def test_api_functions_respects_allow_ask_owner(claude_read, compact):
@@ -279,7 +331,12 @@ async def test_agent_loop_denies_direct_ask_owner_call_and_continues(tmp_path, c
     assert ASK_OWNER_PROFILE_DENIED in tool_messages[0]["content"]
 
 
-async def test_agent_worker_forwards_allow_ask_owner_false_to_spec(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("params", "answers"), [({}, False), ({S.PARAM_ARCHITECT_ANSWERS: 0}, True)]
+)
+async def test_agent_worker_forwards_ask_owner_and_answering_to_spec(
+    tmp_path, monkeypatch, params, answers
+):
     class _ReachedSandbox(RuntimeError):
         pass
 
@@ -309,7 +366,9 @@ async def test_agent_worker_forwards_allow_ask_owner_false_to_spec(tmp_path, mon
     monkeypatch.setattr(agent_job_setup, "make_repo", lambda _run, _push_interval_s: fake_repo)
     worker._warn_closed_tracked = AsyncMock()
     monkeypatch.setattr(agent_job_setup, "baseline", AsyncMock(return_value="base-sha"))
-    run = JobRun(_make_job(), tmp_path, fake_mirror)
+    job = _make_job()
+    job.params.update(params)
+    run = JobRun(job, tmp_path, fake_mirror)
 
     with pytest.raises(_ReachedSandbox):
         await worker._execute(run)
@@ -317,3 +376,5 @@ async def test_agent_worker_forwards_allow_ask_owner_false_to_spec(tmp_path, mon
     assert len(captured) == 1
     assert captured[0].spec.code_mode is True
     assert captured[0].spec.allow_ask_owner is False
+    assert captured[0].spec.answers_question is answers
+    assert captured[0].spec.order_test_enabled is answers
