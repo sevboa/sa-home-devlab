@@ -19,6 +19,7 @@ from sa_home_devlab.agent.context import (
     fold_old_results,
     pinned_report,
     shrink_arguments,
+    task_code_block,
     task_text,
 )
 from sa_home_devlab.agent.dialog import ANSWER_PREFIX
@@ -69,6 +70,32 @@ def test_two_hundred_steps_converge_and_keep_pairs():
     assert DROPPED_STEPS_PATTERN.search(messages[1]["content"])
     assert messages[1]["content"].startswith("t\n\n")
     assert [m["role"] for m in messages].count("user") == 1
+
+
+def test_task_code_is_folded_first_and_the_task_stays():
+    messages = dialog(3, output=1000)
+    code = task_code_block("код " * 3000)
+    messages[1]["content"] = f"текст задачи\n\n{code}"
+    assert task_text(messages) == "текст задачи"
+
+    fold_old_results(messages, 4000, 1)
+
+    assert messages[1]["content"].startswith("текст задачи\n\n<task_code>\n[код")
+    assert code not in messages[1]["content"]
+    assert task_text(messages) == "текст задачи"
+    assert [m["content"] for m in messages if m["role"] == "tool"] == ["x" * 1000] * 3
+
+    folded = messages[1]["content"]
+    fold_old_results(messages, 500, 1)
+    assert messages[1]["content"].startswith(folded)
+
+
+def test_task_code_stays_while_the_dialog_fits():
+    messages = dialog(1, output=10)
+    messages[1]["content"] = f"t\n\n{task_code_block('код')}"
+    before = messages[1]["content"]
+    fold_old_results(messages, BUDGET, 4)
+    assert messages[1]["content"] == before
 
 
 def test_recent_outputs_are_truncated_keeping_head_and_tail():

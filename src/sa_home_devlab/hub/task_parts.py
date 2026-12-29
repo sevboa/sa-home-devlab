@@ -52,6 +52,11 @@ def goal_of(task: str) -> str:
     return task[len(head) :].split("\n\n## ", 1)[0].strip()
 
 
+def sources_of(task: str) -> str:
+    _, _, sources = task.partition(f"\n## {HEADINGS[protocol.TASK_SOURCES]}\n")
+    return sources.split("\n## ", 1)[0]
+
+
 def title_reasons(title: Any) -> list[Phrase]:
     if not isinstance(title, str):
         return [Phrase("title_not_string")]

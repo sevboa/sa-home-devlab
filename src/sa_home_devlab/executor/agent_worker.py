@@ -17,13 +17,14 @@ from sa_home_devlab.agent.loop_state import AgentLimits, AgentResult
 from sa_home_devlab.agent.model import ModelFactory
 from sa_home_devlab.agent.notes import NOTES_SUFFIX, AgentNotes, prune_notes
 from sa_home_devlab.agent.paths import tracked_but_closed
-from sa_home_devlab.agent.prompt import build_system, build_task
+from sa_home_devlab.agent.prompt import build_system, build_task, prompt_language
 from sa_home_devlab.agent.remote import REMOTE_R1
 from sa_home_devlab.agent.repo import PUSH_INTERVAL_S
 from sa_home_devlab.agent.resources import resources_text
 from sa_home_devlab.agent.sandbox import ManagedSandbox
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.spend import MeteredChat
+from sa_home_devlab.agent.task_code import task_code_section
 from sa_home_devlab.agent.task_paths import draft_path, free_read_paths
 from sa_home_devlab.agent.tools import ToolBox, read_max_lines
 from sa_home_devlab.config import DevlabProfileConfig
@@ -445,6 +446,15 @@ class AgentWorker(WorkerLoops):
                 await repo.milestones(),
                 job.params.get(protocol.PARAM_REMARKS, ""),
                 review_diff=review_diff,
+                task_code=await task_code_section(
+                    job.task,
+                    sandbox,
+                    repo.workdir,
+                    spec.secret_paths,
+                    limits.context_tokens,
+                    code_mode=spec.code_mode,
+                    lang=prompt_language(spec.code_mode, spec.prompt_lang, spec.chat_style),
+                ),
             )
             return await loop.run(system, task)
         finally:

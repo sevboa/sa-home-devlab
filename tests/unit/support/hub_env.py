@@ -87,6 +87,7 @@ class HubEnv:
         work.mkdir()
         run_git(work, "init", "-q", "-b", "main")
         for name, data in files.items():
+            (work / name).parent.mkdir(parents=True, exist_ok=True)
             (work / name).write_bytes(data)
         run_git(work, "add", "-A")
         run_git(work, "commit", "-q", "-m", "snap")
