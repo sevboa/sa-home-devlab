@@ -129,12 +129,12 @@ async def test_segment_limit_fields_do_not_break_unchanged(client, store, alice,
     await note_live(store, job_id, clock, **STEPS_LIMIT)
     first = await status_of(client, alice, store, job_id)
     assert first["near_limit"] == ["steps"]
-    second = await call(client, alice, protocol.TOOL_STATUS, id=job_id)
+    _, second = await call(client, alice, protocol.TOOL_STATUS, id=job_id)
     assert second[protocol.FIELD_UNCHANGED] is True
     await note_live(store, job_id, clock, **STEPS_LIMIT, **TOKENS_LIMIT)
     _, third = await call(client, alice, protocol.TOOL_STATUS, id=job_id)
     assert third["near_limit"] == ["steps", "tokens"]
-    assert third[protocol.FIELD_UNCHANGED] is False
+    assert protocol.FIELD_UNCHANGED not in third
 
 
 async def test_limit_warning_bus_event_once(emitter_store):
@@ -306,7 +306,7 @@ async def test_segment_steps_growth_keeps_near_limit_and_unchanged(client, store
 
 @pytest.mark.parametrize(
     ("steps_sequence", "expected_warnings"),
-    [((42,), 1), ((50, 3, 42), 2), ((50, 45), 2)],
+    [((42, 50), 1), ((50, 3, 42), 2), ((50, 45), 2)],
     ids=["single_crossing", "new_segment_then_crossing", "extended_limit_crossing_again"],
 )
 async def test_limit_warning_count_for_steps_series(emitter_store, steps_sequence, expected_warnings):
