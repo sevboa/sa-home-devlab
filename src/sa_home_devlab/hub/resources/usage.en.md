@@ -29,7 +29,9 @@ only to you. In the examples `<hub>` is the hub address and port, `<token>` is y
    the `id` and, if the model is not in the catalog, a warning; assembled text over 1500 characters is
    rejected with an error.
 5. **Follow the job:** `devlab_list` and `devlab_status id=<id>` show the status, the agent's question
-   (`question`) and the failure reason (`reason`). `devlab_inbox` returns unread messages
+   (`question`), the failure reason (`reason`); if the question was a stop crane, the job has `crane: true`;
+   a running agent job also shows `activity`, `idle_s` (seconds without steps) and `near_limit`
+   (`steps`, `tokens` resources that reached 70 % or more of this work segment's limit). `devlab_inbox` returns unread messages
    (`question`, `done`, `failed`, `test_done`, `stopped` and others) and marks them read;
    one job: `job_id=<id>`, history: `unread=false` with `after`/`before`.
 6. **Answer the agent's questions:** `question` moves the job to `waiting_owner`;

@@ -374,6 +374,7 @@ class AgentWorker(WorkerLoops):
         )
         limits = job_setup.limits_for(self._settings.limits, spend, entries, profile)
         spend.set_context_limit(limits.context_tokens)
+        spend.set_segment(0, limits.max_steps, limits.max_tokens)
         chat = self._models(
             job.model,
             job.id,
@@ -413,6 +414,7 @@ class AgentWorker(WorkerLoops):
             trace=self._link.steps_trace(run.root).record,
             overflow_hint=job_setup.rules_hint(rules),
             on_fold=spend.note_fold,
+            on_segment=spend.set_segment,
             park=lambda: self._settings.park.active,
         )
         system = build_system(

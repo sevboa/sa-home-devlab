@@ -40,6 +40,16 @@ class QueueEvents:
         except Exception:
             log.exception("Статус %s задания %s не дошёл до чатов", status, job_id)
 
+    async def push_limit_warning(
+        self, job_id: str, message_no: int, resource: str, used: int, maximum: int
+    ) -> None:
+        if self.chat_sender is None:
+            return
+        try:
+            await self.chat_sender.on_limit_warning(job_id, message_no, resource, used, maximum)
+        except Exception:
+            log.exception("Предупреждение о лимите %s задания %s не дошло до чатов", resource, job_id)
+
     async def push_review(self, job_id: str, verdict: str) -> None:
         if self.chat_sender is None:
             return
@@ -87,6 +97,7 @@ class QueueEvents:
         low_kinds = {
             protocol.MSG_QUESTION,
             protocol.MSG_STALLED,
+            protocol.MSG_LIMIT_WARNING,
             protocol.MSG_EXECUTOR_OFFLINE,
             protocol.MSG_EPIC_WAITING,
             protocol.MSG_FAILED,

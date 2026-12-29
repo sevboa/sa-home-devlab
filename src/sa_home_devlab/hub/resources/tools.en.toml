@@ -246,7 +246,7 @@ id = "Job number from devlab_submit or devlab_test."
 file = "output.log (default) or junit.xml; for an agent job — steps.jsonl."
 
 [tools.devlab_list]
-description = "A page of jobs, newest first (without task.md): id, project, client, model, profile, status, spend; total — how many match the filter. A client sees only its own jobs; tokens listed in the hub's all_jobs_clients and non-client roles see all, filtered by the client parameter. A job in waiting_owner shows the start of its question, a failed job the start of its reason."
+description = "A page of jobs, newest first (without task.md): id, project, client, model, profile, status, spend; total — how many match the filter. A client sees only its own jobs; tokens listed in the hub's all_jobs_clients and non-client roles see all, filtered by the client parameter. A job in waiting_owner shows the start of its question (with crane: true if it was a stop crane), a failed job the start of its reason."
 
 [tools.devlab_list.params]
 statuses = "Only these statuses: queued, running, waiting_owner, done, failed, stopped."
@@ -255,10 +255,11 @@ limit = "How many jobs to return, default $list_default, at most $list_max."
 offset = "How many newest jobs to skip, default 0."
 
 [tools.devlab_status]
-description = "Details of your job, including task.md. A job in waiting_owner has the question field: the agent's question, answer it with devlab_answer; a failed job has the reason field. A test job has the result field: the test outcome (as from devlab_test), null until the job finishes. If the reply has unchanged: true, nothing changed since your previous identical call: do not poll again, wait for an event or end your reply."
+description = "Details of your job, including task.md. A job in waiting_owner has the question field: the agent's question, answer it with devlab_answer; if the question was a stop crane, the job has crane: true. A failed job has the reason field. A test job has the result field: the test outcome (as from devlab_test), null until the job finishes. A running agent job has activity (working, model_wait, finish_tests, executor_silent, stalled, quiet) and idle_s — how many seconds since the last step, and near_limit — the resources that reached 70 % or more of this work segment's limit (steps, tokens). If the reply has unchanged: true, nothing changed since your previous identical call: do not poll again, wait for an event or end your reply."
 
 [tools.devlab_status.params]
 id = "Job number from devlab_submit or devlab_test."
+peek = "true: return the view without marking it as the last answer of this client, so the next devlab_status still reports unchanged: true. Default false."
 
 [tools.devlab_inbox]
 description = "Agent messages about your jobs: $inbox_kinds. By default only unread ones, oldest first, and the reply marks them read, so the next call returns only newer ones. History: unread=false with job_id and/or after/before. Test logs are not included: use devlab_status or devlab_test_log. A question does not need the inbox: devlab_status and devlab_list show it. If the reply has unchanged: true, nothing new has arrived since your previous identical call: do not poll again, wait for an event or end your reply."

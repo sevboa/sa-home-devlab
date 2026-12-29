@@ -16,6 +16,44 @@ all_jobs_clients = ["web"]
 
 Поле `role` добавлено в `mcp_core.Context` (по умолчанию `ROLE_CLIENT`), передаётся из `mcp_http.py` при создании контекста.
 
+## 2026-12-29: предупреждение о лимите и стоп-кран в статусе
+
+Исполнитель шлёт в живых данных `segment_steps` (шаги текущего отрезка), `max_steps`, `max_tokens`
+(`agent/spend.py`); порог 70 % считает `limit_watch.py` (корень пакета): ресурс близок к лимиту, если
+`used * 10 >= maximum * 7` в целых числах (`threshold(maximum) = maximum * 7`, сравнение в `near` и `crossed`). Когда `hub/queue_observe.py` (`note_live`) видит переход через порог
+(`limit_watch.crossed`: прежнее значение ниже порога, отсутствовало или больше нового — начался новый
+отрезок), хаб один раз посылает клиенту сообщение `limit_warning` с payload
+`{resource, used, max}`, шлёт шину `devlab_job` с `kind: limit_warning`, level low, text «шаги 42/60»
+(`limit_watch.bus_text`) и подписчикам чата «[devlab] abc123: близко к лимиту — шаги 42/60»
+(`hub/watch_push.py`, `on_limit_warning`); id чат-событий уникальны по номеру сообщения. `limit_warning`
+входит в виды `devlab_inbox` по умолчанию (`hub/mcp_limits.py`, `INBOX_KINDS`).
+
+Поля `segment_steps`, `max_steps`, `max_tokens` попадают в `devlab_status` через `mcp_views.live_fields`
+(`protocol.LIVE_VIEW_FIELDS`) и в отпечаток `unchanged` не входят; `near_limit` — список ресурсов за
+порогом, только у идущего задания агента, пустого списка нет и в отпечаток входит
+(`mcp_views.live_fields`, `limit_watch.near`). Вопрос с `crane: true` (`protocol.PAYLOAD_CRANE`)
+даёт поле `crane: true` в `devlab_status` и строках `devlab_list` (`mcp_views.status_message`);
+у обычного вопроса поля нет. `PollMemory.mark` больше не принимает `note`: подсказку пишет `mcp_jobs.status`.
+
+## 2026-12-29: devlab_status показывает, идёт ли задание
+
+`mcp_jobs.status` для идущего задания агента (`STATUS_RUNNING`, `JOB_KIND_AGENT`) дополняет ответ
+полями `activity` и `idle_s` (`hub/job_activity.py`, `running_agent_activity`, `idle_seconds`):
+последний шаг — это `started` задания, последнее не-`stalled` сообщение (`messages`) или
+`job_progress.changed` (`hub/queue_observe.py`, `job_news`, тот же запрос у `flag_stalled`),
+а `idle_s` = `now - last_news`, не меньше нуля. Порядок активностей: `executor_silent` (нет живых данных дольше
+`hub/store.HEARTBEAT_FRESH_S`) > `model_wait`/`finish_tests` (свежая фаза: `job_live.changed` не
+старше `started`) > `stalled` (последнее `stalled`-сообщение новее последнего шага) > `quiet`
+(`idle_s >= hub/job_activity.QUIET_S`) > `working`. Поля не добавляются test-заданиям и заданиям
+не в `running`; `idle_s` входит в `protocol.PROGRESS_COUNTER_FIELDS`, а `activity` — в отпечаток
+`devlab_status`, так что смена активности снимает `unchanged`, а рост `idle_s` его оставляет.
+При `unchanged: true` подсказка — `hub/poll_memory.running_note` ("статус тот же, задание …").
+
+Параметр `peek=true` (`protocol.FIELD_PEEK`) отдаёт тот же вид без обращения к
+`HubStore.poll_memory`: ответ `nodectl devlab wait` не должен сбивать подсказку следующему
+вызову клиента из чата. Живые данные задания (`hub/queue_observe.py`, `live_views`,
+`live_changed_at`) читаются один раз на вызов `mcp_jobs.status` и передаются в `running_activity`.
+
 # Задания из чата без git: devlab_branches, devlab_base, devlab_file, devlab_diff
 
 2026-12-18. Клиенту без git (чат) нечем было создать `base/<имя>`, а `devlab_submit` без готовой ветки отказывал советом `git push`. Теперь:

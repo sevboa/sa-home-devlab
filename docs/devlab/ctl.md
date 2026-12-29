@@ -1,5 +1,29 @@
 # nodectl devlab: wait и watch
 
+## 2026-12-29: wait видит стоп-кран и близость к лимиту
+
+Вопрос в `waiting_owner` с `crane: true` в статусе даёт `"event": "crane"` (`snapshot.wait_event_line`),
+detail — текст вопроса; без поля `crane` — как раньше, `question`. Поле `near_limit` (`hub/mcp_views.py`,
+`limit_watch.near` — ресурсы, где израсходовано 70 % лимита отрезка) даёт событие `limit`:
+`snapshot.limit_activity_line` печатает `{"id", "status": "running", "event": "limit", "detail": "steps 42/60"}`,
+несколько ресурсов через запятую. `round_event_lines` помнит уже показанные ресурсы задания
+(`near_limit_seen`): предупреждение печатается при появлении нового ресурса; если он был уже в первом
+круге (`successful_rounds == 1`), строка уходит в stderr один раз, ожидание идёт дальше — как у `stalled`.
+У терминального статуса `near_limit_seen` задания сбрасывается.
+
+## 2026-12-29: wait видит зависшее задание
+
+`snapshot.call_status` вызывает `devlab_status` с `peek=True`, так что опрос `wait` не помечает
+ответ последним для клиента (`hub/poll_memory`). `snapshot.wait_command` дополнительно смотрит на поле `activity`:
+события круга собирает `snapshot.round_event_lines` — все задания круга печатаются в stdout сразу
+(`snapshot.wait_event_line` по терминальному статусу, `snapshot.stalled_activity_line` для `stalled`
+в виде `{"id", "status", "event": "stalled", "detail": "no steps for N min"}`, N = `idle_s // 60`).
+`stalled` в первом успешном круге (`successful_rounds == 1`) уходит в stderr один раз, ожидание идёт
+дальше; повтор того же задания печатается в stdout и выходит с кодом 0; после смены активности
+(`working` и др.) задание считается заново. Прочие активности и отсутствие `activity` — как раньше,
+по статусу. При тайм-ауте строка статуса печатается на каждое задание из списка, включая уже
+показанные `stalled`.
+
 ## 2026-12-27: wait ждёт несколько заданий, watch живёт до --timeout
 
 `snapshot.wait_command(settings, job_ids, ...)` опрашивает `devlab_status` по всем перечисленным id в каждом
