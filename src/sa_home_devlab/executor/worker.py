@@ -26,7 +26,7 @@ from sa_home_devlab.executor.mirror import (
 )
 from sa_home_devlab.executor.park import ParkMode
 from sa_home_devlab.executor.runner import JUNIT_FILE, RunRequest, RunResult, TestRunner
-from sa_home_devlab.executor.spec import SPEC_FILE, load_project_spec
+from sa_home_devlab.executor.spec import SPEC_FILE, TestSection, load_project_spec
 from sa_home_devlab.executor.state_io import load_model, save_model
 from sa_home_devlab.wire import Job
 
@@ -369,35 +369,27 @@ class TestWorker(WorkerLoops):
         if job.id in self._stopped:
             await self._hub.post(job.id, protocol.MSG_STOPPED, {})
             return
-        async def attempt(run_argv: tuple[str, ...]) -> tuple[RunResult, bytes | None, float]:
-            started = time.monotonic()
-            result = await self._runner.run(
-                RunRequest(
-                    job_id=job.id,
-                    argv=run_argv,
-                    workdir=workdir,
-                    timeout_s=spec.timeout_s,
-                    image=spec.image,
-                    setup=tuple(spec.setup),
-                    setup_files=tuple(spec.setup_files),
-                    env=tuple(spec.env.items()),
-                )
-            )
-            junit_path = workdir / JUNIT_FILE
-            junit = junit_path.read_bytes() if junit_path.is_file() else None
-            return result, junit, time.monotonic() - started
-
-        first, first_junit, duration = await attempt(tuple(argv))
-        plan = rerun_plan(argv, first, first_junit)
-        if plan is not None:
-            rerun, rerun_junit, rerun_duration = await attempt(plan.argv)
-            duration += rerun_duration
-        else:
-            rerun, rerun_junit = None, None
+        first, first_junit, duration = await self._attempt(job, tuple(argv), workdir, spec)
         if job.id in self._stopped:
             await self._hub.post(job.id, protocol.MSG_STOPPED, {})
             return
-        run = merge(first, first_junit, rerun, rerun_junit)
+        plan = rerun_plan(argv, first, first_junit)
+        rerun, rerun_junit, rerun_ids = None, None, ()
+        if plan is not None:
+            rerun_ids = plan.ids
+            (workdir / JUNIT_FILE).unlink(missing_ok=True)
+            try:
+                rerun, rerun_junit, rerun_duration = await self._attempt(
+                    job, plan.argv, workdir, spec
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Перезапуск %s сорвался: %s", job.id, self.scrub(str(exc)))
+            else:
+                duration += rerun_duration
+        if job.id in self._stopped:
+            await self._hub.post(job.id, protocol.MSG_STOPPED, {})
+            return
+        run = merge(first, first_junit, rerun, rerun_junit, rerun_ids)
         delivery = asyncio.ensure_future(
             self._deliver(job, run, duration, spec.timeout_s)
         )
@@ -413,6 +405,26 @@ class TestWorker(WorkerLoops):
             elif not delivery.cancelled():
                 self._delivered = True
             raise
+
+    async def _attempt(
+        self, job: Job, run_argv: tuple[str, ...], workdir: Path, spec: TestSection
+    ) -> tuple[RunResult, bytes | None, float]:
+        started = time.monotonic()
+        result = await self._runner.run(
+            RunRequest(
+                job_id=job.id,
+                argv=run_argv,
+                workdir=workdir,
+                timeout_s=spec.timeout_s,
+                image=spec.image,
+                setup=tuple(spec.setup),
+                setup_files=tuple(spec.setup_files),
+                env=tuple(spec.env.items()),
+            )
+        )
+        junit_path = workdir / JUNIT_FILE
+        junit = junit_path.read_bytes() if junit_path.is_file() else None
+        return result, junit, time.monotonic() - started
 
     async def _deliver(self, job: Job, run: MergedRun, duration: float, timeout_s: float) -> None:
         junit = run.first_junit

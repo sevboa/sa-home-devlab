@@ -7,7 +7,10 @@ from sa_home_devlab import protocol
 from sa_home_devlab.agent.sandbox import failed_test_ids
 from sa_home_devlab.agent.tools_exec import without_xdist
 from sa_home_devlab.executor import report as reporting
+from sa_home_devlab.executor.report import Report
 from sa_home_devlab.executor.runner import JUNIT_FILE, RunResult
+
+FAILED_PREFIX = "FAILED "
 
 PYTEST_WORD = "pytest"
 JUNIT_FLAG = f"--junitxml={JUNIT_FILE}"
@@ -61,7 +64,7 @@ def rerun_plan(argv: Sequence[str], result: RunResult, junit: bytes | None) -> R
     if not 0 < failed <= MAX_RERUN_FAILURES:
         return None
     ids = failed_test_ids(text)
-    if not ids:
+    if len(ids) != summary[protocol.SUMMARY_FAILED]:
         return None
     return RerunPlan(argv=rerun_argv(argv, ids), ids=tuple(ids))
 
@@ -71,28 +74,23 @@ def merge(
     first_junit: bytes | None,
     rerun: RunResult | None,
     rerun_junit: bytes | None,
+    rerun_ids: Sequence[str],
 ) -> MergedRun:
     first_text = first.output.decode("utf-8", errors="replace")
     first_report = reporting.build_report(first_text, first_junit)
-    usable = rerun is not None and not rerun.timed_out and rerun.exit_code in RERUN_OK_EXIT_CODES
-    if not usable:
+    rerun_report = _usable_rerun_report(rerun, rerun_junit, rerun_ids)
+    if rerun_report is None:
         return MergedRun(
             exit_code=first.exit_code,
-            summary=_summary(first_report.summary, [], rerun is not None),
+            summary=_summary(first_report.summary, []),
             failures=list(first_report.failures),
             flaky=[],
-            output=first.output,
+            output=_output(first.output, rerun, rerun_ids),
             first_junit=first_junit,
             timed_out=first.timed_out,
         )
-    assert rerun is not None
-    rerun_text = rerun.output.decode("utf-8", errors="replace")
-    rerun_report = reporting.build_report(rerun_text, rerun_junit)
     rerun_keys = {test_key(failure[protocol.FAILURE_NAME]) for failure in rerun_report.failures}
-    by_line_key = {
-        test_key(failure[protocol.FAILURE_NAME]): failure
-        for failure in reporting.parse_text(first_text).failures
-    }
+    by_line_key = _failed_line_failures(first_text)
     flaky: list[dict[str, str]] = []
     failures: list[dict[str, str]] = []
     for failure in first_report.failures:
@@ -100,25 +98,58 @@ def merge(
         if key in rerun_keys:
             failures.append(failure)
         else:
-            flaky.append(by_line_key.get(key, failure))
-    output = b"\n".join(
-        (first.output, RERUN_HEADER.format(count=len(flaky)).encode("utf-8"), rerun.output)
-    )
+            flaky.append(by_line_key[key])
     return MergedRun(
         exit_code=0 if not failures else first.exit_code,
-        summary=_summary(first_report.summary, flaky, True),
+        summary=_summary(first_report.summary, flaky),
         failures=failures,
         flaky=flaky,
-        output=output,
+        output=_output(first.output, rerun, rerun_ids),
         first_junit=first_junit,
         timed_out=False,
     )
 
 
-def _summary(base: dict[str, int], flaky: list[dict[str, str]], rerun_happened: bool) -> dict[str, int]:
+def _failed_line_failures(output: str) -> dict[str, dict[str, str]]:
+    by_key: dict[str, dict[str, str]] = {}
+    for line in output.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith(FAILED_PREFIX):
+            continue
+        name, _, excerpt = stripped[len(FAILED_PREFIX) :].partition(" - ")
+        entry = reporting.failure(name, excerpt)
+        by_key.setdefault(test_key(name), entry)
+    return by_key
+
+
+def _usable_rerun_report(
+    rerun: RunResult | None, rerun_junit: bytes | None, rerun_ids: Sequence[str]
+) -> Report | None:
+    if rerun is None or rerun.timed_out or rerun.exit_code not in RERUN_OK_EXIT_CODES:
+        return None
+    text = rerun.output.decode("utf-8", errors="replace")
+    report = reporting.build_report(text, rerun_junit)
+    summary = report.summary
+    counted = summary[protocol.SUMMARY_PASSED] + summary[protocol.SUMMARY_FAILED]
+    if counted != len(rerun_ids):
+        return None
+    if summary[protocol.SUMMARY_ERRORS] or summary[protocol.SUMMARY_SKIPPED]:
+        return None
+    return report
+
+
+def _output(first_output: bytes, rerun: RunResult | None, rerun_ids: Sequence[str]) -> bytes:
+    if not rerun_ids:
+        return first_output
+    parts = [first_output, RERUN_HEADER.format(count=len(rerun_ids)).encode("utf-8")]
+    if rerun is not None:
+        parts.append(rerun.output)
+    return b"\n".join(part for part in parts if part)
+
+
+def _summary(base: dict[str, int], flaky: list[dict[str, str]]) -> dict[str, int]:
     summary = dict(base)
-    if rerun_happened:
-        summary[protocol.SUMMARY_FLAKY] = len(flaky)
+    summary[protocol.SUMMARY_FLAKY] = len(flaky)
     summary[protocol.SUMMARY_PASSED] += len(flaky)
     summary[protocol.SUMMARY_FAILED] = max(0, summary[protocol.SUMMARY_FAILED] - len(flaky))
     return summary
