@@ -66,6 +66,25 @@ async def test_stub_write_does_not_lift_restriction(project, stub):
     assert FIRST in await run(box, "read('src/a.py')")
 
 
+@pytest.mark.parametrize(
+    ("limits", "draft", "target"),
+    [
+        ({"expect_red": True}, f"write('tests/test_draft.py', {ONE_TEST!r})", "новой функции test_ в tests/"),
+        ({}, "write('plans/p.md', 'черновик')", "файла в plans/, tests/"),
+    ],
+)
+async def test_reads_left_is_shown_before_reads_close(project, limits, draft, target):
+    box = toolbox(project, write_prefixes=("plans/", "tests/"), draft_after_reads=4, **limits)
+    read = "read('src/a.py')"
+    assert "[чтени" not in await run(box, read)
+    assert f"[чтений до записи {target} осталось: 2;" in await run(box, read)
+    assert "[чтени" not in await run(box, "x = 1")
+    assert f"[чтения закрыты до записи {target};" in await run(box, f"{read}\n{read}")
+    denied = await run(box, read)
+    assert "Чтение не выполнено" in denied and "[чтени" not in denied
+    assert "[чтени" not in await run(box, f"{draft}\n{read}")
+
+
 async def test_new_test_file_lifts_restriction(project):
     box = box_for_tester(project)
     await run(box, "read('src/a.py')\nread('src/a.py')")
