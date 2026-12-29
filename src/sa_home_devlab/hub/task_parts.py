@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -77,7 +78,7 @@ def compose_task(item: Mapping[str, Any], title: str = "") -> str:
     return "\n\n".join(sections) + "\n"
 
 
-CHECK_PREFIX = "Проверка: "
+CHECK_MARK = re.compile(r"(?<!\w)(?:Проверка|Check): ")
 CHECK_PROFILES = (
     protocol.DEFAULT_PROFILE,
     "executor-code",
@@ -86,13 +87,23 @@ CHECK_PROFILES = (
 CHECK_EXIT_HINT = Phrase("check_exit_hint")
 
 
+def _leading_test_files(listed: str) -> list[str]:
+    files: list[str] = []
+    for word in listed.replace(",", " ").split():
+        file = word.rstrip(".")
+        if file.endswith(".py"):
+            files.append(file)
+        elif files:
+            break
+        if files and word.endswith("."):
+            break
+    return files
+
+
 def check_files_of(bounds: str) -> list[str]:
     for line in bounds.splitlines():
-        if CHECK_PREFIX not in line:
+        mark = CHECK_MARK.search(line)
+        if mark is None or not line[mark.end() :].strip():
             continue
-        rest = line[line.index(CHECK_PREFIX) + len(CHECK_PREFIX) :].strip()
-        if not rest:
-            continue
-        files = [word.rstrip(".") for word in rest.replace(",", " ").split()]
-        return [file for file in files if file.endswith(".py")]
+        return _leading_test_files(line[mark.end() :])
     return []

@@ -37,7 +37,11 @@ from sa_home_devlab.agent.tools_base import (
     TOOL_WRITE_FILE,
     ToolError,
 )
-from tests.unit.support.agent_fakes import ScriptedChatModel, tool_reply
+from tests.unit.support.agent_fakes import (
+    ScriptedChatModel,
+    tool_reply,
+    without_token_count,
+)
 
 GREEN_TEST = (sys.executable, "-c", "import sys; sys.exit(0)")
 RED_TEST = (sys.executable, "-c", "print('boom'); import sys; sys.exit(1)")
@@ -260,7 +264,8 @@ async def test_old_tool_outputs_are_folded(tmp_path):
     )
     command = f"{sys.executable} -c \"print('x'*5000)\""
     runs = [tool_reply(TOOL_RUN_COMMAND, f"r{i}", command=f"{command} {i}") for i in range(4)]
-    model = ScriptedChatModel(*runs, edit("e"), tool_reply(TOOL_FINISH, "f", summary="ok"))
+    script = [*runs, edit("e"), tool_reply(TOOL_FINISH, "f", summary="ok")]
+    model = ScriptedChatModel(*map(without_token_count, script))
     limits = AgentLimits(context_tokens=7000, reply_tokens=500, keep_recent=2)
     loop, _ = make_loop(tmp_path, model, spec=spec, limits=limits)
     result = await loop.run("s", "t")
@@ -280,7 +285,8 @@ async def test_fold_callback_fires_only_when_history_shrinks(tmp_path):
     )
     command = f"{sys.executable} -c \"print('x'*5000)\""
     runs = [tool_reply(TOOL_RUN_COMMAND, f"r{i}", command=f"{command} {i}") for i in range(4)]
-    model = ScriptedChatModel(*runs, edit("e"), tool_reply(TOOL_FINISH, "f", summary="ok"))
+    script = [*runs, edit("e"), tool_reply(TOOL_FINISH, "f", summary="ok")]
+    model = ScriptedChatModel(*map(without_token_count, script))
     limits = AgentLimits(context_tokens=7000, reply_tokens=500, keep_recent=2)
     folds = []
     loop, _ = make_loop(
@@ -303,11 +309,12 @@ async def test_fold_callback_fires_only_when_history_shrinks(tmp_path):
 async def test_large_write_arguments_are_folded(tmp_path):
     big = tool_reply(TOOL_WRITE_FILE, "w", path="src/gen.py", content="x = 1\n" * 800)
     spec = AgentSpec(test_argv=GREEN_TEST, diff_prefixes=("src/",))
-    model = ScriptedChatModel(
+    script = [
         big,
         *[tool_reply(TOOL_RUN_TESTS, f"t{i}", paths=f"t{i}.py") for i in range(6)],
         tool_reply(TOOL_FINISH, "f", summary="ok"),
-    )
+    ]
+    model = ScriptedChatModel(*map(without_token_count, script))
     limits = AgentLimits(context_tokens=4000, reply_tokens=300, keep_recent=1)
     loop, _ = make_loop(tmp_path, model, spec=spec, limits=limits)
     result = await loop.run("s", "t")

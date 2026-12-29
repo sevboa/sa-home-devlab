@@ -33,7 +33,8 @@ PATH_SUFFIXES = frozenset(
 BACKTICKED = re.compile(r"`([^`\s]+)`")
 PATH_SHAPE = re.compile(r"^[\w./\-]+$")
 LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
-ALLOWED_PATHS_MARK = "**Менять можно только**"
+ALLOWED_PATHS_PHRASE = "(?:Менять можно только|Only these may change)"
+ALLOWED_PATHS_MARK = re.compile(rf"\*\*{ALLOWED_PATHS_PHRASE}:?\*\*:?")
 STEPS_HEADING = re.compile(r"^#{1,6}\s*(?:шаги|steps)\b", re.IGNORECASE)
 ANY_HEADING = re.compile(r"^#{1,6}\s")
 STEP_LINE = re.compile(r"^\s*(\d+)[.)]\s+(\S.*)$")
@@ -79,24 +80,17 @@ def render_plan(steps: Iterable[tuple[int, str]], closed: Collection[int]) -> st
 def task_paths(task: str) -> tuple[str, ...]:
     paths: dict[str, None] = {}
     for line in task.splitlines():
-        mark_pos = _find_mark_outside_backticks(line)
-        if mark_pos < 0:
-            continue
-        for token in BACKTICKED.finditer(line[mark_pos + len(ALLOWED_PATHS_MARK) :]):
+        listed = _after_mark_outside_backticks(line)
+        for token in BACKTICKED.finditer(listed):
             paths.setdefault(LINE_SUFFIX.sub("", token.group(1)), None)
     return tuple(paths)
 
 
-def _find_mark_outside_backticks(line: str) -> int:
-    pos = 0
-    while True:
-        pos = line.find(ALLOWED_PATHS_MARK, pos)
-        if pos < 0:
-            return -1
-        before = line[:pos]
-        if before.count("`") % 2 == 0:
-            return pos
-        pos += 1
+def _after_mark_outside_backticks(line: str) -> str:
+    for mark in ALLOWED_PATHS_MARK.finditer(line):
+        if line.count("`", 0, mark.start()) % 2 == 0:
+            return line[mark.end() :]
+    return ""
 
 
 def mentioned_paths(task: str) -> list[str]:

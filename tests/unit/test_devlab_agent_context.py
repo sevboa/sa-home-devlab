@@ -251,22 +251,22 @@ def with_reasoning(messages: list[dict], size: int) -> list[dict]:
     return messages
 
 
-def test_old_reasoning_folds_before_tool_outputs():
-    messages = with_reasoning(dialog(8, output=100), 3000)
-    fold_old_results(messages, 6000, 2)
-    assistants = [m for m in messages if m["role"] == "assistant"]
-    assert REASONING_FIELD not in assistants[0]
-    assert all(REASONING_FIELD in m for m in assistants[-2:])
-    assert not any(
-        m["content"].startswith(FOLDED_OUTPUT_PREFIX) for m in messages if m["role"] == "tool"
-    )
-    assert_valid(messages)
-
-
-def test_last_unit_reasoning_is_dropped_when_it_alone_overflows():
+def test_reasoning_alone_never_folds_history():
     messages = with_reasoning(dialog(2, output=100), 30000)
+    before = snapshot(messages)
     assert fold_old_results(messages, 3000, 4) <= 3000
-    assert REASONING_FIELD not in messages[-2]
+    assert messages == before
+
+
+def test_crowded_request_folds_old_steps_even_when_the_estimate_fits():
+    messages = with_reasoning(dialog(8, output=3000), 3000)
+    fold_old_results(messages, 100000, 2, crowded=True)
+    assistants = [m for m in messages if m["role"] == "assistant"]
+    tools = [m["content"] for m in messages if m["role"] == "tool"]
+    assert REASONING_FIELD not in assistants[0]
+    assert REASONING_FIELD in assistants[-1]
+    assert tools[0].startswith(FOLDED_OUTPUT_PREFIX)
+    assert tools[-2:] == ["x" * 3000] * 2
     assert_valid(messages)
 
 

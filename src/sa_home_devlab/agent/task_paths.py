@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from sa_home_devlab.agent.markup import ALLOWED_PATHS_MARK, ALLOWED_PATHS_PHRASE
+
 
 def _extract_paths(text: str) -> set[str]:
     paths = set()
@@ -34,7 +36,7 @@ def free_read_paths(task_text: str) -> set[str]:
 
 
 def draft_path(task_text: str, write_prefixes: tuple[str, ...]) -> str | None:
-    pattern = r'\*\*Менять можно только\*\*\s*(.*?)(?=\n\n|\n##|$)'
+    pattern = rf"{ALLOWED_PATHS_MARK.pattern}\s*(.*?)(?=\n\n|\n##|$)"
     match = re.search(pattern, task_text, re.DOTALL)
     if match:
         content = match.group(1)
@@ -44,7 +46,7 @@ def draft_path(task_text: str, write_prefixes: tuple[str, ...]) -> str | None:
                 if path.startswith(prefix):
                     return path
 
-    pattern = r"## Менять можно только\n(.*?)(?=\n##|$)"
+    pattern = rf"## {ALLOWED_PATHS_PHRASE}\n(.*?)(?=\n##|$)"
     match = re.search(pattern, task_text, re.DOTALL)
     if match:
         content = match.group(1)

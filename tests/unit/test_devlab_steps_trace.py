@@ -94,5 +94,5 @@ async def test_fold_still_drops_old_reasoning_from_history():
             }
         )
         messages.append({"role": "tool", "tool_call_id": f"c{index}", "content": "x" * 100})
-    fold_old_results(messages, 3000, 4)
+    fold_old_results(messages, 3000, 1, crowded=True)
     assert REASONING_FIELD not in messages[2]

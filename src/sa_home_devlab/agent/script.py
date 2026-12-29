@@ -73,6 +73,27 @@ SCRIPT_API: tuple[tuple[str, str, str], ...] = (
         "несколько — строка «уточни: несколько определений», ни одного — «не найдено: name»"),
     ),
     (
+        "source",
+        "def source(name: str) -> str: ...",
+        ("код одной функции, метода или класса по имени: первая строка «путь:начало-конец», дальше "
+        "точный текст с декораторами; несколько определений — те же строки, что у definition(), "
+        "тогда передай имя с классом или модулем"),
+    ),
+    (
+        "replace_source",
+        "def replace_source(name: str, new: str) -> None: ...",
+        ("заменить функцию, метод или класс целиком, вместе с декораторами, на new; старый текст не "
+        "нужен; new можно писать без отступа и из нескольких определений; имени нет или оно не "
+        "одно, код не разбирается, закрытый путь, новые комментарии или докстринги в .py под src/ "
+        "и tests/ — EditError, файл не меняется"),
+    ),
+    (
+        "outline",
+        "def outline(path: str) -> list[str]: ...",
+        ("оглавление файла .py: строки «начало-конец: полное имя» для каждого класса, функции и "
+        "метода; дешевле, чем read() большого файла"),
+    ),
+    (
         "callers",
         "def callers(name: str) -> list[str]: ...",
         ("места вызова name по рабочему дереву на момент вызова: строки «путь:строка: имя "
@@ -955,6 +976,88 @@ def definition(name):
     if len(found) > 1:
         capped.append("уточни: несколько определений")
     return capped
+
+
+def _found_definitions(name):
+    return [
+        (relative, graph, node)
+        for relative, graph in _code_graph()
+        for qualified, node in graph["definitions"].items()
+        if _same_name(qualified, name)
+    ]
+
+
+def _definition_span(node):
+    decorated_from = [decorator.lineno for decorator in node.decorator_list]
+    return min([node.lineno, *decorated_from]), node.end_lineno
+
+
+_SOURCE_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
+
+
+def source(name):
+    found = _found_definitions(name)
+    if len(found) != 1:
+        return "\n".join(definition(name))
+    relative, graph, node = found[0]
+    start, end = _definition_span(node)
+    text = "".join(_SOURCE_LINE.findall(graph["source"])[start - 1 : end])
+    return f"{relative}:{start}-{end}\n{text.rstrip(chr(10) + chr(13))}"
+
+
+def _lines_inside_strings(tree):
+    return {
+        number
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Constant, ast.JoinedStr)) and node.end_lineno > node.lineno
+        for number in range(node.lineno + 1, node.end_lineno + 1)
+    }
+
+
+def _with_indent(new, indent):
+    if not indent or new[:1].isspace():
+        return new
+    try:
+        kept = _lines_inside_strings(ast.parse(new))
+    except (SyntaxError, ValueError):
+        kept = frozenset()
+    return "".join(
+        line if number in kept or not line.strip() else indent + line
+        for number, line in enumerate(_SOURCE_LINE.findall(new), 1)
+    )
+
+
+def replace_source(name, new):
+    if not isinstance(new, str) or not new.strip():
+        raise EditError("new должен быть непустой строкой с кодом")
+    found = _found_definitions(name)
+    if len(found) != 1:
+        raise EditError("\n".join([*definition(name), "правка не применена"]))
+    relative = _writable(found[0][0])
+    before = found[0][1]["source"]
+    start, end = _definition_span(found[0][2])
+    lines = _SOURCE_LINE.findall(before)
+    old_first, old_last = lines[start - 1], lines[end - 1]
+    indent = old_first[: len(old_first) - len(old_first.lstrip())]
+    ending = old_last[len(old_last.rstrip("\r\n")) :]
+    body = _with_indent(new.strip("\r\n"), indent) + ending
+    after = "".join([*lines[: start - 1], body, *lines[end:]])
+    try:
+        ast.parse(after)
+    except (SyntaxError, ValueError) as error:
+        raise EditError(f"{relative} после замены не разбирается: {error}; правка не применена") from None
+    _check_comments(relative, before, after)
+    _store(relative, after.encode())
+
+
+def outline(path):
+    relative = _relative(path)
+    try:
+        graph = _file_graph(relative, _text(relative))
+    except (SyntaxError, ValueError) as error:
+        raise EditError(f"{relative} не разбирается как Python: {error}") from None
+    spans = [(*_definition_span(node), name) for name, node in graph["definitions"].items()]
+    return _cap_graph([f"{start}-{end}: {name}" for start, end, name in sorted(spans)])
 
 
 CALLERS_INCOMPLETE = (

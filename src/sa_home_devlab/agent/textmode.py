@@ -18,7 +18,7 @@ NO_CODE_TEXT = (
 )
 OPEN_FENCE = re.compile(r"^```(?:python|py)?[ \t]*\r?\n", re.M)
 INLINE_OPEN_FENCE = re.compile(r"```(?:python|py)?[ \t]*\r?\n")
-CLOSE_FENCE = re.compile(r"^```[ \t]*(?:\r?\n|\Z)", re.M)
+CLOSE_FENCE = re.compile(r"^```[ \t]*(?:\r?\n|\Z|(?P<call_tail>(?=<tool_call>|<function=)))", re.M)
 CODE_BLOCK = re.compile(r"^```(?:python|py)?[ \t]*\r?\n(.*?)^```[ \t]*(?:\r?\n|\Z)", re.S | re.M)
 OPEN_BLOCK = re.compile(r"^```(?:python|py)?[ \t]*\r?\n(.*)\Z", re.S | re.M)
 INLINE_OPEN_BLOCK = re.compile(r"```(?:python|py)?[ \t]*\r?\n(.*)\Z", re.S)
@@ -30,6 +30,9 @@ TOOL_CALL_RE = re.compile(
     r"((?:\s*<parameter=(\w+)>.*?</parameter>)*)"
     rf"\s*</function>\s*{re.escape(CLOSE)}",
     re.S,
+)
+FUNCTION_EXPRESSION = re.compile(
+    r"<function=(.*?)(?=<function=|</?tool_call>|</function>|</parameter>|^```|\Z)", re.S | re.M
 )
 PARAM_RE = re.compile(r"<parameter=(\w+)>(.*?)</parameter>", re.S)
 
@@ -105,6 +108,8 @@ def _extract_blocks(
                     candidate = extended
                     break
         blocks.append((line_start, True, candidate))
+        if chosen.group("call_tail") is not None:
+            break
         pos = chosen.end()
     return blocks
 
@@ -126,7 +131,7 @@ def reply_code(content: str) -> str | None:
 def _parse_tool_calls(content: str) -> str | None:
     matches = TOOL_CALL_RE.findall(content)
     if not matches:
-        return None
+        return _parse_call_expressions(content)
     lines = []
     for match in matches:
         func_name = match[0]
@@ -143,6 +148,28 @@ def _parse_tool_calls(content: str) -> str | None:
                 args.append(f"{key}={value!r}")
         lines.append(f"print({func_name}({', '.join(args)}))")
     return '\n'.join(lines)
+
+
+def _is_plain_call(expression: str) -> bool:
+    try:
+        node: ast.AST = ast.parse(expression, mode="eval").body
+    except (SyntaxError, ValueError):
+        return False
+    while isinstance(node, (ast.Subscript, ast.Attribute)):
+        node = node.value
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+
+
+def _parse_call_expressions(content: str) -> str | None:
+    expressions = [
+        found.strip().removesuffix(">").rstrip() for found in FUNCTION_EXPRESSION.findall(content)
+    ]
+    if not expressions or not all(map(_is_plain_call, expressions)):
+        return None
+    return "\n".join(
+        expression if expression.startswith("print(") else f"print({expression})"
+        for expression in expressions
+    )
 
 
 def text_reply(reply: ModelReply, step: int) -> ModelReply:
