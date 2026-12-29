@@ -143,12 +143,19 @@ class Finisher:
         await self._close_open_steps(summary.strip())
         flaky_tests = self._guard.flaky
         flaky_line = FLAKY_PASSED.format(tests=", ".join(flaky_tests)) if flaky_tests else ""
-        final = summary.strip() + red_tests_block(self._guard.red_tests) + flaky_line
+        reply_break = "\n" if flaky_line else ""
+        summary_break = "\n\n" if flaky_line else ""
+        final = (
+            summary.strip()
+            + red_tests_block(self._guard.red_tests)
+            + summary_break
+            + flaky_line
+        )
         excused = ", ".join(self._guard.excused)
         if not excused:
-            return FINISH_ACCEPTED + flaky_line, final
+            return FINISH_ACCEPTED + reply_break + flaky_line, final
         return (
-            FINISH_ACCEPTED_BASE_RED.format(tests=excused) + flaky_line,
+            FINISH_ACCEPTED_BASE_RED.format(tests=excused) + reply_break + flaky_line,
             final + BASE_RED_SUMMARY.format(tests=excused),
         )
 
