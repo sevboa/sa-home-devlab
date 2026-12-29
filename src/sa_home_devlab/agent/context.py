@@ -31,6 +31,12 @@ DROPPED_STEPS_PATTERN = re.compile(r"\n\n\[свёрнуто (\d+) шагов\]$"
 MARKER_RESERVE_CHARS = 60
 SEPARATOR_CHARS = 2
 FOLD_TARGET_SHARE = 0.6
+TASK_CODE_BLOCK = "<task_code>\n{text}\n</task_code>"
+TASK_CODE_PATTERN = re.compile(r"\n\n<task_code>\n.*?\n</task_code>", re.S)
+FOLDED_TASK_CODE_PREFIX = "[код, названный в задаче, свёрнут"
+FOLDED_TASK_CODE = (
+    FOLDED_TASK_CODE_PREFIX + ": {size} симв.; текущий текст файлов даёт чтение]"
+)
 
 
 def estimate_tokens(value: Any) -> int:
@@ -112,6 +118,23 @@ def _old_boundary(messages: list[dict[str, Any]], keep_recent: int) -> int:
     boundary = tool_indexes[-keep_recent] if keep_recent else len(messages)
     last_call = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=0)
     return min(boundary, max(last_call, PINNED_MESSAGES))
+
+
+def task_code_block(text: str) -> str:
+    return TASK_CODE_BLOCK.format(text=text)
+
+
+def _fold_task_code(window: _Window) -> bool:
+    task = window.messages[1]
+    found = TASK_CODE_PATTERN.search(task["content"])
+    if found is None or FOLDED_TASK_CODE_PREFIX in found.group():
+        return False
+    folded = "\n\n" + task_code_block(FOLDED_TASK_CODE.format(size=len(found.group())))
+    if len(folded) >= len(found.group()):
+        return False
+    task["content"] = task["content"][: found.start()] + folded + task["content"][found.end() :]
+    window.touch(1)
+    return window.fits()
 
 
 def _drop_reasoning(message: dict[str, Any]) -> bool:
@@ -326,6 +349,8 @@ def fold_old_results(
     boundary = _old_boundary(messages, keep_recent)
     folded_from = min(budget_tokens, window.tokens())
     window.limit = max(1, int(folded_from * FOLD_TARGET_SHARE))
+    if _fold_task_code(window):
+        return window.tokens()
     for stage in (_fold_reasoning, _fold_tool_outputs, _fold_arguments, _fold_replies):
         if stage(window, boundary):
             return window.tokens()
@@ -344,7 +369,7 @@ def fold_old_results(
 
 def task_text(messages: list[dict[str, Any]]) -> str:
     task = DROPPED_STEPS_PATTERN.sub("", str(messages[1].get("content") or ""))
-    return NOTES_BLOCK_PATTERN.sub("", task)
+    return TASK_CODE_PATTERN.sub("", NOTES_BLOCK_PATTERN.sub("", task), count=1)
 
 
 def pinned_report(messages: list[dict[str, Any]]) -> str:

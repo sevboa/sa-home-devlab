@@ -82,6 +82,10 @@ def code_mode_setting(commands: Sequence[str], today: date, lang: str = RU) -> s
     return _setting(f"code/{folder}/setting", commands, today, folder)
 
 
+def prompt_language(code_mode: bool, lang: str, style: str) -> str:
+    return EN if code_mode and (lang == EN or style == STYLE_CB_V5) else RU
+
+
 def build_system(
     rules: Sequence[tuple[str, str]],
     commands: Sequence[str] = (),
@@ -98,7 +102,7 @@ def build_system(
 ) -> str:
     if style == STYLE_CB_V5:
         lang = EN
-    english = code_mode and lang == EN
+    english = prompt_language(code_mode, lang, style) == EN
     if code_mode and intro is not None:
         parts = [intro]
     else:
@@ -129,6 +133,7 @@ def build_task(
     steps: Sequence[str] = (),
     remarks: str = "",
     review_diff: str = "",
+    task_code: str = "",
 ) -> str:
     parts = [task]
     if steps:
@@ -142,6 +147,8 @@ def build_task(
         if len(changed) > CONTINUATION_LIMIT:
             shown.append(f"- ... и ещё {len(changed) - CONTINUATION_LIMIT}")
         parts += [CONTINUATION_TITLE, "\n".join(shown)]
+    if task_code:
+        parts.append(task_code)
     return "\n\n".join(parts)
 
 

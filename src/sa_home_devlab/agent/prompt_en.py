@@ -41,7 +41,7 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         "glob",
         "def glob(pattern: str) -> list[str]: ...",
         ("paths of project files matching a pattern from the root: * within a directory, ** across "
-        "directories, ? one character; glob(\"src/**/*.py\")"),
+        "directories, ? one character; glob(\"**/*.py\")"),
     ),
     (
         "read",
@@ -65,7 +65,8 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         'def grep(pattern: str, prefix: str = "", context: int = 0) -> list[str]: ...',
         ("Python regular expression over the lines of files whose path starts with prefix; "
         "returns a list of strings \"path:n:line\" (context \"path-n-line\"), at most 200; "
-        "there is no shell, so slice in Python: grep(...)[:40], not | head"),
+        "when pattern is the name of a project function, method or class, its code and callers "
+        "are printed separately; there is no shell, so slice in Python: grep(...)[:40], not | head"),
     ),
     (
         "definition",
@@ -75,10 +76,11 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "source",
-        "def source(name: str) -> str: ...",
+        "def source(name: str, full: bool = False) -> str: ...",
         ("code of one function, method or class by name: first line \"path:start-end\", then its exact "
-        "text with decorators; several definitions - the same lines as definition(), pass the name "
-        "with its class or module"),
+        "text with decorators; a big class - its fields and a list of methods, one method - "
+        "source(\"Class.method\"), all the code - full=True; several definitions - the same lines "
+        "as definition(), pass the name with its class or module"),
     ),
     (
         "replace_source",
@@ -86,13 +88,13 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         ("replace the whole function, method or class, decorators included, with new; no old text "
         "needed; new may be written without indentation and may hold several definitions; a missing or "
         "ambiguous name, code that does not parse, a closed path, new comments or docstrings in .py "
-        "under src/ and tests/ - EditError, the file is not changed"),
+        "code - EditError, the file is not changed"),
     ),
     (
         "outline",
         "def outline(path: str) -> list[str]: ...",
-        ("contents of a .py file: lines \"start-end: qualified name\" for every class, function and "
-        "method; cheaper than read() of a large file"),
+        ("contents of a .py file: lines \"start-end: name(parameters)\" for every class, function and "
+        "method, nested ones indented; cheaper than read() of a large file"),
     ),
     (
         "callers",
@@ -127,13 +129,13 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         "def edit(path: str, old: str, new: str) -> None: ...",
         ("replace the single occurrence of old with new in the file at once; 0 or more than 1 "
         "occurrences (the text lists match line numbers), a closed path, or new comments or "
-        "docstrings in .py under src/ and tests/ - EditError, the edit is not applied"),
+        "docstrings in .py code - EditError, the edit is not applied"),
     ),
     (
         "write",
         "def write(path: str, content: str) -> None: ...",
         ("create or overwrite a file at once; a closed path or new comments or docstrings in .py "
-        "under src/ and tests/ - EditError, the edit is not applied"),
+        "code - EditError, the edit is not applied"),
     ),
     (
         "run",
@@ -206,7 +208,7 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         ("outcome of run()/run_tests(): code: int, output: str (output tail), ok: bool (code == "
         "0); print(r) prints \"[код N]\" and the output; run_tests() appends lines "
         "\"комментарии запрещены: path:line ...\" and sets ok=False if changed .py files under "
-        "src/ and tests/ contain comments or docstrings"),
+        "code contain comments or docstrings"),
     ),
     (
         "StepRejected",
@@ -243,7 +245,7 @@ _API_V5_WRITE = (
         "write",
         "def write(path: str, content: str) -> None: ...",
         ("create a new file at once; edits of an existing file go through edit(path, old, new); a "
-        "closed path or new comments or docstrings in .py under src/ and tests/ - EditError, the "
+        "closed path or new comments or docstrings in .py code - EditError, the "
         "edit is not applied"),
     ),
 )
@@ -261,7 +263,7 @@ _API_V5_TODO = (
 SCRIPT_RUN_TESTS_RED_ABOUT_EN = (
     "pytest over a list of test paths (path::test_name works); returns Result; if a test that "
     "existed before the task edits fails, output gets the line \"упал тест, существовавший до "
-    "правок задания; у профиля тестера запись открыта только в tests/\""
+    "правок задания; у профиля тестера запись открыта только в тестах\""
 )
 
 

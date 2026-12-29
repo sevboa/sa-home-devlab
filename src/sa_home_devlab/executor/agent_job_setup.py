@@ -5,7 +5,7 @@ import hashlib
 import logging
 import shutil
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from sa_home_node.content import ContentError
 
@@ -27,6 +27,7 @@ from sa_home_devlab.executor.agent_state import (
     JobRun,
 )
 from sa_home_devlab.executor.mirror import ProjectMirror, check_project_name, remote_url
+from sa_home_devlab.executor.prompt_parts import PromptIncludeLoop, read_with_parts
 from sa_home_devlab.executor.routing import Catalog, CatalogEntry, ModelPassport, resolve_passport
 from sa_home_devlab.executor.spec import ProjectSpec, read_external_rule
 from sa_home_devlab.wire import Job
@@ -73,8 +74,8 @@ def read_profile_file(name: str, label: str, configured: str) -> str | None:
         return None
     path = Path(configured).expanduser()
     try:
-        return path.read_text().strip()
-    except (OSError, UnicodeDecodeError) as exc:
+        return read_with_parts(path)
+    except (OSError, UnicodeDecodeError, PromptIncludeLoop) as exc:
         raise ModelUnavailable(f"профиль {name}: {label} {path} не читается: {exc}") from None
 
 
@@ -244,21 +245,32 @@ async def prepare_review_diff(
     return rel
 
 
+def _rule_names(name: str, family: str) -> list[str]:
+    rule = PurePosixPath(name)
+    own = [str(rule.with_name(f"{rule.stem}.{family}{rule.suffix}"))] if family else []
+    return [*own, name]
+
+
 async def read_rules(
     run: JobRun,
     project: ProjectSpec,
     base: str,
     external: Path | None,
     specs_dir: Path | None,
+    family: str = "",
 ) -> list[tuple[str, str]]:
-    rules = []
-    for name in project.agent.rules:
+    async def read(name: str) -> bytes | None:
         if external is None or specs_dir is None:
-            data = await run.mirror.read_file(base, name)
-        else:
-            data = read_external_rule(specs_dir, name)
-        if data is not None:
-            text = data.decode("utf-8", errors="replace")
-            log.info("Файл правил %s: %d симв.", name, len(text))
-            rules.append((name, text))
+            return await run.mirror.read_file(base, name)
+        return read_external_rule(specs_dir, name)
+
+    rules = []
+    for configured in project.agent.rules:
+        for name in _rule_names(configured, family):
+            data = await read(name)
+            if data is not None:
+                text = data.decode("utf-8", errors="replace")
+                log.info("Файл правил %s: %d симв.", name, len(text))
+                rules.append((configured, text))
+                break
     return rules

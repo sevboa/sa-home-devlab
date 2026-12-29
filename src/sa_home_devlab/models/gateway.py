@@ -101,6 +101,8 @@ class Gateway:
                 entry[protocol.MODEL_LOADED] = loaded
             if spec.prompt_set != protocol.DEFAULT_PROMPT_SET:
                 entry[protocol.MODEL_PROMPT_SET] = spec.prompt_set
+            if spec.family:
+                entry[protocol.MODEL_FAMILY] = spec.family
             if spec.include_setting:
                 entry[protocol.MODEL_INCLUDE_SETTING] = True
             if spec.use_prompt_style:

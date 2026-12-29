@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sa_home_devlab.hub.task_parts import requirements_text
+from sa_home_devlab.hub.task_parts import check_files_of, requirements_text, sources_of
+
+__all__ = ["ARCHITECT_HEADER", "architect_section", "check_files_of", "sources_of"]
 
 TEMPLATE_PATH = Path(__file__).parent / "hub" / "resources" / "task-template.md"
 ARCHITECT_HEADER = "## Требования к задаче разработчика (шаблон task.md)"
