@@ -583,6 +583,7 @@ async def test_agent_worker_execute_selects_adapter_and_format_hint(
         start=AsyncMock(),
         aclose=AsyncMock(),
         changed_paths=AsyncMock(return_value=[]),
+        list_files=AsyncMock(return_value=[]),
     )
     fake_repo = SimpleNamespace(
         base="main",

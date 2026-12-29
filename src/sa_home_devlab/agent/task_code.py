@@ -7,12 +7,12 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from sa_home_devlab import task_template
 from sa_home_devlab.agent.context import CHARS_PER_TOKEN, task_code_block
 from sa_home_devlab.agent.paths import matches
 from sa_home_devlab.agent.sandbox import Sandbox, SandboxPathError
 from sa_home_devlab.agent.tools_base import TOOL_READ_FILE
 from sa_home_devlab.agent.tools_fs import GREP_MAX_FILE_BYTES
-from sa_home_devlab.hub.task_parts import check_files_of, sources_of
 
 SECTION_CHARS = 24_000
 SECTION_WINDOW_SHARE = 0.2
@@ -260,7 +260,7 @@ async def _whole_files(
 
 
 async def _excerpts(task: str, files: ProjectFiles) -> list[Excerpt]:
-    sources = [item.path for item in _named_paths(sources_of(task))]
+    sources = [item.path for item in _named_paths(task_template.sources_of(task))]
     documents = [path for path in sources if path.endswith(DOCUMENT_SUFFIX)]
     definitions, explained = await _named_definitions(task, files)
     modules = [
@@ -268,7 +268,7 @@ async def _excerpts(task: str, files: ProjectFiles) -> list[Excerpt]:
     ]
     return [
         *await _whole_files(documents, files, SECTION_CHARS),
-        *await _whole_files(check_files_of(task), files, SECTION_CHARS),
+        *await _whole_files(task_template.check_files_of(task), files, SECTION_CHARS),
         *definitions,
         *await _whole_files(modules, files, SHORT_FILE_CHARS),
     ]

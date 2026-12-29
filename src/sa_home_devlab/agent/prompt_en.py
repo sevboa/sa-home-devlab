@@ -88,7 +88,7 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         ("replace the whole function, method or class, decorators included, with new; no old text "
         "needed; new may be written without indentation and may hold several definitions; a missing or "
         "ambiguous name, code that does not parse, a closed path, new comments or docstrings in .py "
-        "code and tests - EditError, the file is not changed"),
+        "code - EditError, the file is not changed"),
     ),
     (
         "outline",
@@ -129,13 +129,13 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         "def edit(path: str, old: str, new: str) -> None: ...",
         ("replace the single occurrence of old with new in the file at once; 0 or more than 1 "
         "occurrences (the text lists match line numbers), a closed path, or new comments or "
-        "docstrings in .py code and tests - EditError, the edit is not applied"),
+        "docstrings in .py code - EditError, the edit is not applied"),
     ),
     (
         "write",
         "def write(path: str, content: str) -> None: ...",
         ("create or overwrite a file at once; a closed path or new comments or docstrings in .py "
-        "code and tests - EditError, the edit is not applied"),
+        "code - EditError, the edit is not applied"),
     ),
     (
         "run",
@@ -208,7 +208,7 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         ("outcome of run()/run_tests(): code: int, output: str (output tail), ok: bool (code == "
         "0); print(r) prints \"[код N]\" and the output; run_tests() appends lines "
         "\"комментарии запрещены: path:line ...\" and sets ok=False if changed .py files under "
-        "code and tests contain comments or docstrings"),
+        "code contain comments or docstrings"),
     ),
     (
         "StepRejected",
@@ -245,7 +245,7 @@ _API_V5_WRITE = (
         "write",
         "def write(path: str, content: str) -> None: ...",
         ("create a new file at once; edits of an existing file go through edit(path, old, new); a "
-        "closed path or new comments or docstrings in .py code and tests - EditError, the "
+        "closed path or new comments or docstrings in .py code - EditError, the "
         "edit is not applied"),
     ),
 )
