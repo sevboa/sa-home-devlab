@@ -41,7 +41,6 @@ TY_CONCISE_RE = re.compile(
     r"(?P<severity>error|warning)\[(?P<rule>[^\]]+)\]\s+(?P<message>.+)$"
 )
 TY_DIAG_EXIT_CODES = frozenset({0, 1})
-BASE_RED_NOTE = "красные на базе, не блокируют: {tests}"
 PhaseListener = Callable[[bool], None]
 PLANS_DIR = "plans/"
 PLAN_SUFFIX = ".json"
@@ -184,6 +183,7 @@ class FinishGuard:
         self._on_phase = on_phase
         self._base_red: set[str] = set()
         self._excused: list[str] = []
+        self._flaky: list[str] = []
         self._red: list[str] = []
 
     @property
@@ -193,6 +193,10 @@ class FinishGuard:
     @property
     def excused(self) -> list[str]:
         return list(self._excused)
+
+    @property
+    def flaky(self) -> list[str]:
+        return list(self._flaky)
 
     @property
     def red_tests(self) -> list[str]:
@@ -285,6 +289,7 @@ class FinishGuard:
         spec = self._spec
         failures: list[str] = []
         self._excused = []
+        self._flaky = []
         self._red = []
         if self._on_phase is not None:
             self._on_phase(True)
@@ -392,6 +397,7 @@ class FinishGuard:
                 else:
                     mine.append(test_id)
 
+        self._flaky = flaky
         if mine:
             self._excused = []
         else:
