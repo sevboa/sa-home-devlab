@@ -75,7 +75,7 @@ async def test_status_without_near_limit_below_threshold(client, store, alice, c
     job_id = await start_agent(client, alice, store)
     await note_live(store, job_id, clock, segment_steps=41, max_steps=60)
     view = await status_of(client, alice, store, job_id)
-    assert protocol.FIELD_NEAR_LIMIT not in view
+    assert "near_limit" not in view
 
 
 @pytest.mark.parametrize(
@@ -88,7 +88,7 @@ async def test_no_near_limit_without_usable_limit(client, store, alice, clock, l
     job_id = await start_agent(client, alice, store)
     await note_live(store, job_id, clock, **limits)
     view = await status_of(client, alice, store, job_id)
-    assert protocol.FIELD_NEAR_LIMIT not in view
+    assert "near_limit" not in view
 
 
 @pytest.mark.parametrize("crane", [True, False], ids=["crane", "plain_question"])
@@ -132,7 +132,7 @@ async def test_segment_limit_fields_do_not_break_unchanged(client, store, alice,
     second = await call(client, alice, protocol.TOOL_STATUS, id=job_id)
     assert second[protocol.FIELD_UNCHANGED] is True
     await note_live(store, job_id, clock, **STEPS_LIMIT, **TOKENS_LIMIT)
-    third = await call(client, alice, protocol.TOOL_STATUS, id=job_id)
+    _, third = await call(client, alice, protocol.TOOL_STATUS, id=job_id)
     assert third["near_limit"] == ["steps", "tokens"]
     assert third[protocol.FIELD_UNCHANGED] is False
 
@@ -175,7 +175,7 @@ async def test_chat_subscriber_receives_limit_warning(tmp_path):
     await chat_store.queue.projects.add(PROJECT)
     try:
         job = await running_job(chat_store.queue)
-        await chat_store.queue.watches.watch("chat1", [job.id])
+        await chat_store.watches.watch("chat1", [job.id])
         chat_store.queue.events.attach_chat_sender(sender)
         await chat_store.queue.observation.note_live({job.id: dict(STEPS_LIMIT)})
         await chat_store.queue.observation.note_live({job.id: dict(TOKENS_LIMIT)})
@@ -230,7 +230,7 @@ def limit_view(near_limit: list[str], **fields) -> dict:
 
 STEPS_VIEW = limit_view(["steps"], segment_steps=42, max_steps=60)
 BOTH_VIEW = limit_view(["steps", "tokens"], segment_steps=42, max_steps=60, **TOKENS_LIMIT)
-WORKING_VIEW = limit_view([])
+WORKING_VIEW = {"status": protocol.STATUS_RUNNING, "activity": "working"}
 
 
 def test_wait_reports_limit_event_when_resource_appears(capsys, token_file):
@@ -289,4 +289,116 @@ def test_wait_limit_from_first_round_goes_to_stderr_once(capsys, token_file):
     captured = capsys.readouterr()
     assert code == 124
     assert wait_lines(captured) == [{"id": "abc123", "status": protocol.STATUS_RUNNING}]
+    assert captured.err.count('"event": "limit"') == 1
+
+
+async def test_segment_steps_growth_keeps_near_limit_and_unchanged(client, store, alice, clock):
+    await register(client, store, alice)
+    job_id = await start_agent(client, alice, store)
+    await note_live(store, job_id, clock, segment_steps=42, max_steps=60)
+    first = await status_of(client, alice, store, job_id)
+    assert first["near_limit"] == ["steps"]
+    await note_live(store, job_id, clock, segment_steps=43, max_steps=60)
+    second = await status_of(client, alice, store, job_id)
+    assert second["near_limit"] == ["steps"]
+    assert second[protocol.FIELD_UNCHANGED] is True
+
+
+@pytest.mark.parametrize(
+    ("steps_sequence", "expected_warnings"),
+    [((42,), 1), ((50, 3, 42), 2), ((50, 45), 2)],
+    ids=["single_crossing", "new_segment_then_crossing", "extended_limit_crossing_again"],
+)
+async def test_limit_warning_count_for_steps_series(emitter_store, steps_sequence, expected_warnings):
+    hub_store, emitter = emitter_store
+    job = await running_job(hub_store.queue)
+    for steps in steps_sequence:
+        await hub_store.queue.observation.note_live(
+            {job.id: {"segment_steps": steps, "max_steps": 60}}
+        )
+    warnings = [e for e in emitter.events if e[1].get("kind") == "limit_warning"]
+    assert len(warnings) == expected_warnings
+
+
+async def test_tokens_warning_recalc_when_limit_extended(emitter_store):
+    hub_store, emitter = emitter_store
+    job = await running_job(hub_store.queue)
+    await hub_store.queue.observation.note_live(
+        {job.id: {"segment_tokens": 700000, "max_tokens": 1000000}}
+    )
+    await hub_store.queue.observation.note_live(
+        {job.id: {"segment_tokens": 700000, "max_tokens": 2000000}}
+    )
+    await hub_store.queue.observation.note_live(
+        {job.id: {"segment_tokens": 1400000, "max_tokens": 2000000}}
+    )
+    warnings = [e for e in emitter.events if e[1].get("kind") == "limit_warning"]
+    assert len(warnings) == 2
+
+
+async def test_hub_restart_does_not_repeat_warning(tmp_path):
+    first_store = HubStore(tmp_path, emitter=RecordingEmitter())
+    await first_store.open()
+    await first_store.queue.projects.add(PROJECT)
+    try:
+        job = await running_job(first_store.queue)
+        await first_store.queue.observation.note_live({job.id: dict(STEPS_LIMIT)})
+    finally:
+        await first_store.close()
+    second_emitter = RecordingEmitter()
+    second_store = HubStore(tmp_path, emitter=second_emitter)
+    await second_store.open()
+    try:
+        await second_store.queue.observation.note_live({job.id: dict(STEPS_LIMIT)})
+        warnings = [e for e in second_emitter.events if e[1].get("kind") == "limit_warning"]
+    finally:
+        await second_store.close()
+    assert warnings == []
+
+
+async def test_inbox_limit_warning_payload(client, store, alice, clock):
+    await register(client, store, alice)
+    job_id = await start_agent(client, alice, store)
+    await note_live(store, job_id, clock, **STEPS_LIMIT)
+    _, inbox = await call(client, alice, protocol.TOOL_INBOX)
+    [warning] = [message for message in inbox["messages"] if message["kind"] == "limit_warning"]
+    assert warning["payload"] == {"resource": "steps", "used": 42, "max": 60}
+
+
+@pytest.mark.parametrize(
+    ("message", "expected_status"),
+    [
+        (protocol.MSG_QUESTION, protocol.STATUS_WAITING_OWNER),
+        (protocol.MSG_DONE, protocol.STATUS_DONE),
+    ],
+    ids=["waiting_owner", "done"],
+)
+async def test_near_limit_only_for_running_job(client, store, alice, clock, message, expected_status):
+    await register(client, store, alice)
+    job_id = await start_agent(client, alice, store)
+    await note_live(store, job_id, clock, **STEPS_LIMIT)
+    await store.queue.post_from_executor(
+        job_id, message, {protocol.PAYLOAD_TEXT: "текст"}, executor="pc"
+    )
+    view = await status_of(client, alice, store, job_id)
+    assert view["status"] == expected_status
+    assert "near_limit" not in view
+
+
+def test_wait_steps_from_first_round_then_tokens_appear(capsys, token_file):
+    wait_clock = SteadyClock()
+    code = wait_command(
+        FakeSettings(),
+        ["abc123"],
+        interval=10.0,
+        timeout=60.0,
+        token_path=token_file,
+        poll=sequenced_poll([STEPS_VIEW, BOTH_VIEW]),
+        sleep=wait_clock.sleep,
+        clock=wait_clock,
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    (line,) = [json.loads(item) for item in captured.out.splitlines() if item.strip()]
+    assert line["detail"] == "steps 42/60, tokens 700000/1000000"
     assert captured.err.count('"event": "limit"') == 1
