@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import inspect
 import json
 from dataclasses import dataclass
 
+from sa_home_devlab.agent import pytest_failures
 from sa_home_devlab.agent.notes import NOTES_LIMIT_CHARS
 from sa_home_devlab.agent.sandbox import IGNORED_DIRS
 
@@ -1492,11 +1494,7 @@ def write(path, content):
     _store(relative, content.encode())
 
 
-def _clip(text):
-    limit = _CONFIG["output_chars"]
-    if len(text) <= limit:
-        return text
-    return f"[показан конец: {limit} симв. из {len(text)}]\n{text[-limit:]}"
+''' + inspect.getsource(pytest_failures) + r'''
 
 
 _PROGRESS = re.compile(r"^[.FEsxX]+(\s*\[\s*\d+%\])?\s*$")
@@ -1525,14 +1523,14 @@ def _compact_pytest(text, code):
     return "\n".join(line for line in lines if not _PROGRESS.match(line))
 
 
-def _execute(argv, limit):
+def _run_process(argv, limit):
     compact = bool(_CONFIG.get("compact_tests")) and _is_pytest(argv)
     if compact:
         argv = [*argv, *_compact_flags(argv)]
     left = _CONFIG["budget"] - (time.monotonic() - _START)
     timeout = min(limit, left)
     if timeout < 1:
-        return Result(-1, "не хватает времени на выполнение скрипта")
+        return -1, "не хватает времени на выполнение скрипта"
     process = subprocess.Popen.__new__(subprocess.Popen)
     try:
         _real_popen_init(
@@ -1544,7 +1542,7 @@ def _execute(argv, limit):
             start_new_session=True,
         )
     except OSError as error:
-        return Result(127, f"{type(error).__name__}: {error}")
+        return 127, f"{type(error).__name__}: {error}"
     try:
         output, _ = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -1553,14 +1551,24 @@ def _execute(argv, limit):
         except OSError:
             pass
         process.communicate()
-        return Result(-1, f"[таймаут {timeout:g} с]")
+        return -1, f"[таймаут {timeout:g} с]"
     finally:
         _BASE.clear()
         _BASE.update({k: v for k, v in _stats().items() if k not in _BACKUPS})
     text = output.decode(errors="replace")
     if compact:
         text = _compact_pytest(text, process.returncode)
-    return Result(process.returncode, _clip(text))
+    return process.returncode, text
+
+
+def _shown_result(argv, code, text):
+    limit = _CONFIG["output_chars"]
+    shorten = failure_report if code != 0 and _is_pytest(argv) else clip_tail
+    return Result(code, shorten(text, limit))
+
+
+def _execute(argv, limit):
+    return _shown_result(argv, *_run_process(argv, limit))
 
 
 def run(command):
@@ -1590,23 +1598,25 @@ def run_tests(paths):
             return Result(2, f"путь {token!r} недопустим: нужен относительный путь внутри проекта")
     if _STATE["drafted"]:
         _STATE["reads"] = 0
-    result = _execute([*_CONFIG["test_argv"], *tokens], _CONFIG["test_timeout"])
+    argv = [*_CONFIG["test_argv"], *tokens]
+    code, text = _run_process(argv, _CONFIG["test_timeout"])
+    result = _shown_result(argv, code, text)
     notes = _call("comments", {}).get("value")
     if isinstance(notes, list) and notes:
         output = "\n".join(part for part in [result.output, *map(str, notes)] if part)
         result = Result(result.code or 1, output)
     failed = [
         [match.group(1), match.group(2)]
-        for match in re.finditer(r"^FAILED (\S+?)::(?:\S+::)?([^\s\[]+)", result.output, re.M)
+        for match in re.finditer(r"^FAILED (\S+?)::(?:\S+::)?([^\s\[]+)", text, re.M)
     ]
     if failed and _call("base_tests", {"failed": failed}).get("value") is True:
         result = Result(result.code, f"{result.output}\n{_BASE_TEST_NOTE}")
     if _CONFIG.get("expect_red") and not result.ok:
-        red = _red_note(result.output)
+        red = _red_note(text)
         if red:
             result = Result(result.code, f"{result.output}\n{red}")
     _STATE["green"] = result.ok
-    _STATE["tests"] = _test_counts(tokens, result.output)
+    _STATE["tests"] = _test_counts(tokens, text)
     return result
 
 

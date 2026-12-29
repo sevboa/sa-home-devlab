@@ -9,16 +9,17 @@ from collections.abc import Callable, Sequence
 from pathlib import PurePosixPath
 
 from sa_home_devlab.agent.markup import task_paths
+from sa_home_devlab.agent.pytest_failures import clip_tail
 from sa_home_devlab.agent.sandbox import (
     ExecResult,
     Sandbox,
     SandboxPathError,
-    clip_tail,
     failed_test_ids,
     reported_failures,
 )
+from sa_home_devlab.agent.scoped_tests import select_scoped_tests
 from sa_home_devlab.agent.spec import AgentSpec
-from sa_home_devlab.agent.tools_exec import changed_test_files, is_test_file, without_xdist
+from sa_home_devlab.agent.tools_exec import changed_test_files, without_xdist
 from sa_home_devlab.hub.epic_plan import PlanTask, check_plan, plan_test_files
 from sa_home_devlab.hub.task_parts import compose_task, part_reasons
 from sa_home_devlab.hygiene.checker import (
@@ -45,12 +46,6 @@ PhaseListener = Callable[[bool], None]
 PLANS_DIR = "plans/"
 PLAN_SUFFIX = ".json"
 PLAN_FIELDS = ("title", "paths")
-SOURCE_ROOT = "src/"
-TESTS_ROOT = "tests/"
-PY_SUFFIX = ".py"
-PACKAGE_INIT = ".__init__"
-FULL_RUN_FILES = ("conftest.py", "pyproject.toml", "pytest.ini", "setup.cfg")
-GREP_NO_MATCH_EXIT = 1
 COLLECT_ARGS = ("--collect-only", "-q")
 COLLECT_BROKEN = (
     "тест не собирается (ошибка на уровне модуля), а тесты до кода обязаны собираться:\n"
@@ -136,22 +131,6 @@ def _plan_tasks(name: str, raw: bytes) -> tuple[list[PlanTask], str]:
             )
         )
     return tasks, ""
-
-
-def _forces_full_run(path: str) -> bool:
-    name = PurePosixPath(path).name
-    if name in FULL_RUN_FILES:
-        return True
-    return path.startswith(TESTS_ROOT) and name.endswith(PY_SUFFIX) and not is_test_file(name)
-
-
-def _is_source_module(path: str) -> bool:
-    return path.startswith(SOURCE_ROOT) and path.endswith(PY_SUFFIX)
-
-
-def _module_of(path: str) -> str:
-    dotted = path[len(SOURCE_ROOT) : -len(PY_SUFFIX)].replace("/", ".")
-    return dotted.removesuffix(PACKAGE_INIT)
 
 
 def _is_list_of(value: object, kind: type) -> bool:
@@ -322,38 +301,12 @@ class FinishGuard:
         return failures
 
     async def _scoped_targets(self, own: list[str]) -> list[str] | None:
-        digests = await self._sandbox.changed_digests()
-        alive = [path for path, digest in digests.items() if digest]
-        if any(_forces_full_run(path) for path in digests):
-            return None
-        excluded = set(own) | set(self._spec.skip_tests)
-        targets = {path for path in alive if is_test_file(PurePosixPath(path).name)}
-        modules = [_module_of(path) for path in digests if _is_source_module(path)]
-        if modules:
-            importers = await self._importing_tests(modules)
-            if importers is None:
-                return None
-            targets |= importers
-        return sorted(targets - excluded)
-
-    async def _importing_tests(self, modules: list[str]) -> set[str] | None:
-        patterns: list[str] = []
-        for module in modules:
-            parent, _, _ = module.rpartition(".")
-            patterns += ["-e", module]
-            if parent:
-                patterns += ["-e", f"from {parent} import"]
-        argv = ["grep", "-rlF", "--include=*.py", *patterns, TESTS_ROOT]
-        result = await self._sandbox.exec(argv, self._spec.command_timeout_s)
-        if result.exit_code == GREP_NO_MATCH_EXIT:
-            return set()
-        if not result.ok:
-            return None
-        return {
-            line.strip()
-            for line in result.output.splitlines()
-            if is_test_file(PurePosixPath(line.strip()).name)
-        }
+        return await select_scoped_tests(
+            self._sandbox,
+            await self._sandbox.changed_digests(),
+            {*own, *self._spec.skip_tests},
+            self._spec.command_timeout_s,
+        )
 
     async def _categorize_failures(self, result: ExecResult) -> str | None:
         if result.timed_out or result.exit_code != PYTEST_FAILED_EXIT:

@@ -424,10 +424,12 @@ def test_failure_summary_lists_failed_tests_before_tail():
     text = ExecResult(1, output).failure_summary(1000)
     lines = text.splitlines()
     assert lines[0] == "[код 1]"
-    assert lines[1:4] == [
-        "упавшие тесты:",
-        "FAILED tests/test_a.py::test_one - assert 1 == 2",
-        "ERROR tests/test_b.py::test_two - RuntimeError: boom",
+    assert lines[1:6] == [
+        "упавшие тесты: 2",
+        "1 × assert 1 == 2",
+        "FAILED tests/test_a.py::test_one",
+        "1 × RuntimeError: boom",
+        "ERROR tests/test_b.py::test_two",
     ]
     assert "хвост вывода:" in lines
     assert text.endswith("2 failed in 0.1s")
