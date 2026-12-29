@@ -39,6 +39,9 @@ REMOTE_FORBIDDEN_REASON = (
 )
 MODEL_MISSING_REASON = "модели {model!r} нет на живых шлюзах"
 PROMPT_SET_MISSING_REASON = "набор промптов {prompt_set!r} для модели {model!r} недоступен ({missing})"
+UNKNOWN_PROFILE_REASON = (
+    "роль {name!r} не заведена: нет раздела [devlab.agent_profiles.{name}] в настройках исполнителя"
+)
 CATALOG_WINDOW_SHARE = 0.9
 
 
@@ -126,6 +129,8 @@ def profile_of(
     profiles: dict[str, DevlabProfileConfig], job: Job
 ) -> tuple[str, DevlabProfileConfig | None]:
     name = job.params.get(protocol.PARAM_PROFILE, protocol.DEFAULT_PROFILE)
+    if name not in profiles and name != protocol.DEFAULT_PROFILE:
+        raise ModelUnavailable(UNKNOWN_PROFILE_REASON.format(name=name))
     return name, profiles.get(name)
 
 

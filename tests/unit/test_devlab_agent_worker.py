@@ -617,6 +617,19 @@ async def test_missing_intro_or_reminder_file_fails_job(env, field):
     assert not model.seen
 
 
+async def test_job_of_an_unknown_profile_fails_before_the_model_is_asked(env):
+    job_id = await submit_profile(env, "unknown-role")
+    model = ScriptedChatModel(WRITE_DONE, FINISH)
+    worker = make_worker(env, model, profiles={"custom": DevlabProfileConfig()})
+
+    assert await worker.claim_once()
+
+    assert await env.status(job_id) == protocol.STATUS_FAILED
+    failed = await env.store.queue.lookup.last_message(job_id, protocol.MSG_FAILED)
+    assert "unknown-role" in failed.payload[protocol.PAYLOAD_TEXT]
+    assert not model.seen
+
+
 async def test_unreadable_profile_role_fails_job_with_profile_name(env):
     job_id = await submit_profile(env, "custom")
     model = ScriptedChatModel(WRITE_DONE, FINISH)
