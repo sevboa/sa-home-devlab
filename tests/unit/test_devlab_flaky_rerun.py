@@ -256,6 +256,7 @@ async def test_rerun_is_skipped_when_it_is_not_useful(env, first, exit_code):
 
     assert len(runner.requests) == 1
     assert payload[protocol.PAYLOAD_EXIT_CODE] == exit_code
+    assert payload[protocol.PAYLOAD_SUMMARY][protocol.SUMMARY_FLAKY] == 0
     assert payload["flaky"] == []
 
 
@@ -266,6 +267,7 @@ async def test_rerun_is_skipped_when_command_is_not_pytest(env):
 
     assert len(runner.requests) == 1
     assert payload[protocol.PAYLOAD_SUMMARY][protocol.SUMMARY_FAILED] == 1
+    assert payload[protocol.PAYLOAD_SUMMARY][protocol.SUMMARY_FLAKY] == 0
     assert payload["flaky"] == []
 
 
@@ -362,3 +364,110 @@ async def test_output_log_contains_both_runs(env):
 
     assert ONE_FAILED.decode() in log["text"]
     assert RERUN_PASSED_A.decode() in log["text"]
+
+
+RERUN_NO_SUMMARY = b"Error: network\n"
+RERUN_SKIPPED = b"1 skipped in 0.01s\n"
+FIRST_TWO_FAILED_ONE_LINE = b"FAILED tests/unit/test_a.py::test_b - assert 1 == 2\n2 failed in 0.10s\n"
+SPACED_FIRST = b"FAILED tests/unit/test_a.py::test_b[one two] - boom b\n1 failed in 0.10s\n"
+SPACED_RERUN_OUTPUT = b"1 passed in 0.05s\n"
+SPACED_JUNIT_FIRST = (
+    b'<testsuites><testsuite name="pytest" tests="1" failures="1" errors="0">'
+    b'<testcase classname="tests.unit.test_a" name="test_b[one two]">'
+    b'<failure message="junit boom">junit boom</failure></testcase>'
+    b"</testsuite></testsuites>"
+)
+SPACED_JUNIT_RERUN = (
+    b'<testsuites><testsuite name="pytest" tests="1" failures="0" errors="0">'
+    b'<testcase classname="tests.unit.test_a" name="test_b[one two]"/>'
+    b"</testsuite></testsuites>"
+)
+
+
+@pytest.mark.parametrize(
+    ("rerun",),
+    [(RunResult(1, RERUN_NO_SUMMARY),), (run(0, RERUN_SKIPPED),)],
+)
+async def test_rerun_without_real_results_keeps_first_result(env, rerun):
+    job_id, _, _ = await claim(env, ScriptedTestRunner(run(1, ONE_FAILED), rerun))
+    payload = await env.payload(job_id)
+
+    assert payload[protocol.PAYLOAD_EXIT_CODE] == 1
+    assert payload[protocol.PAYLOAD_SUMMARY] == {
+        protocol.SUMMARY_PASSED: 0,
+        protocol.SUMMARY_FAILED: 1,
+        protocol.SUMMARY_ERRORS: 0,
+        protocol.SUMMARY_SKIPPED: 0,
+        "flaky": 0,
+    }
+    assert payload[protocol.PAYLOAD_FAILURES] == [FIRST_FAILURE]
+    assert payload[protocol.PAYLOAD_FLAKY] == []
+
+
+async def test_rerun_skipped_when_failed_lines_disagree_with_summary(env):
+    runner = ScriptedTestRunner(run(1, FIRST_TWO_FAILED_ONE_LINE), run(0, RERUN_PASSED_A))
+    job_id, _, _ = await claim(env, runner)
+    payload = await env.payload(job_id)
+
+    assert len(runner.requests) == 1
+    assert payload[protocol.PAYLOAD_EXIT_CODE] == 1
+    assert payload[protocol.PAYLOAD_SUMMARY] == {
+        protocol.SUMMARY_PASSED: 0,
+        protocol.SUMMARY_FAILED: 2,
+        protocol.SUMMARY_ERRORS: 0,
+        protocol.SUMMARY_SKIPPED: 0,
+        "flaky": 0,
+    }
+    assert payload[protocol.PAYLOAD_FLAKY] == []
+
+
+async def test_stop_during_first_run_skips_rerun(env):
+    runner = RerunStopRunner(run(1, ONE_FAILED))
+    ref = f"{protocol.TEST_BRANCH_PREFIX}{CLIENT}/1"
+    await env.push(ref, {".devlab.toml": SPEC})
+    job_id = await env.submit(ref)
+    worker = env.worker(runner)
+
+    running = asyncio.create_task(worker.claim_once())
+    async with asyncio.timeout(20):
+        await asyncio.sleep(0.1)
+        await env.mcp.call(protocol.TOOL_STOP, id=job_id)
+        await worker.poll_once()
+    await asyncio.wait_for(running, timeout=10)
+
+    assert len(runner.requests) == 1
+    assert runner.cancelled == [job_id]
+    assert await env.status(job_id) == protocol.STATUS_STOPPED
+    kinds = await env.inbox_kinds()
+    assert protocol.MSG_STOPPED in kinds
+    assert protocol.MSG_TEST_DONE not in kinds
+
+
+async def test_rerun_timeout_output_log_contains_both_runs(env):
+    job_id, _, _ = await claim(env, ScriptedTestRunner(run(1, ONE_FAILED), RERUN_TIMED_OUT))
+    log = await env.mcp.call(protocol.TOOL_TEST_LOG, id=job_id)
+
+    assert ONE_FAILED.decode() in log["text"]
+    assert RERUN_TIMED_OUT.output.decode() in log["text"]
+
+
+async def test_flaky_name_with_space_in_param_matches_failed_line(env):
+    runner = JunitWritingRunner(
+        (run(1, SPACED_FIRST), SPACED_JUNIT_FIRST),
+        (run(0, SPACED_RERUN_OUTPUT), SPACED_JUNIT_RERUN),
+    )
+    job_id, _, _ = await claim(env, runner)
+    payload = await env.payload(job_id)
+
+    assert payload[protocol.PAYLOAD_FLAKY] == [
+        {"name": "tests/unit/test_a.py::test_b[one two]", "excerpt": "boom b"}
+    ]
+    assert payload[protocol.PAYLOAD_FAILURES] == []
+    assert payload[protocol.PAYLOAD_EXIT_CODE] == 0
+
+
+async def test_rerun_header_counts_rerun_not_flaky(env):
+    job_id, _, _ = await claim(env, ScriptedTestRunner(run(1, TWO_FAILED), run(1, RERUN_TWO)))
+    log = await env.mcp.call(protocol.TOOL_TEST_LOG, id=job_id)
+
+    assert "перезапуск упавших тестов: 2 шт" in log["text"]
