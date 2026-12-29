@@ -40,7 +40,7 @@ only to you. In the examples `<hub>` is the hub address and port, `<token>` is y
    The owner may have answered from Telegram already: `devlab_status` is `running` again.
 7. **Look at the result.** When `done` arrives: `devlab_diff project=<project> ref=agent/<id>
    base=base/<name>` — what the agent changed, `devlab_file` — a whole file from `agent/<id>`,
-   `devlab_test project=<project> ref=agent/<id>` — a full test run. With git, fetch the branch:
+   `devlab_test project=<project> ref=agent/<id>` — a full test run. In it the `flaky` field holds tests that failed on the first run and passed the rerun without xdist (their number is `summary.flaky`), `failures` keeps those that failed both times. With git, fetch the branch:
    ```
    git -c http.extraHeader="Authorization: Bearer <token>" fetch http://<hub>/git/<project>.git agent/<id>
    ```

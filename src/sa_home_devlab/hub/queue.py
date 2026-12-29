@@ -58,6 +58,9 @@ def _test_result(payload: dict[str, Any]) -> None:
     failures = payload.get(protocol.PAYLOAD_FAILURES, [])
     if not isinstance(failures, list) or not all(isinstance(f, dict) for f in failures):
         raise HubError("test_done_failures")
+    flaky = payload.get(protocol.PAYLOAD_FLAKY, [])
+    if not isinstance(flaky, list) or not all(isinstance(f, dict) for f in flaky):
+        raise HubError("test_done_flaky")
     if not isinstance(payload.get(protocol.PAYLOAD_TAIL, ""), str):
         raise HubError("test_done_tail")
 

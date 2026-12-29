@@ -45,6 +45,7 @@ test_done_exit_code = "test_done: exit_code must be an integer"
 test_done_duration = "test_done: duration_s must be a non-negative number"
 test_done_summary = "test_done: summary must hold non-negative integers $keys"
 test_done_failures = "test_done: failures must be a list of objects"
+test_done_flaky = "test_done: flaky must be a list of objects"
 test_done_tail = "test_done: tail must be a string"
 project_name_invalid = "project name: a-z, 0-9, hyphen, underscore, up to 64 characters"
 project_exists = "project '$name' already exists"
@@ -228,7 +229,7 @@ wait = "How many seconds to wait for the answer, up to $ask_wait_max. Default 0.
 id = "The number of an earlier ask job: return its answer instead of queueing a new question."
 
 [tools.devlab_test]
-description = "Run the project tests on the executor. Pass in ref a hub branch (for example agent/<id> or epic/<id>), a working-copy snapshot pushed to test/<your name>/<n>, or a sha. Test jobs run before agent jobs. With wait > 0 the call waits for the result up to that many seconds; otherwise (or on timeout) it returns the job, and the test_done result arrives in devlab_inbox."
+description = "Run the project tests on the executor. A red run with five failed tests or fewer is rerun once without xdist: tests passing on the second run go to the flaky field (their number is summary.flaky), failures keeps those that failed both times; junit.xml is from the first run, output.log holds both runs. Pass in ref a hub branch (for example agent/<id> or epic/<id>), a working-copy snapshot pushed to test/<your name>/<n>, or a sha. Test jobs run before agent jobs. With wait > 0 the call waits for the result up to that many seconds; otherwise (or on timeout) it returns the job, and the test_done result arrives in devlab_inbox."
 
 [tools.devlab_test.params]
 ref = "Branch or commit in the project repository."

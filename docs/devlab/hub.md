@@ -35,6 +35,10 @@ all_jobs_clients = ["web"]
 даёт поле `crane: true` в `devlab_status` и строках `devlab_list` (`mcp_views.status_message`);
 у обычного вопроса поля нет. `PollMemory.mark` больше не принимает `note`: подсказку пишет `mcp_jobs.status`.
 
+## 2026-12-29: нестабильные тесты перезапускаются на исполнителе
+
+После красного прогона pytest (`executor/flaky.py`: `rerun_plan`, `merge`) упавшие тесты (не больше пяти, без ошибок сбора) запускаются ещё раз одним прогоном без xdist (`agent/tools_exec.without_xdist`) с идентификаторами из строк `FAILED путь::тест` (`agent/sandbox.failed_test_ids`), в том же рабочем каталоге. Перезапуска нет, если команда не pytest, первый прогон зелёный, оборвался по таймауту или остановлен, упало больше пяти или есть ошибки сбора. junit первого прогона читается до перезапуска (второй прогон пишет в тот же файл), поэтому в лог junit.xml и в отчёт идёт первый прогон, а `merge` сравнивает имена junit (`a/b.py::X::t[p]`) со строками FAILED первого прогона (`flaky.test_key`). прошедшие со второго раза уходят в поле `flaky` (`protocol.PAYLOAD_FLAKY`, `protocol.SUMMARY_FLAKY`), упавшие оба раза остаются в `failures`; `exit_code` 0, если со второго раза прошли все. Хаб проверяет `flaky` так же, как `failures` (`hub/queue.py:_test_result`, сообщение `test_done_listed`), и отдаёт поле как есть в `devlab_test` и `devlab_status`; старый исполнитель поля не шлёт — ответ прежний.
+
 ## 2026-12-29: devlab_status показывает, идёт ли задание
 
 `mcp_jobs.status` для идущего задания агента (`STATUS_RUNNING`, `JOB_KIND_AGENT`) дополняет ответ

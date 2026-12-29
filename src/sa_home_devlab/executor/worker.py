@@ -17,6 +17,7 @@ from sa_home_devlab import protocol
 from sa_home_devlab.executor import report as reporting
 from sa_home_devlab.executor.ask import ASK_FIELDS_PARAM, AskAnswerer
 from sa_home_devlab.executor.busy import BusyTracker
+from sa_home_devlab.executor.flaky import JUNIT_FLAG, PYTEST_WORD, MergedRun, merge, rerun_plan
 from sa_home_devlab.executor.hub import ExecutorHub, HubRequestError
 from sa_home_devlab.executor.mirror import (
     ProjectMirror,
@@ -35,8 +36,6 @@ TIMEOUT_EXIT_CODE = 124
 STATE_FILE = "state.json"
 MIRRORS_DIR = "mirrors"
 JOBS_DIR = "jobs"
-PYTEST_WORD = "pytest"
-JUNIT_FLAG = f"--junitxml={JUNIT_FILE}"
 FAILED_TEXT_CHARS = 1000
 DENIED_STATUS_RE = re.compile(r"переход (\w+) → |в статусе (\w+) невозможен")
 ORPHAN_FAILED_TEXT = "исполнитель перезапущен во время прогона"
@@ -370,25 +369,37 @@ class TestWorker(WorkerLoops):
         if job.id in self._stopped:
             await self._hub.post(job.id, protocol.MSG_STOPPED, {})
             return
-        started = time.monotonic()
-        result = await self._runner.run(
-            RunRequest(
-                job_id=job.id,
-                workdir=workdir,
-                argv=tuple(argv),
-                timeout_s=spec.timeout_s,
-                image=spec.image,
-                setup=tuple(spec.setup),
-                setup_files=tuple(spec.setup_files),
-                env=tuple(spec.env.items()),
+        async def attempt(run_argv: tuple[str, ...]) -> tuple[RunResult, bytes | None, float]:
+            started = time.monotonic()
+            result = await self._runner.run(
+                RunRequest(
+                    job_id=job.id,
+                    argv=run_argv,
+                    workdir=workdir,
+                    timeout_s=spec.timeout_s,
+                    image=spec.image,
+                    setup=tuple(spec.setup),
+                    setup_files=tuple(spec.setup_files),
+                    env=tuple(spec.env.items()),
+                )
             )
-        )
-        duration = time.monotonic() - started
+            junit_path = workdir / JUNIT_FILE
+            junit = junit_path.read_bytes() if junit_path.is_file() else None
+            return result, junit, time.monotonic() - started
+
+        first, first_junit, duration = await attempt(tuple(argv))
+        plan = rerun_plan(argv, first, first_junit)
+        if plan is not None:
+            rerun, rerun_junit, rerun_duration = await attempt(plan.argv)
+            duration += rerun_duration
+        else:
+            rerun, rerun_junit = None, None
         if job.id in self._stopped:
             await self._hub.post(job.id, protocol.MSG_STOPPED, {})
             return
+        run = merge(first, first_junit, rerun, rerun_junit)
         delivery = asyncio.ensure_future(
-            self._deliver(job, workdir, result, duration, spec.timeout_s)
+            self._deliver(job, run, duration, spec.timeout_s)
         )
         try:
             await asyncio.shield(delivery)
@@ -403,21 +414,17 @@ class TestWorker(WorkerLoops):
                 self._delivered = True
             raise
 
-    async def _deliver(
-        self, job: Job, workdir: Path, result: RunResult, duration: float, timeout_s: float
-    ) -> None:
-        junit_path = workdir / JUNIT_FILE
-        junit = junit_path.read_bytes() if junit_path.is_file() else None
-        output = result.output[-protocol.LOG_MAX_BYTES :]
-        parsed = reporting.build_report(output.decode("utf-8", errors="replace"), junit)
+    async def _deliver(self, job: Job, run: MergedRun, duration: float, timeout_s: float) -> None:
+        junit = run.first_junit
+        output = run.output[-protocol.LOG_MAX_BYTES :]
         await self._hub.upload_log(job.id, protocol.LOG_FILE_OUTPUT, output)
         if junit is not None:
             await self._hub.upload_log(
                 job.id, protocol.LOG_FILE_JUNIT, junit[-protocol.LOG_MAX_BYTES :]
             )
-        tail = reporting.tail_of(result.output)
-        exit_code = result.exit_code
-        if result.timed_out:
+        tail = reporting.tail_of(run.output)
+        exit_code = run.exit_code
+        if run.timed_out:
             exit_code = TIMEOUT_EXIT_CODE
             tail = f"[таймаут {timeout_s:g} с]\n{tail}"
         await self._hub.post(
@@ -426,8 +433,9 @@ class TestWorker(WorkerLoops):
             {
                 protocol.PAYLOAD_EXIT_CODE: exit_code,
                 protocol.PAYLOAD_DURATION_S: round(duration, 3),
-                protocol.PAYLOAD_SUMMARY: parsed.summary,
-                protocol.PAYLOAD_FAILURES: parsed.failures,
+                protocol.PAYLOAD_SUMMARY: run.summary,
+                protocol.PAYLOAD_FAILURES: run.failures,
+                protocol.PAYLOAD_FLAKY: run.flaky,
                 protocol.PAYLOAD_TAIL: tail,
             },
         )

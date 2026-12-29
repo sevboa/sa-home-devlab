@@ -39,7 +39,7 @@
    Вопрос мог ответить владелец из Telegram: `devlab_status` уже `running`.
 7. **Посмотрите результат.** Когда пришло `done`: `devlab_diff project=<проект> ref=agent/<id>
    base=base/<имя>` — что поменял агент, `devlab_file` — файл целиком из `agent/<id>`,
-   `devlab_test project=<проект> ref=agent/<id>` — полный прогон тестов. С git ветку можно забрать:
+   `devlab_test project=<проект> ref=agent/<id>` — полный прогон тестов. В тестовом ответе поле `flaky` — упавшие в первом прогоне, прошедшие на перезапуске без xdist (число — `summary.flaky`), `failures` — упавшие оба раза. С git ветку можно забрать:
    ```
    git -c http.extraHeader="Authorization: Bearer <токен>" fetch http://<хаб>/git/<проект>.git agent/<id>
    ```
