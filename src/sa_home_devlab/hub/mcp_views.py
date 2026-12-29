@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from sa_home_devlab import protocol
+from sa_home_devlab.hub import limit_watch
 from sa_home_devlab.hub.mcp_core import Context
 from sa_home_devlab.hub.task_parts import title_of
 from sa_home_devlab.wire import wire_job
@@ -24,6 +25,10 @@ def live_fields(job: Any, live: dict[str, Any]) -> dict[str, Any]:
             fields[key] = live[key]
     if job.status == protocol.STATUS_RUNNING and live.get(protocol.FIELD_PHASE):
         fields[protocol.FIELD_PHASE] = live[protocol.FIELD_PHASE]
+    if job.status == protocol.STATUS_RUNNING and job.kind == protocol.JOB_KIND_AGENT:
+        resources = limit_watch.near(live)
+        if resources:
+            fields[protocol.FIELD_NEAR_LIMIT] = resources
     if not live.get(protocol.FIELD_USAGE_KNOWN, True) and not fields[protocol.PAYLOAD_TOKENS]:
         fields[protocol.FIELD_USAGE_KNOWN] = False
     return fields

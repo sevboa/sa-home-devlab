@@ -26,6 +26,9 @@ class SpendState(BaseModel):
     context_tokens: int = 0
     context_limit: int = 0
     folds: int = 0
+    segment_steps: int = 0
+    max_steps: int = 0
+    max_tokens: int = 0
 
 
 class JobSpend:
@@ -67,6 +70,15 @@ class JobSpend:
     def note_fold(self) -> None:
         self._update(folds=self._state.folds + 1)
 
+    def set_segment(self, steps: int, max_steps: int, max_tokens: int) -> None:
+        if (
+            steps == self._state.segment_steps
+            and max_steps == self._state.max_steps
+            and max_tokens == self._state.max_tokens
+        ):
+            return
+        self._update(segment_steps=steps, max_steps=max_steps, max_tokens=max_tokens)
+
     def set_context_limit(self, limit: int) -> None:
         if limit != self._state.context_limit:
             self._update(context_limit=limit)
@@ -86,6 +98,9 @@ class JobSpend:
             protocol.FIELD_MODEL_STEPS: state.replies,
             protocol.PAYLOAD_TOKENS: self.total_tokens(),
             protocol.FIELD_SEGMENT_TOKENS: state.tokens,
+            protocol.FIELD_SEGMENT_STEPS: state.segment_steps,
+            protocol.FIELD_MAX_STEPS: state.max_steps,
+            protocol.FIELD_MAX_TOKENS: state.max_tokens,
             protocol.FIELD_USAGE_KNOWN: state.usage_replies > 0 or state.replies == 0,
         }
         if state.reasoning_tokens:

@@ -115,9 +115,11 @@ class AgentLoop:
         clock: Callable[[], float] = time.monotonic,
         overflow_hint: str = "",
         on_fold: Callable[[], None] | None = None,
+        on_segment: Callable[[int, int, int], None] | None = None,
         park: Callable[[], bool] | None = None,
     ) -> None:
         self._on_fold = on_fold
+        self._on_segment = on_segment
         self._park = park
         self._model = model
         self._tools = tools
@@ -276,6 +278,8 @@ class AgentLoop:
 
     def _begin_step(self, seg: Segment) -> None:
         seg.steps += 1
+        if self._on_segment is not None:
+            self._on_segment(seg.steps, self._limits.max_steps, self._limits.max_tokens)
         if seg.green_run_steps >= 0:
             seg.green_run_steps += 1
         else:

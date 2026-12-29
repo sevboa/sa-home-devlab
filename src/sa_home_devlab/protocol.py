@@ -71,6 +71,7 @@ MSG_STOPPED = "stopped"
 MSG_TEST_DONE = "test_done"
 MSG_REQUEUE = "requeue"
 MSG_STALLED = "stalled"
+MSG_LIMIT_WARNING = "limit_warning"
 MSG_EXECUTOR_OFFLINE = "executor_offline"
 MSG_WAITING_MODEL = "waiting_model"
 MSG_DEPENDENCY_FAILED = "dependency_failed"
@@ -119,6 +120,9 @@ PAYLOAD_VIA = "via"
 PAYLOAD_SILENT_MIN = "silent_min"
 PAYLOAD_WAITED_MIN = "waited_min"
 PAYLOAD_EXECUTOR_ALIVE = "executor_alive"
+PAYLOAD_RESOURCE = "resource"
+PAYLOAD_USED = "used"
+PAYLOAD_MAX = "max"
 PAYLOAD_DEPENDENCY = "dependency"
 PAYLOAD_DEPENDENCY_STATUS = "dependency_status"
 VIA_TELEGRAM = "telegram"
@@ -198,6 +202,11 @@ FIELD_PROGRESS = "progress"
 FIELD_LIVE = "live"
 FIELD_MODEL_STEPS = "model_steps"
 FIELD_SEGMENT_TOKENS = "segment_tokens"
+FIELD_SEGMENT_STEPS = "segment_steps"
+FIELD_MAX_STEPS = "max_steps"
+FIELD_MAX_TOKENS = "max_tokens"
+FIELD_NEAR_LIMIT = "near_limit"
+FIELD_CRANE = "crane"
 FIELD_ACTIVE_S = "active_s"
 FIELD_ACTIVITY = "activity"
 FIELD_IDLE_S = "idle_s"
@@ -216,6 +225,9 @@ FIELD_WATCHING = "watching"
 LIVE_VIEW_FIELDS = (
     FIELD_MODEL_STEPS,
     FIELD_SEGMENT_TOKENS,
+    FIELD_SEGMENT_STEPS,
+    FIELD_MAX_STEPS,
+    FIELD_MAX_TOKENS,
     FIELD_REASONING_TOKENS,
     FIELD_CONTEXT_TOKENS,
     FIELD_CONTEXT_LIMIT,
@@ -227,6 +239,12 @@ PROGRESS_COUNTER_FIELDS = (
     PAYLOAD_TOKENS,
     PAYLOAD_COST_USD,
     *LIVE_VIEW_FIELDS,
+)
+LIMIT_RESOURCE_STEPS = "steps"
+LIMIT_RESOURCE_TOKENS = "tokens"
+LIMIT_RESOURCES = (
+    LIMIT_RESOURCE_STEPS,
+    LIMIT_RESOURCE_TOKENS,
 )
 PHASE_FINISH_TESTS = "finish_tests"
 PHASE_MODEL_WAIT = "model_wait"

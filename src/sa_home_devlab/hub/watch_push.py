@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from typing import Protocol
 
 from sa_home_devlab import protocol
+from sa_home_devlab.hub import limit_watch
 from sa_home_devlab.hub.watch import HubWatch
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,17 @@ class HubWatchPush:
         note = reason.strip()
         message = f"{head} — {note}" if note else head
         await self._announce(job_id, f"job:{job_id}:{status}", message)
+
+    async def on_limit_warning(
+        self, job_id: str, message_no: int, resource: str, used: int, maximum: int
+    ) -> None:
+        text = limit_watch.bus_text(resource, used, maximum)
+        epic_id = await self._watch.epic_of_job(job_id)
+        await self._notify(
+            [row["chat_id"] for row in await self._watch.watchers(job_id, epic_id)],
+            f"limit:{job_id}:{message_no}",
+            f"[devlab] {job_id}: близко к лимиту — {text}",
+        )
 
     async def on_review(self, job_id: str, verdict: str) -> None:
         await self._announce(job_id, f"review:{job_id}:{verdict}", f"ревью — {verdict}")

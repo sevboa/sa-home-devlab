@@ -9,7 +9,7 @@ from typing import Any
 from sa_home_node.time import utc_now
 
 from sa_home_devlab import protocol
-from sa_home_devlab.hub import job_activity, joblogs, repos
+from sa_home_devlab.hub import job_activity, joblogs, limit_watch, repos
 from sa_home_devlab.hub.queue_dispatch import READY_SQL
 from sa_home_devlab.hub.queue_events import QueueEvents
 from sa_home_devlab.hub.queue_projects import QueueProjects
@@ -30,6 +30,9 @@ LIVE_KEYS = (
     protocol.FIELD_MODEL_STEPS,
     protocol.PAYLOAD_TOKENS,
     protocol.FIELD_SEGMENT_TOKENS,
+    protocol.FIELD_SEGMENT_STEPS,
+    protocol.FIELD_MAX_STEPS,
+    protocol.FIELD_MAX_TOKENS,
     protocol.FIELD_REASONING_TOKENS,
     protocol.FIELD_USAGE_KNOWN,
     protocol.FIELD_PHASE,
@@ -87,21 +90,48 @@ class QueueObservation:
             return
         now = now or utc_now()
         stamp = now.isoformat()
+        warnings: list[tuple[str, int, str, int, int]] = []
         async with self._transactions.transaction() as conn:
             for job_id, entry in live.items():
                 if not isinstance(entry, dict):
                     continue
-                cur = await conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,))
-                if await cur.fetchone() is None:
+                cur = await conn.execute(
+                    "SELECT status, kind FROM jobs WHERE id = ?", (job_id,)
+                )
+                job_row = await cur.fetchone()
+                if job_row is None:
                     continue
                 cur = await conn.execute(
                     "SELECT data FROM job_live WHERE job_id = ?", (job_id,)
                 )
                 row = await cur.fetchone()
+                prev_data = json.loads(row["data"]) if row else None
                 prev_phase = None
                 if row:
-                    prev_data = json.loads(row["data"])
                     prev_phase = prev_data.get(protocol.FIELD_PHASE)
+                if (
+                    job_row["status"] == protocol.STATUS_RUNNING
+                    and job_row["kind"] == protocol.JOB_KIND_AGENT
+                ):
+                    for resource in limit_watch.RESOURCE_FIELDS:
+                        if not limit_watch.crossed(prev_data, entry, resource):
+                            continue
+                        used, maximum = limit_watch.used_and_max(entry, resource)
+                        assert used is not None and maximum is not None
+                        message = await post_message(
+                            conn,
+                            job_id,
+                            protocol.DIRECTION_TO_CLIENT,
+                            protocol.MSG_LIMIT_WARNING,
+                            {
+                                protocol.PAYLOAD_RESOURCE: resource,
+                                protocol.PAYLOAD_USED: used,
+                                protocol.PAYLOAD_MAX: maximum,
+                            },
+                        )
+                        warnings.append(
+                            (job_id, int(message["id"]), resource, used, maximum)
+                        )
                 new_phase = entry.get(protocol.FIELD_PHASE)
                 if new_phase != prev_phase:
                     cur = await conn.execute(
@@ -133,6 +163,11 @@ class QueueObservation:
                     " changed = excluded.changed",
                     (job_id, json.dumps(data), stamp),
                 )
+        for job_id, message_no, resource, used, maximum in warnings:
+            job = await load_job(self._transactions.db.conn, job_id)
+            text = limit_watch.bus_text(resource, used, maximum)
+            await self._events.emit_job(job, protocol.MSG_LIMIT_WARNING, text)
+            await self._events.push_limit_warning(job_id, message_no, resource, used, maximum)
 
     async def live_views(self, job_ids: Collection[str]) -> dict[str, dict[str, Any]]:
         if not job_ids:
