@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -145,6 +146,10 @@ class StaticCatalog:
 
 def local_entry(name: str, gateway: str = "g1", **fields: Any) -> CatalogEntry:
     return CatalogEntry(name, gateway, f"http://{gateway}.test", remote=False, **fields)
+
+
+def without_token_count(reply: ModelReply) -> ModelReply:
+    return replace(reply, tokens_in=0)
 
 
 def tool_reply(name: str, call_id: str = "c1", **arguments: Any) -> ModelReply:

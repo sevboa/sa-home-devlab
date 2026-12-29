@@ -278,10 +278,6 @@ def _trim_last_unit(window: _Window) -> bool:
     start, end = units[-1]
     for index in range(start, end):
         message = window.messages[index]
-        if _drop_reasoning(message):
-            window.touch(index)
-            if window.fits():
-                return True
         for call in message.get("tool_calls") or ():
             function = call["function"]
             if len(function["arguments"]) > RECENT_OUTPUT_CHARS:
