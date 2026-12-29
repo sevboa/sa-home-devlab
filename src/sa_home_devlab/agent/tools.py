@@ -13,7 +13,12 @@ from sa_home_devlab.agent.prompt_en import EN
 from sa_home_devlab.agent.readstate import STYLE_CB_V5, RepeatLog
 from sa_home_devlab.agent.remote import REMOTE_R2
 from sa_home_devlab.agent.sandbox import Sandbox, SandboxPathError, safe_relative
-from sa_home_devlab.agent.script import ASK_OWNER_DENIED, ASK_OWNER_PROFILE_DENIED, api_functions
+from sa_home_devlab.agent.script import (
+    ASK_OWNER_DENIED,
+    ASK_OWNER_PROFILE_DENIED,
+    ORDER_TEST_DENIED,
+    api_functions,
+)
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.tools_base import (
     MUTATING_TOOLS,
@@ -37,21 +42,18 @@ from sa_home_devlab.agent.tools_base import (
 from sa_home_devlab.agent.tools_exec import CommandTools
 from sa_home_devlab.agent.tools_fs import FileTools
 from sa_home_devlab.agent.tools_schemas import (
-    EXECUTE_DEFINITION,
-    EXECUTE_DEFINITION_CB_V5,
-    EXECUTE_DEFINITION_CB_V5_NO_ASK,
-    EXECUTE_DEFINITION_CB_V5_RED,
-    EXECUTE_DEFINITION_EN,
-    EXECUTE_DEFINITION_EN_NO_ASK,
-    EXECUTE_DEFINITION_NO_ASK,
-    EXECUTE_DEFINITION_R2,
-    EXECUTE_DEFINITION_R2_EN,
-    EXECUTE_DEFINITION_R2_EN_NO_ASK,
-    EXECUTE_DEFINITION_R2_NO_ASK,
+    EXECUTE_TEXT,
+    EXECUTE_TEXT_CB_V5,
+    EXECUTE_TEXT_CB_V5_RED,
+    EXECUTE_TEXT_EN,
+    EXECUTE_TEXT_R2,
+    EXECUTE_TEXT_R2_EN,
     SEARCH_DEFINITION,
     SEARCH_DEFINITION_EN,
     TOOL_DEFINITIONS,
-    TOOL_DEFINITIONS_NO_ASK,
+    ExecuteText,
+    execute_definition,
+    hidden_functions,
 )
 from sa_home_devlab.agent.tools_script import ScriptRunner
 
@@ -155,41 +157,22 @@ class ToolBox:
 
     @property
     def definitions(self) -> list[dict[str, Any]]:
+        hidden = hidden_functions(
+            allow_ask_owner=self._spec.ask_owner_enabled,
+            allow_order_test=self._spec.order_test_enabled,
+        )
+        if not self._spec.code_mode:
+            return [d for d in TOOL_DEFINITIONS if d["function"]["name"] not in hidden]
+        english = self._spec.prompt_lang == EN or self._repeats is not None
+        search = SEARCH_DEFINITION_EN if english else SEARCH_DEFINITION
+        return [search, execute_definition(self._execute_text(english), hidden)]
+
+    def _execute_text(self, english: bool) -> ExecuteText:
         if self._remote_r2:
-            if self._spec.prompt_lang == EN:
-                execute = (
-                    EXECUTE_DEFINITION_R2_EN
-                    if self._spec.ask_owner_enabled
-                    else EXECUTE_DEFINITION_R2_EN_NO_ASK
-                )
-                return [SEARCH_DEFINITION_EN, execute]
-            execute = (
-                EXECUTE_DEFINITION_R2
-                if self._spec.ask_owner_enabled
-                else EXECUTE_DEFINITION_R2_NO_ASK
-            )
-            return [SEARCH_DEFINITION, execute]
+            return EXECUTE_TEXT_R2_EN if english else EXECUTE_TEXT_R2
         if self._repeats is not None:
-            if self._spec.expect_red:
-                return [SEARCH_DEFINITION_EN, EXECUTE_DEFINITION_CB_V5_RED]
-            if not self._spec.ask_owner_enabled:
-                return [SEARCH_DEFINITION_EN, EXECUTE_DEFINITION_CB_V5_NO_ASK]
-            return [SEARCH_DEFINITION_EN, EXECUTE_DEFINITION_CB_V5]
-        if self._spec.code_mode:
-            if self._spec.prompt_lang == EN:
-                execute = (
-                    EXECUTE_DEFINITION_EN
-                    if self._spec.ask_owner_enabled
-                    else EXECUTE_DEFINITION_EN_NO_ASK
-                )
-                return [SEARCH_DEFINITION_EN, execute]
-            execute = (
-                EXECUTE_DEFINITION
-                if self._spec.ask_owner_enabled
-                else EXECUTE_DEFINITION_NO_ASK
-            )
-            return [SEARCH_DEFINITION, execute]
-        return TOOL_DEFINITIONS if self._spec.ask_owner_enabled else TOOL_DEFINITIONS_NO_ASK
+            return EXECUTE_TEXT_CB_V5_RED if self._spec.expect_red else EXECUTE_TEXT_CB_V5
+        return EXECUTE_TEXT_EN if english else EXECUTE_TEXT
 
     def knows(self, name: str) -> bool:
         if self._spec.code_mode and (name in self._script_names or name in PLAIN_TOOLS):
@@ -284,6 +267,8 @@ class ToolBox:
         return ToolOutcome(result, mutating=name in MUTATING_TOOLS)
 
     async def _order_test(self, args: dict[str, Any]) -> ToolOutcome:
+        if not self._spec.order_test_enabled:
+            raise ToolError(ORDER_TEST_DENIED)
         path = safe_relative(argument(args, "path", str))
         reason = str(argument(args, "reason", str)).strip()
         if not reason:

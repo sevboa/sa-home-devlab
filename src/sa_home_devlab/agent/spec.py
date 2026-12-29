@@ -65,6 +65,7 @@ class AgentSpec:
     free_reads: tuple[str, ...] = ()
     draft_path: str | None = None
     require_verdict: bool = False
+    answers_question: bool = False
     code_mode: bool = False
     prompt_lang: str = "ru"
     prompt_style: str = "cb_v3"
@@ -91,6 +92,10 @@ class AgentSpec:
     @property
     def ask_owner_enabled(self) -> bool:
         return self.allow_ask_owner and not self.expect_red
+
+    @property
+    def order_test_enabled(self) -> bool:
+        return self.require_verdict or self.answers_question
 
     @property
     def script_timeout_s(self) -> float:

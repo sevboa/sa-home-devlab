@@ -303,12 +303,141 @@ async def test_modules_under_a_nested_src_are_named_from_their_package(project):
 
 @pytest.mark.parametrize(
     ("pattern", "hinted"),
-    [("alpha", True), ("Widget", True), ("alpha\\(", False), ("нет_такого", False)],
+    [("hook", True), ("getattr", True), ("alpha\\(", False), ("нет_такого", False)],
 )
-async def test_grep_of_a_code_name_points_to_the_graph_once(project, pattern, hinted):
+async def test_grep_of_a_name_without_a_definition_points_to_the_graph_once(project, pattern, hinted):
     code = f"grep({pattern!r})\ngrep({pattern!r})"
     run = await run_script(project, code)
     assert run.output.count("callers(") == (1 if hinted else 0)
+
+
+async def test_grep_of_a_defined_name_prints_its_code_and_callers_before_the_matches(project):
+    run = await run_script(project, "print(chr(10).join(grep('alpha', 'src/b.py')))")
+    assert not run.failed
+    assert run.output.splitlines() == [
+        "[определение «alpha»:]",
+        "src/a.py:1-2",
+        "def alpha():",
+        "    return 1",
+        "[кто вызывает «alpha»:]",
+        *(f"  {line}" for line in CALLERS_OF_ALPHA),
+        "src/b.py:1:from a import alpha",
+        "src/b.py:5:    alpha()",
+    ]
+
+
+@pytest.mark.parametrize("pattern", ["alpha", "Widget", "Widget.method", "alpha\\(", "hook"])
+async def test_grep_returns_only_the_plain_list_of_matching_lines(project, pattern):
+    code = (
+        "import re, pathlib\n"
+        "expected = [f'{name}:{number}:{line}' for name in ('src/a.py', 'src/b.py')\n"
+        "    for number, line in enumerate(pathlib.Path(name).read_text().splitlines(), 1)\n"
+        f"    if re.search({pattern!r}, line)]\n"
+        f"found = grep({pattern!r})\n"
+        "print(type(found) is list and found == expected)"
+    )
+    run = await run_script(project, code)
+    assert run.output.splitlines()[-1] == "True"
+
+
+async def test_grep_prints_the_code_of_a_name_once_per_script(project):
+    session = Session(project)
+    try:
+        first = await session.run("grep('alpha')\ngrep('alpha', 'src/b.py')\nNone")
+        second = await session.run("grep('alpha')\nNone")
+    finally:
+        await session.close()
+    assert first.output.count("def alpha():") == 1
+    assert second.output == first.output
+
+
+async def test_grep_of_a_name_with_several_definitions_lists_places_without_code(project):
+    for index in range(12):
+        (project / "src" / f"c{index:02}.py").write_text("def alpha():\n    return 3\n")
+    run = await run_script(project, "grep('alpha')\nNone")
+    lines = run.output.splitlines()
+    assert lines[0].startswith("[«alpha»: определений 13")
+    assert lines[1:3] == ["  src/a.py:1: a.alpha", "  src/c00.py:1: c00.alpha"]
+    assert "ещё 3" in lines[-1] and "definition('alpha')" in lines[-1]
+    assert "return" not in run.output
+
+
+async def test_grep_shows_calls_before_other_mentions_and_caps_them(project):
+    uses = "handlers = [\n" + "    alpha,\n" * 12 + "]\nalpha()\n"
+    (project / "src" / "aa.py").write_text(f"from a import alpha\n\n{uses}")
+    run = await run_script(project, "grep('alpha')\nNone")
+    lines = run.output.splitlines()
+    assert lines[5:9] == [f"  {line}" for line in [*CALLERS_OF_ALPHA[:2], "src/aa.py:17: aa", CALLERS_OF_ALPHA[2]]]
+    assert lines[9] == "  src/aa.py:10: alpha (reference)"
+    assert lines[-1] == "  ... ещё 6: callers('alpha')"
+    assert len(lines) == 16
+
+
+async def test_grep_names_the_call_that_gives_a_function_too_long_to_print(project):
+    body = "".join(f"    value_{index} = {index}\n" for index in range(400))
+    (project / "src" / "long.py").write_text(f"def long_one():\n{body}\n\nlong_one()\n")
+    run = await run_script(project, "grep('long_one')\nNone")
+    assert "src/long.py:1-401" in run.output
+    assert "source('long_one')" in run.output
+    assert "src/long.py:404: long" in run.output
+    assert "value_0" not in run.output
+
+
+async def test_grep_over_many_names_keeps_the_added_text_bounded(project):
+    body = "".join(f"    value_{index} = {index}\n" for index in range(100))
+    names = [f"part_{index}" for index in range(40)]
+    (project / "src" / "parts.py").write_text("\n\n".join(f"def {name}():\n{body}" for name in names))
+    run = await run_script(project, f"for name in {names!r}:\n    assert grep(name)")
+    assert not run.failed
+    assert "def part_0():" in run.output
+    assert len(run.output) <= 5000
+
+
+async def test_code_printed_by_grep_is_not_counted_as_a_read(project):
+    code = "grep('alpha')\nread('src/a.py')\nread('src/b.py')\nprint('done')"
+    run = await run_script(
+        project, code, write_prefixes=["plans/"], draft_after_reads=3, draft_path="plans/x.json"
+    )
+    assert run.output.endswith("done")
+    denied = await run_script(
+        project, f"{code}\nread('src/a.py')", write_prefixes=["plans/"], draft_after_reads=3
+    )
+    assert "Чтение не выполнено" in denied.output
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"main.go": "func alpha() {}\n", "web/app.js": "function alpha() {}\nalpha()\n"},
+        {"notes.md": "alpha\n"},
+    ],
+    ids=["other-languages", "text"],
+)
+async def test_grep_in_a_project_without_python_prints_only_the_matches(tmp_path, files):
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    run = await run_script(tmp_path, "print(chr(10).join(grep('alpha')))")
+    expected = [
+        f"{name}:{number}:{line}"
+        for name, text in sorted(files.items())
+        for number, line in enumerate(text.splitlines(), 1)
+    ]
+    assert not run.failed
+    assert run.output.splitlines() == expected
+
+
+@pytest.mark.parametrize("folder", ["", "lib/deep/pkg/", "Source Code/"])
+async def test_grep_and_source_find_code_in_any_directory_layout(tmp_path, folder):
+    path = tmp_path / folder / "tool.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("def alpha():\n    return 1\n\n\nalpha()\n")
+    (tmp_path / "broken.py").write_text("def alpha(:\n")
+    run = await run_script(tmp_path, "matches = grep('alpha')\nprint(len(matches))\nprint(source('alpha'))")
+    code = f"{folder}tool.py:1-2\ndef alpha():\n    return 1"
+    assert not run.failed
+    assert run.output.startswith(f"[определение «alpha»:]\n{code}\n[кто вызывает")
+    assert run.output.endswith(f"\n3\n{code}")
 
 
 async def test_code_graph_answers_are_capped_at_two_hundred_lines(project):

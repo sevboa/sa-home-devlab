@@ -65,7 +65,8 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
         'def grep(pattern: str, prefix: str = "", context: int = 0) -> list[str]: ...',
         ("Python regular expression over the lines of files whose path starts with prefix; "
         "returns a list of strings \"path:n:line\" (context \"path-n-line\"), at most 200; "
-        "there is no shell, so slice in Python: grep(...)[:40], not | head"),
+        "when pattern is the name of a project function, method or class, its code and callers "
+        "are printed separately; there is no shell, so slice in Python: grep(...)[:40], not | head"),
     ),
     (
         "definition",
@@ -75,10 +76,11 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "source",
-        "def source(name: str) -> str: ...",
+        "def source(name: str, full: bool = False) -> str: ...",
         ("code of one function, method or class by name: first line \"path:start-end\", then its exact "
-        "text with decorators; several definitions - the same lines as definition(), pass the name "
-        "with its class or module"),
+        "text with decorators; a big class - its fields and a list of methods, one method - "
+        "source(\"Class.method\"), all the code - full=True; several definitions - the same lines "
+        "as definition(), pass the name with its class or module"),
     ),
     (
         "replace_source",
@@ -91,8 +93,8 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
     (
         "outline",
         "def outline(path: str) -> list[str]: ...",
-        ("contents of a .py file: lines \"start-end: qualified name\" for every class, function and "
-        "method; cheaper than read() of a large file"),
+        ("contents of a .py file: lines \"start-end: name(parameters)\" for every class, function and "
+        "method, nested ones indented; cheaper than read() of a large file"),
     ),
     (
         "callers",

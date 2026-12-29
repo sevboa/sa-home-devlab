@@ -345,6 +345,7 @@ class AgentWorker(WorkerLoops):
             use_prompt_style=passport.use_prompt_style,
             call_adapter=adapter.name,
             locked_paths=tuple(job.params.get(protocol.PARAM_EPIC_LOCKED) or ()),
+            answers_question=protocol.PARAM_ARCHITECT_ANSWERS in job.params,
             skip_tests=tuple(job.params.get(protocol.PARAM_EPIC_SKIP_TESTS) or ()),
             free_reads=tuple(sorted(free_read_paths(job.task))),
             draft_path=draft_path(job.task, spec.write_prefixes),

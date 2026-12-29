@@ -223,7 +223,7 @@ async def test_replace_source_keeps_the_text_of_multiline_strings(project):
 
 async def test_outline_starts_a_decorated_function_at_its_decorator(with_decorated):
     run = await run_script(with_decorated, "print(outline('src/d.py')[0])")
-    assert run.output == "4-6: d.slow"
+    assert run.output == "4-6: slow(value)"
 
 
 async def test_source_returns_the_new_text_after_replace_source(project):
@@ -250,8 +250,104 @@ async def test_outline_lists_every_definition_in_file_order(project):
     )
     run = await run_script(project, "print(chr(10).join(outline('src/g.py')))")
     assert run.output.splitlines() == [
-        "1-4: g.outer",
-        "2-3: g.outer.inner",
-        "7-9: g.Box",
-        "8-9: g.Box.slow",
+        "1-4: outer()",
+        "2-3:   inner()",
+        "7-9: class Box",
+        "8-9:   slow(self)",
     ]
+
+
+async def test_printed_outline_takes_a_line_per_definition_also_after_a_slice(project):
+    run = await run_script(project, "print(outline('src/a.py'))\nprint(outline('src/a.py')[2:])")
+    assert run.output.splitlines() == [
+        "1-2: alpha()",
+        "5-6: helper()",
+        "9-11: class Widget",
+        "10-11:   method(self)",
+        "9-11: class Widget",
+        "10-11:   method(self)",
+    ]
+
+
+async def test_outline_shows_parameter_names_and_shortens_a_long_list(project):
+    many = ", ".join(f"parameter_{index}" for index in range(20))
+    (project / "src" / "g.py").write_text(
+        "def every(first, /, second: int = 1, *rest, third=None, **others):\n    pass\n"
+        "def named(*, only):\n    pass\n"
+        f"def wide({many}):\n    pass\n"
+    )
+    run = await run_script(project, "print(outline('src/g.py'))")
+    lines = run.output.splitlines()
+    assert lines[:2] == ["1-2: every(first, /, second, *rest, third, **others)", "3-4: named(*, only)"]
+    assert lines[2].startswith("5-6: wide(parameter_0, ") and lines[2].endswith(", ...)")
+    assert len(lines[2]) < 90
+
+
+async def test_outline_of_a_file_without_definitions_stays_an_empty_list(project):
+    (project / "src" / "g.py").write_text("VALUE = 1\n")
+    run = await run_script(project, "print(outline('src/g.py'), len(outline('src/g.py')))")
+    assert run.output == "[] 0"
+
+
+def big_class(methods=60, fields=2):
+    lines = ["@register", "class Big(Base):", '    """About."""']
+    lines += [f"    field_{index}: int = {index}" for index in range(fields)]
+    lines += ["    table = {", "        1: 2,", "    }"]
+    for index in range(methods):
+        lines += ["", f"    def step_{index}(self, value):", f"        total = value + {index}"]
+        lines += ["        total += len(str(total)) * 2", "        return total"]
+    return "\n".join(lines) + "\n"
+
+
+async def test_source_of_a_big_class_gives_its_head_fields_and_methods(project):
+    text = big_class()
+    (project / "src" / "big.py").write_text(text)
+    run = await run_script(project, "print(source('Big'))")
+    lines = run.output.splitlines()
+    assert lines[:9] == [
+        f"src/big.py:1-{len(text.splitlines())}",
+        "@register",
+        "class Big(Base):",
+        '    """About."""',
+        "    field_0: int = 0",
+        "    field_1: int = 1",
+        "    table = { ...",
+        "10-13: step_0(self, value)",
+        "15-18: step_1(self, value)",
+    ]
+    assert "source('Big.step_0')" in lines[-1] and "source('Big', full=True)" in lines[-1]
+    assert "total" not in run.output
+
+
+@pytest.mark.parametrize(("methods", "fields"), [(400, 2), (0, 400), (400, 400)])
+async def test_short_answer_about_a_huge_class_stays_within_the_limit(project, methods, fields):
+    (project / "src" / "big.py").write_text(big_class(methods, fields))
+    run = await run_script(project, "print(source('Big'))")
+    assert "... ещё " in run.output
+    assert len(run.output) < 4000
+    assert ("source('Big.step_0')" in run.output) is (methods > 0)
+
+
+async def test_calls_named_in_the_short_answer_give_the_exact_code(project):
+    text = big_class()
+    (project / "src" / "big.py").write_text(text)
+    code = "print(source('Big', full=True))\nprint(source('Big.step_0'))"
+    run = await run_script(project, code)
+    method = "\n".join(text.splitlines()[9:13])
+    assert run.output == (
+        f"src/big.py:1-{len(text.splitlines())}\n{text.rstrip()}\nsrc/big.py:10-13\n{method}"
+    )
+
+
+async def test_source_of_a_long_function_gives_all_of_it(project):
+    body = "".join(f"    value_{index} = {index}\n" for index in range(400))
+    (project / "src" / "long.py").write_text(f"def long_one():\n{body}")
+    run = await run_script(project, "print(source('long_one'))")
+    assert run.output == f"src/long.py:1-401\ndef long_one():\n{body}".rstrip()
+
+
+async def test_replace_source_of_a_big_class_replaces_all_of_it(project):
+    (project / "src" / "big.py").write_text(f"VALUE = 1\n\n\n{big_class()}")
+    run = await run_script(project, "replace_source('Big', 'class Big:\\n    pass\\n')")
+    assert not run.failed
+    assert (project / "src" / "big.py").read_text() == "VALUE = 1\n\n\nclass Big:\n    pass\n"
