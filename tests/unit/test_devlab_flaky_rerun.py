@@ -288,19 +288,17 @@ async def test_rerun_timeout_keeps_first_result(env):
 
 
 class RerunStopRunner(ScriptedTestRunner):
-    def __init__(self, *results: RunResult) -> None:
+    def __init__(self, *results: RunResult, hold_run: int = 1) -> None:
         super().__init__(*results)
-        self.second_started = asyncio.Event()
-        self.finished = asyncio.Event()
+        self.hold_run = hold_run
+        self.started = asyncio.Event()
         self._release = asyncio.Event()
         self.cancelled: list[str] = []
 
     async def run(self, request) -> RunResult:
         self.requests.append(request)
-        if len(self.requests) == 1:
-            await asyncio.sleep(0.2)
-        else:
-            self.second_started.set()
+        if len(self.requests) == self.hold_run:
+            self.started.set()
             await self._release.wait()
         return self.results.pop(0)
 
@@ -310,7 +308,7 @@ class RerunStopRunner(ScriptedTestRunner):
 
 
 async def test_stop_during_rerun_stops_job(env):
-    runner = RerunStopRunner(run(1, ONE_FAILED), run(0, RERUN_PASSED_A), run(0, RERUN_PASSED_A))
+    runner = RerunStopRunner(run(1, ONE_FAILED), run(0, RERUN_PASSED_A), hold_run=2)
     ref = f"{protocol.TEST_BRANCH_PREFIX}{CLIENT}/1"
     await env.push(ref, {".devlab.toml": SPEC})
     job_id = await env.submit(ref)
@@ -318,7 +316,7 @@ async def test_stop_during_rerun_stops_job(env):
 
     running = asyncio.create_task(worker.claim_once())
     async with asyncio.timeout(20):
-        await runner.second_started.wait()
+        await runner.started.wait()
     await env.mcp.call(protocol.TOOL_STOP, id=job_id)
     await worker.poll_once()
     runner._release.set()
@@ -422,7 +420,7 @@ async def test_rerun_skipped_when_failed_lines_disagree_with_summary(env):
 
 
 async def test_stop_during_first_run_skips_rerun(env):
-    runner = RerunStopRunner(run(1, ONE_FAILED))
+    runner = RerunStopRunner(run(1, ONE_FAILED), hold_run=1)
     ref = f"{protocol.TEST_BRANCH_PREFIX}{CLIENT}/1"
     await env.push(ref, {".devlab.toml": SPEC})
     job_id = await env.submit(ref)
@@ -430,7 +428,7 @@ async def test_stop_during_first_run_skips_rerun(env):
 
     running = asyncio.create_task(worker.claim_once())
     async with asyncio.timeout(20):
-        await asyncio.sleep(0.1)
+        await runner.started.wait()
         await env.mcp.call(protocol.TOOL_STOP, id=job_id)
         await worker.poll_once()
     await asyncio.wait_for(running, timeout=10)
