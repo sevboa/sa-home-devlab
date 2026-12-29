@@ -59,6 +59,7 @@ class CatalogEntry:
     context: int = 0
     exhausted: bool = False
     prompt_set: str = protocol.DEFAULT_PROMPT_SET
+    family: str = ""
     include_setting: bool = False
     use_prompt_style: bool = False
     call_adapter: str = protocol.DEFAULT_CALL_ADAPTER
@@ -78,6 +79,7 @@ class CatalogEntry:
             context=parse_context(data.get(protocol.MODEL_CONTEXT)),
             exhausted=isinstance(used, dict) and _exhausted(used),
             prompt_set=data.get(protocol.MODEL_PROMPT_SET) or protocol.DEFAULT_PROMPT_SET,
+            family=data.get(protocol.MODEL_FAMILY) or "",
             include_setting=bool(data.get(protocol.MODEL_INCLUDE_SETTING, False)),
             use_prompt_style=bool(data.get(protocol.MODEL_USE_PROMPT_STYLE, False)),
             call_adapter=data.get(protocol.MODEL_CALL_ADAPTER) or protocol.DEFAULT_CALL_ADAPTER,
@@ -92,6 +94,7 @@ class CatalogEntry:
 @dataclass(frozen=True)
 class ModelPassport:
     prompt_set: str = protocol.DEFAULT_PROMPT_SET
+    family: str = ""
     include_setting: bool = False
     use_prompt_style: bool = False
     call_adapter: str = protocol.DEFAULT_CALL_ADAPTER
@@ -103,6 +106,7 @@ def resolve_passport(entries: Sequence[CatalogEntry]) -> ModelPassport:
     chosen = min(entries, key=lambda entry: entry.gateway)
     return ModelPassport(
         prompt_set=chosen.prompt_set,
+        family=chosen.family,
         include_setting=chosen.include_setting,
         use_prompt_style=chosen.use_prompt_style,
         call_adapter=chosen.call_adapter,

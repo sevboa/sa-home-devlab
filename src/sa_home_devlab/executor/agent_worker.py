@@ -370,7 +370,7 @@ class AgentWorker(WorkerLoops):
         spend.switch_model(job.model)
         entries = await self._catalog.entries(job.model)
         rules = await job_setup.read_rules(
-            run, project, repo.base, external, self._settings.specs_dir
+            run, project, repo.base, external, self._settings.specs_dir, passport.family
         )
         limits = job_setup.limits_for(self._settings.limits, spend, entries, profile)
         spend.set_context_limit(limits.context_tokens)
