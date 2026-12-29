@@ -11,7 +11,7 @@ from aiohttp.test_utils import TestServer
 
 from sa_home_devlab import protocol
 from sa_home_devlab.agent.context import FOLDED_OUTPUT, FOLDED_OUTPUT_PREFIX, REASONING_FIELD
-from sa_home_devlab.agent.guard import FinishGuard
+from sa_home_devlab.agent.guard import TESTS_NOT_RUN, FinishGuard
 from sa_home_devlab.agent.loop import CODE_NUDGE_TEXT, NUDGE_TEXT, AgentLoop
 from sa_home_devlab.agent.loop_finish import CODE_FINISH_REJECTED, FINISH_REJECTED
 from sa_home_devlab.agent.loop_state import AgentLimits, AgentStatus
@@ -170,12 +170,19 @@ async def test_finish_ignores_diff_outside_prefix(tmp_path):
     assert "нет изменений" in model.seen[-1][-1]["content"]
 
 
-async def test_finish_rejected_on_red_tests_and_checks(tmp_path):
-    spec = AgentSpec(
-        test_argv=RED_TEST,
-        checks=((sys.executable, "-c", "print('страж'); raise SystemExit(2)"),),
-        diff_prefixes=("src/",),
-    )
+@pytest.mark.parametrize(
+    ("checks", "shown", "hidden"),
+    [
+        (
+            ((sys.executable, "-c", "print('страж'); raise SystemExit(2)"),),
+            ("страж", TESTS_NOT_RUN),
+            ("тесты не зелёные", "boom"),
+        ),
+        ((), ("тесты не зелёные", "boom"), (TESTS_NOT_RUN,)),
+    ],
+)
+async def test_finish_reports_red_checks_before_running_tests(tmp_path, checks, shown, hidden):
+    spec = AgentSpec(test_argv=RED_TEST, checks=checks, diff_prefixes=("src/",))
     model = ScriptedChatModel(
         edit(), tool_reply(TOOL_FINISH, summary="готово"), tool_reply(TOOL_RUN_TESTS, "t")
     )
@@ -183,7 +190,8 @@ async def test_finish_rejected_on_red_tests_and_checks(tmp_path):
     result = await loop.run("s", "t")
     assert result.status is AgentStatus.ASKED
     answer = model.seen[-1][-1]["content"]
-    assert "тесты не зелёные" in answer and "boom" in answer and "страж" in answer
+    assert all(text in answer for text in shown)
+    assert not any(text in answer for text in hidden)
 
 
 async def test_tool_errors_do_not_stop_loop(tmp_path):

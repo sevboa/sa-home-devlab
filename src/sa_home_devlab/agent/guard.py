@@ -47,6 +47,9 @@ PLANS_DIR = "plans/"
 PLAN_SUFFIX = ".json"
 PLAN_FIELDS = ("title", "paths")
 COLLECT_ARGS = ("--collect-only", "-q")
+TESTS_NOT_RUN = (
+    "тесты ещё не запускались: сначала исправь причины выше, тесты пойдут на следующей сдаче"
+)
 COLLECT_BROKEN = (
     "тест не собирается (ошибка на уровне модуля), а тесты до кода обязаны собираться:\n"
     "{output}\n"
@@ -274,6 +277,9 @@ class FinishGuard:
             self._on_phase(True)
         try:
             async with self._heavy:
+                failures += await self._checks()
+                if failures:
+                    return [*failures, TESTS_NOT_RUN] if spec.test_argv else failures
                 own = await self._own_test_files() if spec.test_argv else []
                 if own:
                     failures += await self._uncollectable(own)
@@ -294,7 +300,6 @@ class FinishGuard:
                             )
                 if own and not failures:
                     await self._record_red(own)
-                failures += await self._checks()
         finally:
             if self._on_phase is not None:
                 self._on_phase(False)

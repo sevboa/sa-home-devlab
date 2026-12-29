@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from sa_home_devlab.agent.guard import FinishGuard
+from sa_home_devlab.agent.guard import TESTS_NOT_RUN, FinishGuard
 from sa_home_devlab.agent.sandbox import ExecResult, LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
 
@@ -79,6 +79,18 @@ async def test_ruff_failure_causes_guard_denial(tmp_path):
     failures = await guard.verify_green()
     assert len(failures) == 1
     assert "ruff" in failures[0]
+
+
+@pytest.mark.asyncio
+async def test_red_check_stops_before_tests(tmp_path):
+    sandbox = ScopeSandbox(tmp_path, ["src/a.py"], exec_result=ExecResult(1, "ruff error"))
+    spec = AgentSpec(
+        test_argv=("python", "-m", "pytest", "-q"), checks=(("ruff", "check", "src", "tests"),)
+    )
+    failures = await FinishGuard(sandbox, spec).verify_green()
+    assert sandbox.exec_argv_list == [["ruff", "check", "src/a.py"]]
+    assert "ruff" in failures[0]
+    assert failures[-1] == TESTS_NOT_RUN
 
 
 @pytest.mark.asyncio
