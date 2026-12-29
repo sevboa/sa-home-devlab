@@ -95,6 +95,7 @@ class Segment:
     tree_fingerprint: str | None = None
     context_tokens: int = 0
     unknown_calls: int = 0
+    read_denials: int = 0
     green_run_steps: int = -1
     edits_since_green: int = 0
     nudged: bool = False
