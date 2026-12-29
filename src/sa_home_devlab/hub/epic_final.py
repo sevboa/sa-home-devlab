@@ -6,11 +6,12 @@ from typing import Any
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub.epic_plan import plan_test_files
-from sa_home_devlab.hub.task_parts import CHECK_PREFIX, compose_task
+from sa_home_devlab.hub.task_parts import compose_task
 
 FINAL_RUN_TITLE = "финальный прогон тестов"
 FIX_TITLE = "Починка после финального прогона {job_id}"
 TEST_FAILURE_EXIT_CODES = frozenset({1, 2})
+CHECK_LINE = "Проверка: {files}"
 REASON_CHARS = 200
 WAIT_TAIL_CHARS = 1000
 CONTINUE_HINT = "Устрани причину и продолжи эпик (devlab_epic_resume): прогон начнётся заново."
@@ -118,7 +119,7 @@ def fix_task_text(job_id: str, verdict: FinalFix, test_files: Sequence[str]) -> 
         )
     bounds = [FIX_BOUNDS]
     if test_files:
-        bounds.append(CHECK_PREFIX + " ".join(test_files))
+        bounds.append(CHECK_LINE.format(files=" ".join(test_files)))
     return compose_task(
         {protocol.TASK_GOAL: "\n".join(goal), protocol.TASK_BOUNDS: "\n".join(bounds)}
     )
