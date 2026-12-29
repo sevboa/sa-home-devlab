@@ -1421,6 +1421,20 @@ def _draft_denial(limit):
     )
 
 
+def _reads_left_note(reads_before):
+    limit = _CONFIG.get("draft_after_reads", 0)
+    left = limit - _STATE["reads"]
+    if not limit or _STATE["drafted"] or _STATE["reads"] == reads_before or left > limit // 2:
+        return None
+    if _CONFIG.get("draft_needs_tests", False):
+        draft = "новой функции test_ в tests/"
+    else:
+        draft = f"файла в {_draft_where()}"
+    if left > 0:
+        return f"[чтений до записи {draft} осталось: {left}; потом чтение закроется до этой записи]"
+    return f"[чтения закрыты до записи {draft}; следующий блок начни с неё]"
+
+
 def _over_limit_note():
     if not _STATE["over_limit"]:
         return None
@@ -2003,6 +2017,7 @@ def _run_one(code):
     _STATE["grep_shown"].clear()
     _STATE["grep_room"] = _GREP_ADDED_CHARS
     _drop_project_modules()
+    reads_before = _STATE["reads"]
     buffer = io.StringIO()
     failed = False
     denial = None
@@ -2043,6 +2058,9 @@ def _run_one(code):
         over = _over_limit_note()
         if over:
             print(over)
+        reads_left = None if denial or control else _reads_left_note(reads_before)
+        if reads_left:
+            print(reads_left)
         for note in _restore_api():
             print(note)
         try:

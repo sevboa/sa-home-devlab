@@ -404,7 +404,8 @@ async def test_code_printed_by_grep_is_not_counted_as_a_read(project):
     run = await run_script(
         project, code, write_prefixes=["plans/"], draft_after_reads=3, draft_path="plans/x.json"
     )
-    assert run.output.endswith("done")
+    assert "done" in run.output.splitlines()
+    assert "Чтение не выполнено" not in run.output
     denied = await run_script(
         project, f"{code}\nread('src/a.py')", write_prefixes=["plans/"], draft_after_reads=3
     )
