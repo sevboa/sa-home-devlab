@@ -31,6 +31,7 @@ base_required = "base_branch is required unless depends_on has exactly one id. C
 base_missing = "the hub has no branch '$branch'. Create it: devlab_base project=$project name=<short-name> from_ref=<branch or tag from devlab_branches>, then pass base_branch=base/<short-name>; from a working copy: git push $git_path HEAD:$branch"
 test_ref_missing = "the hub has no ref '$ref'. Pass a hub branch (agent/<id>, epic/<id>, base/<name> from devlab_branches) or push a snapshot: git push $git_path HEAD:$snapshot"
 project_missing = "no project '$project'; see devlab_projects"
+review_diff_empty = "nothing to review: '$base' has no commits that '$compare' lacks. base_branch is the branch under review, compare_ref is the older one; they are probably swapped"
 ref_missing = "$field: the hub has no '$ref'; see devlab_branches"
 from_ref_missing = "from_ref '$ref' is neither on the hub nor in the main repository; see devlab_branches"
 from_ref_no_upstream = "from_ref '$ref': no such hub branch, and no main repository is configured for '$project'; see devlab_branches"
@@ -178,7 +179,7 @@ profile = "Agent role profile: executor (default), executor-code, executor-xs, t
 purpose = "Purpose: fix (urgent fix, runs before dev), dev (development, default) or bench (benchmark on the stand, yields to dev)."
 depends_on = "Ids of tasks that must finish (done) before this one starts."
 fallback = "Fallback remote model: used when the main one is busy or unavailable."
-compare_ref = "Optional hub branch for a review job: the executor writes the unified diff against the job base into plans/review/<job_id>.diff inside the sandbox."
+compare_ref = "For a review job: the older hub branch to compare with. base_branch is the branch under review; the executor writes the diff from compare_ref to base_branch into plans/review/<job_id>.diff inside the sandbox."
 
 [tools.devlab_epic_submit]
 description = "Submit an epic: a plan of tasks that run strictly one after another in the branch epic/<id> started from base_branch. Each done task is merged into the epic branch, the next one starts from its new head. The plan is first checked by code (task length, depends_on graph, paths, unique test files); a rejection lists the reasons. A failed task stops the epic: it waits for the owner, the question arrives in the inbox (epic_waiting). After the last task the hub itself queues a full test run on the epic branch; the epic becomes done only after a green run. Failures go to the developer as one task and the run repeats, at most two rounds, then the epic waits for the owner."

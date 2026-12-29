@@ -38,6 +38,20 @@ async def models(ctx: Context) -> Any:
     return await ctx.store.models()
 
 
+async def _nothing_to_review(
+    ctx: Context, project: str, base_branch: str, compare_ref: str
+) -> bool:
+    root = ctx.store.git_root
+    if not base_branch or not await repos.branch_exists(root, project, base_branch):
+        return False
+    return await repos.is_ancestor(
+        root,
+        project,
+        protocol.HEADS_REF_PREFIX + base_branch,
+        protocol.HEADS_REF_PREFIX + compare_ref,
+    )
+
+
 async def submit(
     ctx: Context,
     project: str,
@@ -89,6 +103,8 @@ async def submit(
             ctx.store.git_root, project, compare_ref
         ):
             raise HubError("ref_missing", field="compare_ref", ref=compare_ref)
+        if await _nothing_to_review(ctx, project, base_branch, compare_ref):
+            raise HubError("review_diff_empty", base=base_branch, compare=compare_ref)
     deps = depends_on or []
     files = check_files_of(bounds) if profile in CHECK_PROFILES else []
     for file in files:
