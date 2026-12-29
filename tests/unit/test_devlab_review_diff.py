@@ -188,6 +188,23 @@ async def test_mcp_submit_rejects_missing_compare_ref(env):
     assert exc_info.value.phrase.key == "ref_missing"
 
 
+@pytest.mark.parametrize("compare_ref", [AFTER, BEFORE], ids=["newer", "same"])
+async def test_mcp_submit_rejects_a_review_without_changes(env, compare_ref):
+    await push_review_refs(env)
+    ctx = mcp_core.Context(env.store, CLIENT)
+    with pytest.raises(HubError) as exc_info:
+        await mcp_jobs.submit(
+            ctx,
+            project=PROJECT,
+            model=MODEL,
+            goal="review",
+            bounds="read only",
+            base_branch=BEFORE,
+            compare_ref=compare_ref,
+        )
+    assert exc_info.value.phrase.key == "review_diff_empty"
+
+
 async def test_mcp_submit_rejects_tag_compare_ref(env):
     await push_review_refs(env)
     work = env.tmp_path / "review-src"

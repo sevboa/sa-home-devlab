@@ -298,7 +298,7 @@ async def tests_listing(git_root: Path, project: str, branch: str) -> list[str]:
     return out.splitlines()
 
 
-async def _is_ancestor(git_root: Path, project: str, older: str, newer: str) -> bool:
+async def is_ancestor(git_root: Path, project: str, older: str, newer: str) -> bool:
     result = await run(
         [*_git_dir(git_root, project), "merge-base", "--is-ancestor", older, newer],
         timeout=GIT_TIMEOUT_S,
@@ -311,9 +311,9 @@ async def merge_branch(
 ) -> str:
     old = await rev(git_root, project, target)
     new = await rev(git_root, project, source)
-    if old == new or await _is_ancestor(git_root, project, new, old):
+    if old == new or await is_ancestor(git_root, project, new, old):
         return old
-    if not await _is_ancestor(git_root, project, old, new):
+    if not await is_ancestor(git_root, project, old, new):
         tree_run = await run(
             [*_git_dir(git_root, project), "merge-tree", "--write-tree", old, new],
             timeout=GIT_TIMEOUT_S,
