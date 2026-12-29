@@ -45,6 +45,7 @@ test_done_exit_code = "test_done: exit_code — целое"
 test_done_duration = "test_done: duration_s — неотрицательное число"
 test_done_summary = "test_done: summary — неотрицательные целые $keys"
 test_done_failures = "test_done: failures — список объектов"
+test_done_flaky = "test_done: flaky — список объектов"
 test_done_tail = "test_done: tail — строка"
 project_name_invalid = "имя проекта: a-z, 0-9, дефис, подчёркивание, до 64 символов"
 project_exists = "проект '$name' уже есть"
@@ -228,7 +229,7 @@ wait = "Сколько секунд ждать ответа, до $ask_wait_max.
 id = "Номер прежнего задания ask: вернуть его ответ вместо постановки нового вопроса."
 
 [tools.devlab_test]
-description = "Прогнать тесты проекта на исполнителе. В ref передайте ветку хаба (например agent/<id> или epic/<id>), снимок рабочей копии из test/<ваше имя>/<n> или sha. Задания test идут раньше заданий агентов. Если wait > 0, ждём результат до этого срока, иначе (или если не дождались) вернётся задание, а результат test_done придёт в devlab_inbox."
+description = "Прогнать тесты проекта на исполнителе. Красный прогон с пятью упавшими тестами или меньше перезапускается один раз без xdist: прошедшие со второго раза уходят в поле flaky (их число — summary.flaky), в failures остаются упавшие оба раза; junit.xml — от первого прогона, output.log содержит оба прогона. В ref передайте ветку хаба (например agent/<id> или epic/<id>), снимок рабочей копии из test/<ваше имя>/<n> или sha. Задания test идут раньше заданий агентов. Если wait > 0, ждём результат до этого срока, иначе (или если не дождались) вернётся задание, а результат test_done придёт в devlab_inbox."
 
 [tools.devlab_test.params]
 ref = "Ветка или коммит в репозитории проекта."

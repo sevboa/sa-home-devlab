@@ -144,6 +144,7 @@ async def test_full_test_job_path(env):
         protocol.SUMMARY_FAILED: 0,
         protocol.SUMMARY_ERRORS: 0,
         protocol.SUMMARY_SKIPPED: 0,
+        protocol.SUMMARY_FLAKY: 0,
     }
     assert result[protocol.PAYLOAD_TAIL] == PASSED.decode()
     (request,) = runner.requests

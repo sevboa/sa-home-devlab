@@ -40,6 +40,7 @@ FINISH_LOOP_REASON_CHARS = 600
 FINISH_ACCEPTED = "принято"
 FINISH_ACCEPTED_BASE_RED = "принято; красные на базе, не блокируют: {tests}"
 BASE_RED_SUMMARY = "\n\nКрасные на базе (не блокировали финиш): {tests}"
+FLAKY_PASSED = "Прошли со второго раза: {tests}"
 STEP_ACCEPTED = "шаг принят"
 STEP_TITLE_NUMBERS = re.compile(r"^\s*(\d+(?:\s*(?:[–-]|,)\s*\d+)*)")
 FINISH_STEP_TITLE = "{number}: закрыт на finish: {summary}"
@@ -140,12 +141,22 @@ class Finisher:
             return rejected + "\n" + "\n".join(failures), None
         self._finish_signature, self._finish_repeats = "", 0
         await self._close_open_steps(summary.strip())
-        final = summary.strip() + red_tests_block(self._guard.red_tests)
+        flaky_tests = self._guard.flaky
+        flaky_line = FLAKY_PASSED.format(tests=", ".join(flaky_tests)) if flaky_tests else ""
+        reply_break = "\n" if flaky_line else ""
+        summary_break = "\n\n" if flaky_line else ""
+        final = (
+            summary.strip()
+            + red_tests_block(self._guard.red_tests)
+            + summary_break
+            + flaky_line
+        )
         excused = ", ".join(self._guard.excused)
         if not excused:
-            return FINISH_ACCEPTED, final
-        return FINISH_ACCEPTED_BASE_RED.format(tests=excused), final + BASE_RED_SUMMARY.format(
-            tests=excused
+            return FINISH_ACCEPTED + reply_break + flaky_line, final
+        return (
+            FINISH_ACCEPTED_BASE_RED.format(tests=excused) + reply_break + flaky_line,
+            final + BASE_RED_SUMMARY.format(tests=excused),
         )
 
     async def _close_open_steps(self, summary: str) -> None:
