@@ -3,19 +3,34 @@ from __future__ import annotations
 import pytest
 
 from sa_home_devlab.agent.guard import FinishGuard
-from sa_home_devlab.agent.loop_finish import FINISH_ACCEPTED, FINISH_REJECTED, Finisher
+from sa_home_devlab.agent.loop_finish import (
+    FINISH_ACCEPTED,
+    FINISH_ACCEPTED_BASE_RED,
+    FINISH_REJECTED,
+    Finisher,
+)
 from sa_home_devlab.agent.loop_state import Segment
 from sa_home_devlab.agent.sandbox import ExecResult, LocalSandbox
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.tools import ToolBox
+from sa_home_devlab.hub.epic_plan import parse_red_tests
 
 PYTEST_ARGV = ("pytest", "-q")
 SPEC = AgentSpec(test_argv=PYTEST_ARGV)
+SPEC_EXPECT_RED = AgentSpec(test_argv=PYTEST_ARGV, expect_red=True)
 FLAKY_ID = "tests/unit/test_flaky_target.py::test_flaky"
 MINE_ID = "tests/unit/test_flaky_target.py::test_mine"
 STRANGER_ID = "tests/unit/test_stranger_target.py::test_stranger"
+STRANGER_FLAKY_ID = "tests/unit/test_stranger_target.py::test_stranger_flaky"
 GREEN_PASS = "1 passed in 1s"
-FLAKY_LINE = f"Прошли со второго раза: {FLAKY_ID}"
+
+
+def flaky_line(test_id):
+    return f"Прошли со второго раза: {test_id}"
+
+
+FLAKY_LINE = flaky_line(FLAKY_ID)
+STRANGER_FLAKY_LINE = flaky_line(STRANGER_FLAKY_ID)
 
 
 def failed_out(ids, passed=0):
@@ -66,10 +81,10 @@ async def test_finish_reports_flaky_tests_passed_on_rerun(tmp_path):
     )
     reply, final = await finish(finisher)
     assert reply.startswith(FINISH_ACCEPTED)
-    assert FLAKY_LINE in reply
+    assert FLAKY_LINE in reply.splitlines()
     assert "красные на базе" not in reply
     assert final.startswith("готово")
-    assert FLAKY_LINE in final
+    assert FLAKY_LINE in final.splitlines()
     assert "красные на базе" not in final
 
 
@@ -81,22 +96,20 @@ async def test_finish_reports_flaky_and_base_red_together(tmp_path):
         {FLAKY_ID: ExecResult(0, GREEN_PASS)},
     )
     reply, final = await finish(finisher)
-    assert FLAKY_LINE in reply
-    assert f"красные на базе, не блокируют: {STRANGER_ID}" in reply
-    assert FLAKY_LINE in final
-    assert f"Красные на базе (не блокировали финиш): {STRANGER_ID}" in final
+    assert FLAKY_LINE in reply.splitlines()
+    assert FINISH_ACCEPTED_BASE_RED.format(tests=STRANGER_ID) in reply.splitlines()
+    assert FLAKY_LINE in final.splitlines()
+    assert f"Красные на базе (не блокировали финиш): {STRANGER_ID}" in final.splitlines()
 
 
 @pytest.mark.parametrize(
-    "full_ids,base_result,alone_results,has_flaky",
+    "full_ids,base_result,alone_results",
     [
-        ((STRANGER_ID,), ExecResult(1, failed_out((STRANGER_ID,))), {}, False),
-        ((), ExecResult(0, GREEN_PASS), {}, False),
+        ((STRANGER_ID,), ExecResult(1, failed_out((STRANGER_ID,))), {}),
+        ((), ExecResult(0, GREEN_PASS), {}),
     ],
 )
-async def test_finish_without_flaky_has_no_rerun_line(
-    tmp_path, full_ids, base_result, alone_results, has_flaky
-):
+async def test_finish_without_flaky_has_no_rerun_line(tmp_path, full_ids, base_result, alone_results):
     full = ExecResult(1, failed_out(full_ids)) if full_ids else ExecResult(0, GREEN_PASS)
     finisher, _ = make_finisher(tmp_path, [full], base_result, alone_results)
     reply, final = await finish(finisher)
@@ -147,3 +160,26 @@ async def test_finish_skips_rerun_for_test_file_changed_by_agent(tmp_path):
     assert "тесты не зелёные" in reply
     assert final is None
     assert sandbox.alone_calls_ids == []
+
+
+async def test_finish_keeps_flaky_line_separate_from_own_red_block(tmp_path):
+    sandbox = FlakySandbox(
+        tmp_path,
+        [
+            ExecResult(0, GREEN_PASS),
+            ExecResult(1, failed_out((STRANGER_ID, STRANGER_FLAKY_ID), passed=1)),
+            ExecResult(1, failed_out((MINE_ID,))),
+        ],
+        ExecResult(1, failed_out((STRANGER_ID,))),
+        {STRANGER_FLAKY_ID: ExecResult(0, GREEN_PASS)},
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/app.py").write_text("VALUE = 1\n")
+    own = tmp_path / "tests/unit/test_flaky_target.py"
+    own.parent.mkdir(parents=True)
+    own.write_text("def test_mine():\n    assert 0\n")
+    finisher = Finisher(FinishGuard(sandbox, SPEC_EXPECT_RED), ToolBox(sandbox, SPEC_EXPECT_RED), None)
+    reply, final = await finish(finisher)
+    assert reply.startswith(FINISH_ACCEPTED)
+    assert STRANGER_FLAKY_LINE in final.splitlines()
+    assert parse_red_tests(final) == [MINE_ID]
