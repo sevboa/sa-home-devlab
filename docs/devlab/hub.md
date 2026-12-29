@@ -22,7 +22,7 @@ all_jobs_clients = ["web"]
 (`agent/spend.py`); порог 70 % считает `limit_watch.py` (корень пакета): ресурс близок к лимиту, если
 `used * 10 >= maximum * 7` в целых числах (`threshold(maximum) = maximum * 7`, сравнение в `near` и `crossed`). Когда `hub/queue_observe.py` (`note_live`) видит переход через порог
 (`limit_watch.crossed`: прежнее значение ниже порога, отсутствовало или больше нового — начался новый
-отрезок) в обоих сравнениях, хаб один раз посылает клиенту сообщение `limit_warning` с payload
+отрезок), хаб один раз посылает клиенту сообщение `limit_warning` с payload
 `{resource, used, max}`, шлёт шину `devlab_job` с `kind: limit_warning`, level low, text «шаги 42/60»
 (`limit_watch.bus_text`) и подписчикам чата «[devlab] abc123: близко к лимиту — шаги 42/60»
 (`hub/watch_push.py`, `on_limit_warning`); id чат-событий уникальны по номеру сообщения. `limit_warning`
