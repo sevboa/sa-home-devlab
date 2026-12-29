@@ -57,12 +57,12 @@ async def _dump_all(db: Database, tables: set[str] | None = None) -> dict[str, l
     return dump
 
 
-async def test_fresh_db_migrates_to_v2_with_all_tables_and_indexes(tmp_path):
+async def test_fresh_db_migrates_to_current_version_with_all_tables_and_indexes(tmp_path):
     db = Database(tmp_path / "hub.sqlite")
     await db.open()
     try:
-        assert await schema.migrate(db) == 2
-        assert await _user_version(db) == 2
+        assert await schema.migrate(db) == schema.SCHEMA_VERSION
+        assert await _user_version(db) == schema.SCHEMA_VERSION
         assert await _tables(db) == EXPECTED_TABLES
         assert await _indexes(db) == EXPECTED_INDEXES
         assert "carried_red" in await _columns(db, "epics")
@@ -72,18 +72,18 @@ async def test_fresh_db_migrates_to_v2_with_all_tables_and_indexes(tmp_path):
         await db.close()
 
 
-async def test_migrate_v2_is_idempotent_noop(tmp_path, monkeypatch):
+async def test_migrate_current_version_is_idempotent_noop(tmp_path, monkeypatch):
     db = Database(tmp_path / "hub.sqlite")
     await db.open()
     try:
-        assert await schema.migrate(db) == 2
+        assert await schema.migrate(db) == schema.SCHEMA_VERSION
 
         async def boom(_db: Database) -> None:
-            raise AssertionError("migration must not run on v2")
+            raise AssertionError("migration must not run on current version")
 
-        monkeypatch.setattr(schema, "MIGRATIONS", ((1, boom), (2, boom)))
-        assert await schema.migrate(db) == 2
-        assert await _user_version(db) == 2
+        monkeypatch.setattr(schema, "MIGRATIONS", ((1, boom), (2, boom), (3, boom)))
+        assert await schema.migrate(db) == schema.SCHEMA_VERSION
+        assert await _user_version(db) == schema.SCHEMA_VERSION
     finally:
         await db.close()
 
@@ -148,8 +148,8 @@ async def test_v0_full_db_emulating_live_migrates_byte_for_byte(tmp_path):
         legacy_tables = await _tables(db)
         before = await _dump_all(db, legacy_tables)
 
-        assert await schema.migrate(db) == 2
-        assert await _user_version(db) == 2
+        assert await schema.migrate(db) == schema.SCHEMA_VERSION
+        assert await _user_version(db) == schema.SCHEMA_VERSION
         assert await _dump_all(db, legacy_tables) == before
         assert await _dump_all(db, {"watch_subscriptions"}) == {"watch_subscriptions": []}
         assert (await db.fetch_one("PRAGMA integrity_check")) == {"integrity_check": "ok"}
@@ -258,8 +258,8 @@ async def test_legacy_v0_missing_columns_and_old_pk_migrates_to_v2(tmp_path):
         await db.conn.execute("PRAGMA user_version = 0")
         await db.conn.commit()
 
-        assert await schema.migrate(db) == 2
-        assert await _user_version(db) == 2
+        assert await schema.migrate(db) == schema.SCHEMA_VERSION
+        assert await _user_version(db) == schema.SCHEMA_VERSION
         tables = await _tables(db)
         assert tables == EXPECTED_TABLES
         assert not any(name.endswith("_legacy") for name in tables)
@@ -346,7 +346,7 @@ async def test_v1_upgrade_to_v2_creates_working_watch_subscriptions_keeps_rows(t
     db = await _build_v1_db(tmp_path)
     try:
         assert await schema.migrate(db) == schema.SCHEMA_VERSION
-        assert await _user_version(db) == 2
+        assert await _user_version(db) == schema.SCHEMA_VERSION
         assert await _tables(db) == EXPECTED_TABLES
         assert await _pk_columns(db, "watch_subscriptions") == {"chat_id", "watched_id"}
 
@@ -399,11 +399,31 @@ async def test_migrate_database_already_at_version_left_as_is(tmp_path):
             " ORDER BY chat_id, watched_id"
         )
         assert await schema.migrate(db) == schema.SCHEMA_VERSION
-        assert await _user_version(db) == 2
+        assert await _user_version(db) == schema.SCHEMA_VERSION
         assert await _tables(db) == before_tables
         assert await db.fetch_all(
             "SELECT chat_id, watched_id FROM watch_subscriptions"
             " ORDER BY chat_id, watched_id"
         ) == before_watches
+    finally:
+        await db.close()
+
+
+async def test_v2_upgrade_adds_final_run_columns_and_keeps_epics(tmp_path):
+    db = await _build_v1_db(tmp_path)
+    try:
+        for column, _ in schema.FINAL_RUN_COLUMNS:
+            await db.conn.execute(f"ALTER TABLE epics DROP COLUMN {column}")
+        await db.conn.execute(schema.WATCHES_SCHEMA)
+        await db.conn.execute("PRAGMA user_version = 2")
+        await db.conn.commit()
+        before = await db.fetch_one("SELECT * FROM epics")
+        assert await schema.migrate(db) == schema.SCHEMA_VERSION
+        assert await _user_version(db) == schema.SCHEMA_VERSION
+        assert await db.fetch_one("SELECT * FROM epics") == {
+            **before,
+            "final_job_id": None,
+            "final_fix_rounds": 0,
+        }
     finally:
         await db.close()

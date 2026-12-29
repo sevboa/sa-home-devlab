@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pytest
-from sa_home_node.process import run
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import repos
@@ -17,7 +16,6 @@ from sa_home_devlab.hub.epic_plan import (
     tester_locked_files as locked_files,
 )
 from sa_home_devlab.hub.errors import HubError
-from sa_home_devlab.hub.store import HubStore
 from sa_home_devlab.hub.task_parts import (
     check_files_of,
     compose_task,
@@ -25,118 +23,30 @@ from sa_home_devlab.hub.task_parts import (
     title_of,
     title_reasons,
 )
+from tests.unit.support import epic_env
+from tests.unit.support.epic_env import (
+    BASE,
+    CLIENT,
+    EXECUTOR,
+    MODEL,
+    PROJECT,
+    S,
+    claim,
+    commit,
+    executor_finishes,
+    fail,
+    final_run_ends,
+    git,
+    git_input,
+    mktree,
+    plan,
+    submit,
+)
 
-S = protocol
-CLIENT = "claude"
 OTHER = "other"
-EXECUTOR = "worker"
-MODEL = "test-model"
-PROJECT = "demo"
-BASE = "base/start"
 PARTS = {"goal": "g", "bounds": "b"}
 
-
-def plan(count=3):
-    return [
-        {
-            "title": f"шаг {i}",
-            "goal": f"# шаг {i}",
-            "bounds": "b",
-            "model": MODEL,
-            "paths": [f"src/m{i}.py", f"tests/unit/test_m{i}.py"],
-            "depends_on": [i - 1] if i else [],
-        }
-        for i in range(count)
-    ]
-
-
-@pytest.fixture
-async def store(tmp_path):
-    from sa_home_devlab.hub.repos import init_bare
-    hub_store = HubStore(tmp_path)
-    await hub_store.open()
-    await init_bare(hub_store.git_root, PROJECT)
-    await hub_store.queue.projects.add(PROJECT)
-    await git(
-        hub_store,
-        "update-ref",
-        S.HEADS_REF_PREFIX + BASE,
-        await commit(hub_store, None, "a.txt", "base"),
-    )
-    yield hub_store
-    await hub_store.close()
-
-
-def repo_of(store):
-    return str(store.git_root / f"{PROJECT}{S.GIT_REPO_SUFFIX}")
-
-
-async def git(store, *argv):
-    result = await run(["git", "--git-dir", repo_of(store), *argv], timeout=60.0)
-    assert result.returncode == 0, result.stderr_text
-    return result.stdout_text.strip()
-
-
-async def commit(store, parent, name, content):
-    blob = await git_input(store, content)
-    base_tree = await git(store, "rev-parse", f"{parent}^{{tree}}") if parent else None
-    lines = []
-    if base_tree:
-        listing = await git(store, "ls-tree", base_tree)
-        lines = [line for line in listing.splitlines() if not line.endswith("\t" + name)]
-    lines.append(f"100644 blob {blob}\t{name}")
-    tree = await mktree(store, "\n".join(lines) + "\n")
-    args = ["-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-m", name]
-    if parent:
-        args += ["-p", parent]
-    return await git(store, *args)
-
-
-async def git_input(store, content):
-    import asyncio
-    proc = await asyncio.create_subprocess_exec(
-        "git", "--git-dir", repo_of(store), "hash-object", "-w", "--stdin",
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await proc.communicate(content.encode())
-    assert proc.returncode == 0, stderr.decode()
-    return stdout.decode().strip()
-
-
-async def mktree(store, entries):
-    import asyncio
-    proc = await asyncio.create_subprocess_exec(
-        "git", "--git-dir", repo_of(store), "mktree",
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await proc.communicate(entries.encode())
-    assert proc.returncode == 0, stderr.decode()
-    return stdout.decode().strip()
-
-
-async def executor_finishes(store, job_id, name="f.txt", parent=None, content="x"):
-    job = await store.queue.lookup.get_job(job_id)
-    parent = parent or await git(store, "rev-parse", S.HEADS_REF_PREFIX + job.base_branch)
-    sha = await commit(store, parent, name, content)
-    await git(store, "update-ref", S.HEADS_REF_PREFIX + S.AGENT_BRANCH_PREFIX + job_id, sha)
-    await store.queue.post_from_executor(job_id, S.MSG_DONE, {}, executor=EXECUTOR)
-    return sha
-
-
-async def claim(store):
-    job = await store.queue.dispatch.claim(EXECUTOR, [MODEL])
-    assert job is not None
-    return job
-
-
-async def fail(store):
-    job = await claim(store)
-    await store.queue.post_from_executor(job.id, S.MSG_FAILED, {}, executor=EXECUTOR)
-    return job
-
-
-async def submit(store, tasks=None):
-    return await store.epics.submit(CLIENT, PROJECT, BASE, plan() if tasks is None else tasks)
+store = epic_env.store
 
 
 async def test_submit_creates_branch_and_only_first_job(store):
@@ -169,6 +79,7 @@ async def test_tasks_run_strictly_in_order_and_done_merges_into_epic_branch(stor
         assert now["tasks"][i]["commit"] == heads[-1]
         assert now["tasks"][i]["marked"]
         assert await git(store, "rev-parse", S.HEADS_REF_PREFIX + view["branch"]) == heads[-1]
+    await final_run_ends(store)
     final = await store.epics.view(CLIENT, epic_id)
     assert final["status"] == S.EPIC_DONE
     assert final["current"] is None
@@ -329,6 +240,7 @@ async def test_finished_epic_cannot_be_resumed_or_stopped(store):
     view = await submit(store, plan(1))
     job = await claim(store)
     await executor_finishes(store, job.id)
+    await final_run_ends(store)
     for action in (store.epics.resume, store.epics.stop):
         with pytest.raises(HubError, match="завершён"):
             await action(view["id"])
@@ -338,6 +250,7 @@ async def test_rerun_of_done_task_merges_new_result_into_epic_branch(store):
     view = await submit(store, plan(1))
     job = await claim(store)
     first = await executor_finishes(store, job.id, name="one.txt")
+    await final_run_ends(store)
     assert (await store.epics.view(CLIENT, view["id"]))["status"] == S.EPIC_DONE
     await store.queue.post_from_client(CLIENT, job.id, S.MSG_RESUME, {}, observe=False)
     again = await claim(store)

@@ -146,21 +146,39 @@ async def maybe_retest(conn: aiosqlite.Connection, job: Job) -> None:
         and job.params.get(protocol.PARAM_PURPOSE) == protocol.PURPOSE_FIX
         and job.params.get(protocol.PARAM_FIX_MODEL, "")
     ):
-        await insert_job(
+        await insert_full_test_job(
             conn,
-            kind=protocol.JOB_KIND_TEST,
-            client=job.client,
-            project=job.project,
-            model="",
-            task="",
-            params={
-                protocol.FIELD_REF: protocol.AGENT_BRANCH_PREFIX + job.id,
-                protocol.FIELD_CMD: "",
-                protocol.FIELD_ARGS: [],
+            job.client,
+            job.project,
+            protocol.AGENT_BRANCH_PREFIX + job.id,
+            {
                 protocol.PARAM_FIX_MODEL: job.params[protocol.PARAM_FIX_MODEL],
                 protocol.PARAM_FIX_ROUND: job.params[protocol.PARAM_FIX_ROUND],
             },
         )
+
+
+async def insert_full_test_job(
+    conn: aiosqlite.Connection,
+    client: str,
+    project: str,
+    ref: str,
+    extra_params: dict[str, Any],
+) -> Job:
+    return await insert_job(
+        conn,
+        kind=protocol.JOB_KIND_TEST,
+        client=client,
+        project=project,
+        model="",
+        task="",
+        params={
+            protocol.FIELD_REF: ref,
+            protocol.FIELD_CMD: "",
+            protocol.FIELD_ARGS: [],
+            **extra_params,
+        },
+    )
 
 
 async def insert_job(

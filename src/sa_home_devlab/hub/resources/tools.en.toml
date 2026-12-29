@@ -181,7 +181,7 @@ fallback = "Fallback remote model: used when the main one is busy or unavailable
 compare_ref = "Optional hub branch for a review job: the executor writes the unified diff against the job base into plans/review/<job_id>.diff inside the sandbox."
 
 [tools.devlab_epic_submit]
-description = "Submit an epic: a plan of tasks that run strictly one after another in the branch epic/<id> started from base_branch. Each done task is merged into the epic branch, the next one starts from its new head. The plan is first checked by code (task length, depends_on graph, paths, unique test files); a rejection lists the reasons. A failed task stops the epic: it waits for the owner, the question arrives in the inbox (epic_waiting)."
+description = "Submit an epic: a plan of tasks that run strictly one after another in the branch epic/<id> started from base_branch. Each done task is merged into the epic branch, the next one starts from its new head. The plan is first checked by code (task length, depends_on graph, paths, unique test files); a rejection lists the reasons. A failed task stops the epic: it waits for the owner, the question arrives in the inbox (epic_waiting). After the last task the hub itself queues a full test run on the epic branch; the epic becomes done only after a green run. Failures go to the developer as one task and the run repeats, at most two rounds, then the epic waits for the owner."
 
 [tools.devlab_epic_submit.params]
 base_branch = "Hub branch the epic starts from: base/<name> from devlab_base."
@@ -194,25 +194,25 @@ model = "Model name from devlab_models."
 profile = "Agent role profile."
 
 [tools.devlab_epic]
-description = "State of your epic: status, question to the owner, current task and marks for each task (job, outcome, commit, time)."
+description = "State of your epic: status, question to the owner, current task and marks for each task (job, outcome, commit, time). final_run is the final test run: job, its status, number of fix rounds, failures and flaky (passed on the second run); null while tasks run."
 
 [tools.devlab_epic.params]
 id = "Epic number."
 
 [tools.devlab_epic_resume]
-description = "Continue your epic: put the current task (failed or stopped) back in the queue and clear the wait for the owner; a stopped epic runs again."
+description = "Continue your epic: put the current task (failed or stopped) back in the queue and clear the wait for the owner; a stopped epic runs again. If all tasks are accepted, the final test run starts anew and the count of fix rounds is reset."
 
 [tools.devlab_epic_resume.params]
 id = "Epic number."
 
 [tools.devlab_epic_stop]
-description = "Stop your epic: the current job stops, the following tasks do not start."
+description = "Stop your epic: the current job or the final test run stops, the following tasks do not start."
 
 [tools.devlab_epic_stop.params]
 id = "Epic number."
 
 [tools.devlab_epic_delete]
-description = "Delete your epic: the current job stops, the epic and its branch epic/<id> are removed from the hub; the jobs and their agent/* branches stay."
+description = "Delete your epic: the current job or the final test run stops, the epic and its branch epic/<id> are removed from the hub; the jobs and their agent/* branches stay."
 
 [tools.devlab_epic_delete.params]
 id = "Epic number."

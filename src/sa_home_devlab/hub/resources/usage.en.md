@@ -65,6 +65,10 @@ submit; in submit each also gets `model`. `tester` tasks first, then `executor-c
 1500 characters is rejected. `depends_on` holds zero-based indexes. Epic tasks run one by one in the
 branch `epic/<id>` with `priority` 0 and wait for others with higher priority; a submitted priority does
 not change (only `stop` and submit again). State: `devlab_epic`.
+After the last task the hub itself runs the full test suite on the epic branch (`final_run` in
+`devlab_epic`); the epic is done only after a green run, no separate `devlab_test` is needed. One developer
+task fixes the failures and the run repeats; after two rounds, or if the run broke for a reason other than
+tests, the epic waits for the owner. `devlab_epic_resume` starts the run anew.
 
 ## Statuses
 `queued` (waits for the executor) → `running` → `waiting_owner` (a question to you) → `running` … →
