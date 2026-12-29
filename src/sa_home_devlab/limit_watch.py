@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from fractions import Fraction
 from typing import Any
 
 from sa_home_devlab import protocol
 
-NEAR_FRACTION = Fraction(7, 10)
+NEAR_PERCENT_NUMERATOR = 7
+NEAR_PERCENT_DENOMINATOR = 10
 
 RESOURCE_FIELDS: dict[str, tuple[str, str, str, str]] = {
     protocol.LIMIT_RESOURCE_STEPS: (
@@ -28,24 +28,22 @@ def used_and_max(entry: Mapping[str, Any], resource: str) -> tuple[int, int] | N
     used_field, max_field, _, _ = RESOURCE_FIELDS[resource]
     used = entry.get(used_field)
     maximum = entry.get(max_field)
-    if not positive_int(used) or not positive_int(maximum):
+    if not isinstance(used, int) or isinstance(used, bool) or used <= 0:
+        return None
+    if not isinstance(maximum, int) or isinstance(maximum, bool) or maximum <= 0:
         return None
     return used, maximum
 
 
-def positive_int(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
-
-
-def threshold(used: int, maximum: int) -> int:
-    return maximum * NEAR_FRACTION.denominator // NEAR_FRACTION.numerator
+def threshold(maximum: int) -> int:
+    return maximum * NEAR_PERCENT_NUMERATOR
 
 
 def near(entry: Mapping[str, Any]) -> list[str]:
     resources = []
     for resource in RESOURCE_FIELDS:
         pair = used_and_max(entry, resource)
-        if pair is not None and pair[0] >= threshold(pair[0], pair[1]):
+        if pair is not None and pair[0] * NEAR_PERCENT_DENOMINATOR >= threshold(pair[1]):
             resources.append(resource)
     return resources
 
@@ -56,13 +54,15 @@ def crossed(
     pair = used_and_max(entry, resource)
     if pair is None:
         return False
-    limit = threshold(pair[0], pair[1])
-    if pair[0] < limit:
+    if pair[0] * NEAR_PERCENT_DENOMINATOR < threshold(pair[1]):
         return False
     previous = used_and_max(prev, resource) if prev is not None else None
     if previous is None:
         return True
-    return previous[0] < limit or previous[0] > pair[0]
+    return (
+        previous[0] * NEAR_PERCENT_DENOMINATOR < threshold(pair[1])
+        or previous[0] > pair[0]
+    )
 
 
 def bus_text(resource: str, used: int, maximum: int) -> str:

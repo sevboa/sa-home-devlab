@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sa_home_devlab import protocol
-from sa_home_devlab.hub import limit_watch
+from sa_home_devlab import limit_watch, protocol
 from sa_home_devlab.hub.mcp_core import Context
 from sa_home_devlab.hub.task_parts import title_of
 from sa_home_devlab.wire import wire_job
@@ -53,4 +52,7 @@ async def status_message(ctx: Context, job: Any, chars: int | None = None) -> di
     text = message.payload.get(protocol.PAYLOAD_TEXT) if message else None
     if not text:
         return {}
-    return {field_name: shortened(text, chars) if chars else text}
+    view: dict[str, Any] = {field_name: shortened(text, chars) if chars else text}
+    if message and message.payload.get(protocol.PAYLOAD_CRANE):
+        view[protocol.FIELD_CRANE] = True
+    return view

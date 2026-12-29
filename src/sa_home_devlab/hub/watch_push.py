@@ -4,8 +4,7 @@ import logging
 from collections.abc import Sequence
 from typing import Protocol
 
-from sa_home_devlab import protocol
-from sa_home_devlab.hub import limit_watch
+from sa_home_devlab import limit_watch, protocol
 from sa_home_devlab.hub.watch import HubWatch
 
 log = logging.getLogger(__name__)

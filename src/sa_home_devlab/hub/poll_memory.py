@@ -35,7 +35,6 @@ class PollMemory:
         arguments: dict[str, Any],
         reply: dict[str, Any],
         volatile_fields: Collection[str] = (),
-        note: str = UNCHANGED_NOTE,
     ) -> dict[str, Any]:
         key = json.dumps([client, tool, arguments], sort_keys=True, default=str)
         stable = {name: value for name, value in reply.items() if name not in volatile_fields}
@@ -46,4 +45,4 @@ class PollMemory:
             self._fingerprints.popitem(last=False)
         if previous != fingerprint:
             return reply
-        return reply | {protocol.FIELD_UNCHANGED: True, protocol.FIELD_NOTE: note}
+        return reply | {protocol.FIELD_UNCHANGED: True, protocol.FIELD_NOTE: UNCHANGED_NOTE}

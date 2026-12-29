@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any
 
-from sa_home_devlab import protocol
+from sa_home_devlab import limit_watch, protocol
 from sa_home_devlab.connect import TOKEN_PATH, hub_url
 from sa_home_devlab.reviews import format_summary, summarize
 
@@ -395,6 +395,7 @@ def wait_summary(job_id: str, view: dict[str, Any]) -> str:
 def round_event_lines(
     views: dict[str, dict[str, Any]],
     stalled_seen: set[str],
+    near_limit_seen: dict[str, set[str]],
     first_round: bool,
 ) -> list[tuple[bool, str]]:
     lines: list[tuple[bool, str]] = []
@@ -402,8 +403,16 @@ def round_event_lines(
         status = view.get("status") or "unknown"
         if WAIT_EVENTS_BY_STATUS.get(status):
             stalled_seen.discard(job_id)
+            near_limit_seen.pop(job_id, None)
             lines.append((False, wait_event_line(job_id, view)))
             continue
+        near_limit = view.get(protocol.FIELD_NEAR_LIMIT) or []
+        seen_resources = near_limit_seen.setdefault(job_id, set())
+        fresh = [resource for resource in near_limit if resource not in seen_resources]
+        seen_resources.clear()
+        seen_resources.update(near_limit)
+        if fresh:
+            lines.append((first_round, limit_activity_line(job_id, view)))
         if view.get(protocol.FIELD_ACTIVITY) == protocol.MSG_STALLED:
             if job_id in stalled_seen:
                 continue
@@ -414,9 +423,26 @@ def round_event_lines(
     return lines
 
 
+def limit_activity_line(job_id: str, view: dict[str, Any]) -> str:
+    details = []
+    for resource in view.get(protocol.FIELD_NEAR_LIMIT) or []:
+        pair = limit_watch.used_and_max(view, resource)
+        if pair is not None:
+            details.append(limit_watch.detail_text(resource, pair[0], pair[1]))
+    line: dict[str, Any] = {
+        "id": job_id,
+        "status": view.get("status") or "unknown",
+        "event": protocol.MSG_LIMIT,
+        "detail": ", ".join(details),
+    }
+    return json.dumps(line, ensure_ascii=False)
+
+
 def wait_event_line(job_id: str, view: dict[str, Any]) -> str:
     status = view.get("status") or "unknown"
     event = WAIT_EVENTS_BY_STATUS.get(status, protocol.MSG_QUESTION)
+    if status == protocol.STATUS_WAITING_OWNER and view.get(protocol.FIELD_CRANE):
+        event = protocol.MSG_CRANE
     line: dict[str, Any] = {"id": job_id, "status": status, "event": event}
     detail_field = WAIT_DETAIL_FIELDS_BY_STATUS.get(status)
     if detail_field and view.get(detail_field):
@@ -453,6 +479,7 @@ def wait_command(
     successful_rounds = 0
     views: dict[str, dict[str, Any]] = {}
     stalled_seen: set[str] = set()
+    near_limit_seen: dict[str, set[str]] = {}
     while True:
         try:
             for job_id in pending:
@@ -468,7 +495,7 @@ def wait_command(
             print(f"Ошибка: {str(exc).replace(token, '***')}", file=sys.stderr)
             return 1
         else:
-            lines = round_event_lines(views, stalled_seen, successful_rounds == 1)
+            lines = round_event_lines(views, stalled_seen, near_limit_seen, successful_rounds == 1)
             if any(not to_stderr for to_stderr, _ in lines):
                 for to_stderr, line in lines:
                     if to_stderr:

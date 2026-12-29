@@ -8,8 +8,8 @@ from typing import Any
 
 from sa_home_node.time import utc_now
 
-from sa_home_devlab import protocol
-from sa_home_devlab.hub import job_activity, joblogs, limit_watch, repos
+from sa_home_devlab import limit_watch, protocol
+from sa_home_devlab.hub import job_activity, joblogs, repos
 from sa_home_devlab.hub.queue_dispatch import READY_SQL
 from sa_home_devlab.hub.queue_events import QueueEvents
 from sa_home_devlab.hub.queue_projects import QueueProjects
@@ -116,8 +116,9 @@ class QueueObservation:
                     for resource in limit_watch.RESOURCE_FIELDS:
                         if not limit_watch.crossed(prev_data, entry, resource):
                             continue
-                        used, maximum = limit_watch.used_and_max(entry, resource)
-                        assert used is not None and maximum is not None
+                        pair = limit_watch.used_and_max(entry, resource)
+                        assert pair is not None
+                        used, maximum = pair
                         message = await post_message(
                             conn,
                             job_id,
@@ -129,9 +130,7 @@ class QueueObservation:
                                 protocol.PAYLOAD_MAX: maximum,
                             },
                         )
-                        warnings.append(
-                            (job_id, int(message["id"]), resource, used, maximum)
-                        )
+                        warnings.append((job_id, message.seq, resource, used, maximum))
                 new_phase = entry.get(protocol.FIELD_PHASE)
                 if new_phase != prev_phase:
                     cur = await conn.execute(

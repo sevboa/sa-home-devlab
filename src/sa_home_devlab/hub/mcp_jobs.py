@@ -282,7 +282,9 @@ async def status(ctx: Context, id: str, peek: bool = False) -> Any:
     unchanged = ctx.store.poll_memory.mark(
         ctx.client, protocol.TOOL_STATUS, {protocol.FIELD_ID: id}, view, volatile_fields
     )
-    if unchanged.get(protocol.FIELD_UNCHANGED) and protocol.FIELD_ACTIVITY in view:
+    if not unchanged.get(protocol.FIELD_UNCHANGED):
+        return unchanged
+    if protocol.FIELD_ACTIVITY in view:
         unchanged[protocol.FIELD_NOTE] = poll_memory.running_note(
             view[protocol.FIELD_ACTIVITY], view[protocol.FIELD_IDLE_S]
         )

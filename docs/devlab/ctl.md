@@ -1,5 +1,16 @@
 # nodectl devlab: wait и watch
 
+## 2026-12-29: wait видит стоп-кран и близость к лимиту
+
+Вопрос в `waiting_owner` с `crane: true` в статусе даёт `"event": "crane"` (`snapshot.wait_event_line`),
+detail — текст вопроса; без поля `crane` — как раньше, `question`. Поле `near_limit` (`hub/mcp_views.py`,
+`limit_watch.near` — ресурсы, где израсходовано 70 % лимита отрезка) даёт событие `limit`:
+`snapshot.limit_activity_line` печатает `{"id", "status": "running", "event": "limit", "detail": "steps 42/60"}`,
+несколько ресурсов через запятую. `round_event_lines` помнит уже показанные ресурсы задания
+(`near_limit_seen`): предупреждение печатается при появлении нового ресурса; если он был уже в первом
+круге (`successful_rounds == 1`), строка уходит в stderr один раз, ожидание идёт дальше — как у `stalled`.
+У терминального статуса `near_limit_seen` задания сбрасывается.
+
 ## 2026-12-29: wait видит зависшее задание
 
 `snapshot.call_status` вызывает `devlab_status` с `peek=True`, так что опрос `wait` не помечает

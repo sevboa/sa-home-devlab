@@ -15,6 +15,7 @@ INBOX_KINDS: tuple[str, ...] = (
     protocol.MSG_STOPPED,
     protocol.MSG_TEST_DONE,
     protocol.MSG_STALLED,
+    protocol.MSG_LIMIT_WARNING,
     protocol.MSG_DEPENDENCY_FAILED,
     protocol.MSG_FIX_EXHAUSTED,
     protocol.MSG_EPIC_WAITING,
