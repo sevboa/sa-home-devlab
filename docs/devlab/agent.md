@@ -12,8 +12,8 @@
   `AgentLoop._run_tool` при `outcome.denial`, начинающемся с `READ_DENIAL_HEAD` («Чтение не
   выполнено»), и обнуляется на правке файла (`outcome.mutating`) и на `run_tests()`
   (`outcome.green is not None`); удачные чтения счёт не сбрасывают.
-- `RepeatGuard.denial_repeat` теперь различает отказы по `READ_DENIAL_HEAD` и не трогает их
-  общим повторным отказам (`max_repeats + REPEAT_TURNS`).
+- `RepeatGuard.denial_repeat` отказы в чтении пропускает: порог `max_repeats + REPEAT_TURNS` —
+  только для остальных отказов.
 
 ## 2026-12-19: definition/callers/callees в скрипте агента
 
