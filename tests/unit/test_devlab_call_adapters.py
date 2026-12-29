@@ -338,7 +338,7 @@ async def test_bracket_text_adapter_end_to_end_edit_and_finish(tmp_path):
         ),
         (
             "```python\nx = 1\n```\nThought: second\n```python\nprint(x)\n```",
-            "print(x)\n",
+            "x = 1\nprint(x)\n",
         ),
         (
             "Thought: open\n```python\nprint(7)\n",
@@ -350,11 +350,11 @@ async def test_bracket_text_adapter_end_to_end_edit_and_finish(tmp_path):
         ),
         (
             "```python\nx = 1\n```\n```python\nprint(x)\n```",
-            "print(x)\n",
+            "x = 1\nprint(x)\n",
         ),
         (
             "```python\na = 1\n```\n```python\nb = 2\n```\n```python\nc = 3\n```",
-            "c = 3\n",
+            "a = 1\nb = 2\nc = 3\n",
         ),
         (
             "```python\r\nprint(1)\r\n```\r\n",
