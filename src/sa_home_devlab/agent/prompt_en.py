@@ -84,9 +84,10 @@ SCRIPT_API_EN: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "replace_source",
-        "def replace_source(name: str, new: str) -> None: ...",
+        "def replace_source(name: str, *new: str) -> None: ...",
         ("replace the whole function, method or class, decorators included, with new; no old text "
-        "needed; new may be written without indentation and may hold several definitions; a missing or "
+        "needed; new may be written without indentation and may hold several definitions, in one text "
+        "or several; a missing or "
         "ambiguous name, code that does not parse, a closed path, new comments or docstrings in .py "
         "code - EditError, the file is not changed"),
     ),

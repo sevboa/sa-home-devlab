@@ -178,6 +178,42 @@ async def test_replace_source_accepts_several_definitions_instead_of_one(project
     )
 
 
+async def test_replace_source_accepts_definitions_as_separate_texts(project):
+    method = "def method(self):\n    return 1"
+    second = "def second(self):\n    return 2"
+    run = await run_script(project, f"replace_source('method', {method!r}, {second!r})")
+    assert not run.failed
+    assert (project / "src" / "a.py").read_text().endswith(
+        "class Widget:\n"
+        "    def method(self):\n"
+        "        return 1\n"
+        "\n"
+        "    def second(self):\n"
+        "        return 2\n"
+    )
+
+
+async def test_replace_source_refuses_to_repeat_a_neighbour(project):
+    new = "def alpha():\n    return 4\n\n\ndef helper():\n    return 5\n"
+    run = await run_script(project, f"replace_source('alpha', {new!r})")
+    assert "уже есть helper" in run.output
+    assert (project / "src" / "a.py").read_text() == A_SOURCE
+
+
+@pytest.mark.parametrize(
+    ("stop", "head"),
+    [("missing_name", "Traceback"), ("edit('src/a.py', 'нет', 'x')", "фрагмент old")],
+    ids=["crash", "denied-edit"],
+)
+async def test_a_stopped_script_says_what_was_written_and_what_did_not_run(project, stop, head):
+    code = f"edit('src/a.py', 'return 1', 'return 2')\n{stop}\nprint('дальше')"
+    run = await run_script(project, code)
+    assert run.output.startswith(head)
+    assert run.output.endswith(
+        "[скрипт остановлен на строке 2: правки до неё записаны: src/a.py; код после неё не выполнен]"
+    )
+
+
 async def test_replace_source_leaves_the_bytes_outside_the_definition_unchanged(project):
     (project / "src" / "e.py").write_text(CYRILLIC_SOURCE)
     new = "def target():\n    return 2\n"
