@@ -10,6 +10,7 @@ from sa_home_devlab.agent.model import ModelError, ModelReply
 from sa_home_devlab.agent.script import worker_argv
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.textmode import (
+    CUT_OFF_BLOCK_CODE,
     FUNCTIONS_HEAD,
     NO_CODE_TEXT,
     OBSERVATION,
@@ -45,13 +46,43 @@ def code_reply(code: str) -> ModelReply:
     ("content", "code"),
     [
         ("Thought: x\n```python\nprint(1)\n```", "print(1)\n"),
-        ("```py\na = 1\n```\nThought: ещё\n```\nprint(a)\n```", "print(a)\n"),
+        ("```py\na = 1\n```\nThought: ещё\n```\nprint(a)\n```", "a = 1\nprint(a)\n"),
         ("Thought: x\n```python\nprint(2)\n", "print(2)\n"),
         ("Thought: просто текст", None),
         ("```python\n   \n```", None),
     ],
 )
-def test_reply_code_takes_last_block(content, code):
+def test_reply_code_reads_the_code_block(content, code):
+    assert reply_code(content) == code
+
+
+async def test_every_block_of_a_reply_runs_in_order(tmp_path):
+    reply = text(
+        "Thought: правлю и читаю.\n"
+        "```python\nedit('src/app.py', 'VALUE = 1', 'VALUE = 2')\n```\n\n"
+        "```python\nprint(read('src/app.py'))\n```"
+    )
+    model = ScriptedChatModel(reply, code_reply("finish('готово')"))
+    spec = AgentSpec(test_argv=GREEN_TEST, diff_prefixes=("src/",), code_mode=True)
+    chat = AdapterChat(model, TextCallAdapter())
+    loop, _ = make_loop(tmp_path, chat, spec=spec, files={"src/app.py": "VALUE = 1\n"})
+
+    await loop.run("rules", "task")
+
+    assert (tmp_path / "src/app.py").read_text() == "VALUE = 2\n"
+    assert "VALUE = 2" in model.seen[1][-1]["content"]
+
+
+@pytest.mark.parametrize(
+    ("content", "code"),
+    [
+        ("```python\na = 1\n```\n```python\na = 1\n```", "a = 1\n"),
+        ("```\nE   assert 1 == 2\n```\n```python\na = 1\n```", "a = 1\n"),
+        ("```python\na = 1\n```\n```python\nwrite('b.py', '''", f"a = 1\n{CUT_OFF_BLOCK_CODE}"),
+    ],
+    ids=["same-block-twice", "quoted-output", "cut-off-block"],
+)
+def test_reply_code_with_several_blocks(content, code):
     assert reply_code(content) == code
 
 

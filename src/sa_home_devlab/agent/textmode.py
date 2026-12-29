@@ -3,7 +3,7 @@ from __future__ import annotations
 import ast
 import json
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from sa_home_devlab.agent.loop import CODE_NUDGE_TEXT, TEXT_CALL_TEXT
@@ -16,12 +16,11 @@ NO_CODE_TEXT = (
     "not executed: there is no python code block in your reply. "
     'Reply with "Thought:" and exactly one python code block.'
 )
-OPEN_FENCE = re.compile(r"^```(?:python|py)?[ \t]*\r?\n", re.M)
+CUT_OFF_BLOCK_CODE = (
+    'print("[the last code block of your reply was cut off and not run: send it again]")\n'
+)
 INLINE_OPEN_FENCE = re.compile(r"```(?:python|py)?[ \t]*\r?\n")
 CLOSE_FENCE = re.compile(r"^```[ \t]*(?:\r?\n|\Z|(?P<call_tail>(?=<tool_call>|<function=)))", re.M)
-CODE_BLOCK = re.compile(r"^```(?:python|py)?[ \t]*\r?\n(.*?)^```[ \t]*(?:\r?\n|\Z)", re.S | re.M)
-OPEN_BLOCK = re.compile(r"^```(?:python|py)?[ \t]*\r?\n(.*)\Z", re.S | re.M)
-INLINE_OPEN_BLOCK = re.compile(r"```(?:python|py)?[ \t]*\r?\n(.*)\Z", re.S)
 TAG = "tool" + "_call"
 OPEN = "<" + TAG + ">"
 CLOSE = "</" + TAG + ">"
@@ -82,21 +81,32 @@ def _is_valid_python(code: str) -> bool:
     return True
 
 
-def _extract_blocks(
-    content: str, open_pattern: re.Pattern[str] = INLINE_OPEN_FENCE
-) -> list[tuple[bool, bool, str]]:
-    blocks: list[tuple[bool, bool, str]] = []
+@dataclass(frozen=True)
+class CodeBlock:
+    code: str
+    starts_line: bool
+    closed: bool
+    marked_python: bool
+
+    @property
+    def is_script(self) -> bool:
+        return bool(self.code.strip()) and (self.marked_python or _is_valid_python(self.code))
+
+
+def _extract_blocks(content: str) -> list[CodeBlock]:
+    blocks: list[CodeBlock] = []
     pos = 0
     while True:
-        open_match = open_pattern.search(content, pos)
+        open_match = INLINE_OPEN_FENCE.search(content, pos)
         if open_match is None:
             break
         start = open_match.start()
-        line_start = start == 0 or content[start - 1] == "\n"
+        starts_line = start == 0 or content[start - 1] == "\n"
+        marked_python = "py" in open_match.group()
         body_start = open_match.end()
         closes = list(CLOSE_FENCE.finditer(content, body_start))
         if not closes:
-            blocks.append((line_start, False, content[body_start:]))
+            blocks.append(CodeBlock(content[body_start:], starts_line, False, marked_python))
             break
         chosen = closes[0]
         candidate = content[body_start : chosen.start()]
@@ -107,7 +117,7 @@ def _extract_blocks(
                     chosen = later
                     candidate = extended
                     break
-        blocks.append((line_start, True, candidate))
+        blocks.append(CodeBlock(candidate, starts_line, True, marked_python))
         if chosen.group("call_tail") is not None:
             break
         pos = chosen.end()
@@ -115,17 +125,25 @@ def _extract_blocks(
 
 
 def reply_code(content: str) -> str | None:
-    blocks = _extract_blocks(content, INLINE_OPEN_FENCE)
-    for line_start, closed in ((True, True), (True, False), (False, True), (False, False)):
+    blocks = _extract_blocks(content)
+    scripts = [block for block in blocks if block.starts_line and block.closed and block.is_script]
+    if scripts:
+        cut_off = blocks[-1].starts_line and not blocks[-1].closed
+        return _joined(scripts) + (CUT_OFF_BLOCK_CODE if cut_off else "")
+    for starts_line, closed in ((True, True), (True, False), (False, True), (False, False)):
         matched = [
-            body
-            for is_start, is_closed, body in blocks
-            if is_start == line_start and is_closed == closed
+            block.code
+            for block in blocks
+            if block.starts_line == starts_line and block.closed == closed
         ]
         if matched:
-            code = matched[-1]
-            return code if code.strip() else None
+            return matched[-1] if matched[-1].strip() else None
     return None
+
+
+def _joined(blocks: list[CodeBlock]) -> str:
+    different = dict.fromkeys(block.code for block in blocks)
+    return "".join(code if code.endswith("\n") else f"{code}\n" for code in different)
 
 
 def _parse_tool_calls(content: str) -> str | None:
