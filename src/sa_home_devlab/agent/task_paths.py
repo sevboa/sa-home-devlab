@@ -46,7 +46,7 @@ def draft_path(task_text: str, write_prefixes: tuple[str, ...]) -> str | None:
                 if path.startswith(prefix):
                     return path
 
-    pattern = rf"## {ALLOWED_PATHS_PHRASE}\n(.*?)(?=\n##|$)"
+    pattern = rf"## {ALLOWED_PATHS_PHRASE}:?[ \t]*\n(.*?)(?=\n##|$)"
     match = re.search(pattern, task_text, re.DOTALL)
     if match:
         content = match.group(1)

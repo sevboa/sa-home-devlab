@@ -28,6 +28,13 @@ def test_draft_path_is_the_allowed_path(mark):
     assert draft_path(f"## Границы\n{mark} `plans/a.md`, `src/a.py`\n", ("src/",)) == "src/a.py"
 
 
+@pytest.mark.parametrize("phrase", ["Менять можно только", "Only these may change"])
+@pytest.mark.parametrize("colon", ["", ":"])
+def test_draft_path_follows_the_mark_as_a_heading(phrase, colon):
+    task = f"## {phrase}{colon}\nplans/a.md\n\n## Образец\nsrc/a.py\n"
+    assert draft_path(task, ("plans/", "src/")) == "plans/a.md"
+
+
 @pytest.mark.parametrize("mark", CHECK_MARKS)
 @pytest.mark.parametrize(
     ("listed", "files"),

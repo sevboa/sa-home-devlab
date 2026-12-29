@@ -334,6 +334,7 @@ class AgentWorker(WorkerLoops):
                 plan_check=profile.plan_check,
                 draft_after_reads=profile.draft_after_reads,
                 require_verdict=profile.require_verdict,
+                required_text=tuple(profile.required_text),
                 code_mode=profile.code_mode,
                 prompt_lang=profile.prompt_lang,
                 prompt_style=profile.prompt_style,

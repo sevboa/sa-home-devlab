@@ -50,6 +50,7 @@ COLLECT_ARGS = ("--collect-only", "-q")
 TESTS_NOT_RUN = (
     "тесты ещё не запускались: сначала исправь причины выше, тесты пойдут на следующей сдаче"
 )
+REQUIRED_TEXT_MISSING = "{path}: нет обязательных частей: {missing}. Допиши файл целиком"
 COLLECT_BROKEN = (
     "тест не собирается (ошибка на уровне модуля), а тесты до кода обязаны собираться:\n"
     "{output}\n"
@@ -251,7 +252,25 @@ class FinishGuard:
             scope = allowed or spec.write_prefixes or spec.diff_prefixes
             where = f" в {', '.join(scope)}" if scope else ""
             return [f"нет изменений{where}: правок не сделано, задача не выполнена"]
+        incomplete = await self._missing_required_text(changed)
+        if incomplete:
+            return incomplete
         return await self.verify_green()
+
+    async def _missing_required_text(self, changed: list[str]) -> list[str]:
+        required = self._spec.required_text
+        if not required:
+            return []
+        failures: list[str] = []
+        for path in changed:
+            raw = await self._sandbox.read_bytes(path)
+            if raw is None:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            missing = [part for part in required if part not in text]
+            if missing:
+                failures.append(REQUIRED_TEXT_MISSING.format(path=path, missing=", ".join(missing)))
+        return failures
 
     def verify_summary(self, summary: str) -> list[str]:
         spec = self._spec

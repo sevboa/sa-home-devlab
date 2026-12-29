@@ -65,6 +65,7 @@ class AgentSpec:
     free_reads: tuple[str, ...] = ()
     draft_path: str | None = None
     require_verdict: bool = False
+    required_text: tuple[str, ...] = ()
     answers_question: bool = False
     code_mode: bool = False
     prompt_lang: str = "ru"

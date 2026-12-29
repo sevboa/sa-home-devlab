@@ -32,6 +32,7 @@ class DevlabProfileConfig(BaseModel):
     plan_check: bool = False
     draft_after_reads: int = Field(default=0, ge=0)
     require_verdict: bool = False
+    required_text: list[str] = Field(default_factory=list)
     code_mode: bool = False
     prompt_lang: Literal["ru", "en"] = "ru"
     prompt_style: Literal["cb_v1", "cb_v2", "cb_v3", "cb_v4", "cb_v5"] = "cb_v3"
