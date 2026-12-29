@@ -66,6 +66,7 @@ from sa_home_devlab.agent.tools_base import (
     ToolError,
 )
 from sa_home_devlab.agent.trace import TraceSink
+from sa_home_devlab.agent.unsaved_thinking import unsaved_thinking_note
 
 log = logging.getLogger(__name__)
 
@@ -277,11 +278,21 @@ class AgentLoop:
             seg.idle = 0
             self._repeat_guard.collapse_text_calls(messages)
             reply_index = len(messages) - 1
+            notes_before = self._tools.own_notes_text()
             finished = await self._handle_calls(reply.tool_calls, seg)
+            if self._tools.code_mode and finished is None and seg.asked is None:
+                saved = seg.saved or self._tools.own_notes_text() != notes_before
+                self._append_to_last_result(
+                    seg, unsaved_thinking_note(reply, saved, self._tools.prompt_lang)
+                )
             self._journal.step(seg, reply, window, window < before, model_s, quick)
             result = await self._after_calls(seg, messages, reply_index, reply, finished)
             if result is not None:
                 return result
+
+    def _append_to_last_result(self, seg: Segment, note: str) -> None:
+        if note:
+            seg.messages[-1]["content"] += f"\n{note}"
 
     def _begin_step(self, seg: Segment) -> None:
         seg.steps += 1
@@ -293,6 +304,7 @@ class AgentLoop:
             seg.green_run_steps = -1
         seg.calls = []
         seg.skipped = 0
+        seg.saved = False
         seg.repeat_reason = None
         seg.near_hit = False
         seg.repeated = 0
@@ -466,6 +478,7 @@ class AgentLoop:
             seg.read_denials += 1
         if outcome.mutating or outcome.green is not None:
             seg.read_denials = 0
+            seg.saved = True
         if outcome.mutating:
             seg.edits_since_green += 1
             if self._on_change is not None:
