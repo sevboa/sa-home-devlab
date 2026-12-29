@@ -125,9 +125,12 @@ class ToolBox:
         if spec.code_mode:
             self._handlers = {TOOL_SEARCH: self._script.search, TOOL_EXECUTE: self._script.execute}
 
+    def own_notes_text(self) -> str:
+        return self._notes.block_text() if self._notes is not None else ""
+
     def notes_text(self) -> str:
         if self._repeats is not None:
-            return self._notes.block_text() if self._notes is not None else ""
+            return self.own_notes_text()
         own = self._notes.text() if self._notes is not None else ""
         return self._markup.block(own) if self._markup is not None else own
 
@@ -146,6 +149,10 @@ class ToolBox:
     @property
     def code_mode(self) -> bool:
         return self._spec.code_mode
+
+    @property
+    def prompt_lang(self) -> str:
+        return EN if self._repeats is not None else self._spec.prompt_lang
 
     @property
     def ask_owner_enabled(self) -> bool:

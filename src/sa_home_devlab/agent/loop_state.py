@@ -99,3 +99,4 @@ class Segment:
     green_run_steps: int = -1
     edits_since_green: int = 0
     nudged: bool = False
+    saved: bool = False
