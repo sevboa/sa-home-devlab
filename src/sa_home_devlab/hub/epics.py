@@ -34,6 +34,7 @@ from sa_home_devlab.hub.epic_plan import (
     epic_test_files,
     later_test_files,
     neighbors_note,
+    open_returned_test,
     parse_red_tests,
     red_tests_note,
     tester_locked_files,
@@ -871,8 +872,13 @@ class HubEpics:
             failures=0,
         )
         if remark:
-            new_task_text = tester_task.task + "\n\n" + remark
-            await self._update_task(epic.id, tester_idx, task=new_task_text)
+            text, paths = open_returned_test(tester_task.task, tester_task.paths, remark)
+            await self._update_task(
+                epic.id,
+                tester_idx,
+                task=text + "\n\n" + remark,
+                paths=json.dumps(paths, ensure_ascii=False),
+            )
         await self._set_epic(epic.id, protocol.EPIC_RUNNING)
         updated_tester_task = (await self._tasks(epic.id))[tester_idx]
         await self._enqueue(epic, updated_tester_task, tasks)

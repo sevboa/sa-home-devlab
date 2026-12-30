@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from sa_home_devlab.agent.markup import ALLOWED_PATHS_MARK, ALLOWED_PATHS_PHRASE
+from sa_home_devlab import protocol
 
 
 def _extract_paths(text: str) -> set[str]:
@@ -36,7 +36,7 @@ def free_read_paths(task_text: str) -> set[str]:
 
 
 def draft_path(task_text: str, write_prefixes: tuple[str, ...]) -> str | None:
-    pattern = rf"{ALLOWED_PATHS_MARK.pattern}\s*(.*?)(?=\n\n|\n##|$)"
+    pattern = rf"{protocol.ALLOWED_PATHS_MARK.pattern}\s*(.*?)(?=\n\n|\n##|$)"
     match = re.search(pattern, task_text, re.DOTALL)
     if match:
         content = match.group(1)
@@ -46,7 +46,7 @@ def draft_path(task_text: str, write_prefixes: tuple[str, ...]) -> str | None:
                 if path.startswith(prefix):
                     return path
 
-    pattern = rf"## {ALLOWED_PATHS_PHRASE}:?[ \t]*\n(.*?)(?=\n##|$)"
+    pattern = rf"## {protocol.ALLOWED_PATHS_PHRASE}:?[ \t]*\n(.*?)(?=\n##|$)"
     match = re.search(pattern, task_text, re.DOTALL)
     if match:
         content = match.group(1)

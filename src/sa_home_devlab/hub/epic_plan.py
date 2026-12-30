@@ -88,6 +88,19 @@ def tester_locked_files(tasks: Sequence[Planned], index: int) -> list[str]:
     return [path for path in dict.fromkeys(earlier) if path not in own]
 
 
+def open_returned_test(
+    task_text: str, paths: Sequence[str], remark: str
+) -> tuple[str, list[str]]:
+    returned = remark.splitlines()[0].strip()
+    is_test_file = fnmatchcase(PurePosixPath(returned).name, TEST_FILE_PATTERN)
+    if not is_test_file or returned in paths:
+        return task_text, list(paths)
+    opened = protocol.ALLOWED_PATHS_MARK.sub(
+        lambda mark: f"{mark.group(0)} `{returned}`,", task_text, count=1
+    )
+    return opened, [*paths, returned]
+
+
 def parse_red_tests(summary: str) -> list[str]:
     lines = summary.splitlines()
     if protocol.RED_TESTS_MARKER not in lines:

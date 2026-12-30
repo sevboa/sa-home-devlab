@@ -7,6 +7,8 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from sa_home_devlab import protocol
+
 STYLE_CB_V4 = "cb_v4"
 TOC_TITLE = "## Оглавление файлов задачи"
 PLAN_TITLE = "## План"
@@ -33,8 +35,6 @@ PATH_SUFFIXES = frozenset(
 BACKTICKED = re.compile(r"`([^`\s]+)`")
 PATH_SHAPE = re.compile(r"^[\w./\-]+$")
 LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
-ALLOWED_PATHS_PHRASE = "(?:Менять можно только|Only these may change)"
-ALLOWED_PATHS_MARK = re.compile(rf"\*\*{ALLOWED_PATHS_PHRASE}:?\*\*:?")
 STEPS_HEADING = re.compile(r"^#{1,6}\s*(?:шаги|steps)\b", re.IGNORECASE)
 ANY_HEADING = re.compile(r"^#{1,6}\s")
 STEP_LINE = re.compile(r"^\s*(\d+)[.)]\s+(\S.*)$")
@@ -87,7 +87,7 @@ def task_paths(task: str) -> tuple[str, ...]:
 
 
 def _after_mark_outside_backticks(line: str) -> str:
-    for mark in ALLOWED_PATHS_MARK.finditer(line):
+    for mark in protocol.ALLOWED_PATHS_MARK.finditer(line):
         if line.count("`", 0, mark.start()) % 2 == 0:
             return line[mark.end() :]
     return ""

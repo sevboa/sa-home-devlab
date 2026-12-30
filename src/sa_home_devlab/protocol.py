@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 SERVICE_NAME = "devlab_hub"
 
 NODE_ID = ""
@@ -324,6 +326,8 @@ RED_TESTS_MARKER = "Красные тесты задания (ожидаемо, 
 RED_TESTS_ITEM = "- "
 PROFILE_TESTER = "tester"
 PROFILE_ARCHITECT_ANSWER = "architect-answer"
+ALLOWED_PATHS_PHRASE = "(?:Менять можно только|Only these may change)"
+ALLOWED_PATHS_MARK = re.compile(rf"\*\*{ALLOWED_PATHS_PHRASE}:?\*\*:?")
 ANSWER_REPLY = "ОТВЕТ:"
 ANSWER_BAD_TEST = "ТЕСТ НЕВЕРЕН:"
 ANSWER_UNKNOWN = "НЕ ПОНИМАЮ:"
