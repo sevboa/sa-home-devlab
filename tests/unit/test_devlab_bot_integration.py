@@ -1,12 +1,27 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aiogram.types import InputRichMessage
+from sa_home_telegram.book import SubscriptionBook
+from sa_home_telegram.subs import Subscription
 
 from sa_home_devlab import protocol
+
+OWNER = Subscription(
+    name="owner", chat_id=12345, event_types=frozenset({"*"}), allowed_commands=frozenset({"*"})
+)
+OWNER_WITHOUT_DEVLAB = replace(
+    OWNER,
+    except_event_types=frozenset(
+        {protocol.EVENT_OWNER_NOTICE, protocol.EVENT_HUB_DB_CORRUPT, protocol.EVENT_HUB_GIT_CORRUPT}
+    ),
+)
+GROUP = Subscription(name="group", chat_id=-500)
+DEVLAB_GROUP = replace(GROUP, event_types=OWNER_WITHOUT_DEVLAB.except_event_types)
 
 
 @pytest.fixture
@@ -90,6 +105,7 @@ def fake_ctx(fake_node_link, fake_app_state, fake_notifier):
     ctx.node_link = fake_node_link
     ctx.app_state = fake_app_state
     ctx.notifier = fake_notifier
+    ctx.book = SubscriptionBook([OWNER, GROUP])
     ctx.sections = {"devlab_notify": MagicMock(hub_node="test-node", facts_max_chars=1500)}
     return ctx
 
@@ -212,7 +228,7 @@ class TestDevlabNotifier:
             protocol.FIELD_CURSOR: 42,
         }
 
-        notifier = DevlabNotifier(ctx=fake_ctx, owner_ids=[12345])
+        notifier = DevlabNotifier(ctx=fake_ctx)
         notifier._send = AsyncMock()
 
         await notifier.tick()
@@ -235,7 +251,7 @@ class TestDevlabNotifier:
             protocol.FIELD_CURSOR: 42,
         }
 
-        notifier1 = DevlabNotifier(ctx=fake_ctx, owner_ids=[12345])
+        notifier1 = DevlabNotifier(ctx=fake_ctx)
         notifier1._send = AsyncMock()
 
         await notifier1.tick()
@@ -245,7 +261,7 @@ class TestDevlabNotifier:
 
         fake_ctx.app_state.get = AsyncMock(return_value="42")
 
-        notifier2 = DevlabNotifier(ctx=fake_ctx, owner_ids=[12345])
+        notifier2 = DevlabNotifier(ctx=fake_ctx)
         notifier2._send = AsyncMock()
 
         await notifier2.tick()
@@ -261,7 +277,7 @@ class TestDevlabNotifier:
             protocol.FIELD_CURSOR: 42,
         }
 
-        notifier = DevlabNotifier(ctx=fake_ctx, owner_ids=[12345])
+        notifier = DevlabNotifier(ctx=fake_ctx)
         notifier._send = AsyncMock()
 
         result = await notifier.tick()
@@ -282,7 +298,7 @@ class TestDevlabNotifier:
             protocol.FIELD_CURSOR: 42,
         }
 
-        notifier = DevlabNotifier(ctx=fake_ctx, owner_ids=[12345])
+        notifier = DevlabNotifier(ctx=fake_ctx)
         notifier._send = AsyncMock()
 
         await notifier.tick()
@@ -292,3 +308,31 @@ class TestDevlabNotifier:
         call_kwargs = notifier._send.call_args
         sent_text = call_kwargs[0][0] if call_kwargs[0] else call_kwargs[1].get("text", "")
         assert sent_text == expected_text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("subscriptions", "recipients"),
+        [
+            ([OWNER, GROUP], [12345]),
+            ([OWNER_WITHOUT_DEVLAB, GROUP], []),
+            ([OWNER_WITHOUT_DEVLAB, DEVLAB_GROUP], [-500]),
+        ],
+    )
+    async def test_notice_follows_subscriptions_and_cursor_moves(
+        self, subscriptions, recipients, sample_message, fake_ctx
+    ):
+        from sa_home_devlab.bot.notifier import DevlabNotifier
+        from sa_home_devlab.bot.notify import CURSOR_KEY
+
+        fake_ctx.book = SubscriptionBook(subscriptions)
+        await fake_ctx.app_state.set(CURSOR_KEY, "0")
+        fake_ctx.node_link.command.return_value = {
+            protocol.FIELD_MESSAGES: [sample_message],
+            protocol.FIELD_CURSOR: 42,
+        }
+
+        await DevlabNotifier(ctx=fake_ctx).tick()
+
+        sent = fake_ctx.notifier.send_direct.await_args_list
+        assert [call.args[0] for call in sent] == recipients
+        assert await fake_ctx.app_state.get(CURSOR_KEY) == "42"

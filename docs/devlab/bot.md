@@ -11,7 +11,7 @@
 Определяет спецификацию бота `BOT` с командой `/jobs`, роутером `"devlab"` и хуками `on_start`/`on_stop` для запуска `DevlabNotifier`.
 
 - `build_router(ctx: BotContext) -> Router` — создаёт роутер с хендлерами `/jobs`, `dj:*` и `dl:*`
-- `_on_start(ctx)` — запускает `DevlabNotifier` с owner_ids из подписок
+- `_on_start(ctx)` — запускает `DevlabNotifier`
 - `_on_stop(ctx)` — останавливает `DevlabNotifier`
 
 ### handlers.py
@@ -28,7 +28,9 @@
 
 ### notifier.py
 
-`DevlabNotifier` — фоновая задача для опроса inbox хаба и отправки уведомлений владельцам.
+`DevlabNotifier` — фоновая задача для опроса inbox хаба и отправки уведомлений подписанным чатам.
+Получатели — подписки бота, принимающие событие `devlab_notice`; порча базы и git хаба идёт событиями
+`devlab_hub_db_corrupt` и `devlab_hub_git_corrupt`. Чат отключается через `except_event_types`.
 
 - `tick()` — один проход: читает курсор из `ctx.app_state`, вызывает `owner_inbox`, отправляет уведомления через `ctx.notifier.send_direct()`
 - `start()` / `stop()` — управление задачей

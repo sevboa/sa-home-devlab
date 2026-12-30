@@ -15,14 +15,8 @@ POLL_S = 30
 
 
 class DevlabNotifier:
-    def __init__(
-        self,
-        *,
-        ctx: Any,
-        owner_ids: list[int],
-    ) -> None:
+    def __init__(self, *, ctx: Any) -> None:
         self._ctx = ctx
-        self._owner_ids = owner_ids
         self._task: asyncio.Task[None] | None = None
         self._kick = asyncio.Event()
 
@@ -77,9 +71,9 @@ class DevlabNotifier:
         payload = message.get(protocol.FIELD_PAYLOAD) or {}
         epic_id = str(payload.get(protocol.PARAM_EPIC) or "")
         keyboard = notice_keyboard(message[protocol.FIELD_KIND], job_id, epic_id)
-        for owner_id in self._owner_ids:
+        for subscription in self._ctx.book.accepting(protocol.EVENT_OWNER_NOTICE):
             await self._ctx.notifier.send_direct(
-                owner_id,
+                subscription.chat_id,
                 text,
                 reply_markup=keyboard,
                 dedup_key=f"devlab:{seq}",

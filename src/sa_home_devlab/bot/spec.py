@@ -37,11 +37,7 @@ _notifier_instance = None
 async def _on_start(ctx: BotContext) -> None:
     global _notifier_instance
     from sa_home_devlab.bot.notifier import DevlabNotifier
-    owner_ids = [sub.chat_id for sub in ctx.book.all() if sub.is_owner]
-    _notifier_instance = DevlabNotifier(
-        ctx=ctx,
-        owner_ids=owner_ids,
-    )
+    _notifier_instance = DevlabNotifier(ctx=ctx)
     await _notifier_instance.start()
 
 
@@ -55,25 +51,23 @@ async def _on_stop(ctx: BotContext) -> None:
 async def _handle_db_corrupt(ctx: BotContext, env: Envelope) -> None:
     data = env.payload.get("data") or {}
     text = render_db_corrupt(data)
-    for sub in ctx.book.all():
-        if sub.is_owner:
-            await ctx.notifier.send_direct(
-                sub.chat_id,
-                text,
-                dedup_key=f"devlab-db-corrupt:{env.id}",
-            )
+    for sub in ctx.book.accepting(protocol.EVENT_HUB_DB_CORRUPT):
+        await ctx.notifier.send_direct(
+            sub.chat_id,
+            text,
+            dedup_key=f"devlab-db-corrupt:{env.id}",
+        )
 
 
 async def _handle_git_corrupt(ctx: BotContext, env: Envelope) -> None:
     data = env.payload.get("data") or {}
     text = render_git_corrupt(data)
-    for sub in ctx.book.all():
-        if sub.is_owner:
-            await ctx.notifier.send_direct(
-                sub.chat_id,
-                text,
-                dedup_key=f"devlab-git-corrupt:{env.id}",
-            )
+    for sub in ctx.book.accepting(protocol.EVENT_HUB_GIT_CORRUPT):
+        await ctx.notifier.send_direct(
+            sub.chat_id,
+            text,
+            dedup_key=f"devlab-git-corrupt:{env.id}",
+        )
 
 
 BOT = BotSpec(

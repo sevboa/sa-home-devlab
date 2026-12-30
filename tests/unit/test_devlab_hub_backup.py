@@ -17,6 +17,8 @@ from sa_home_node.plugins import CtlContext, ServiceContext
 from sa_home_node.proto.client import ProtoClient
 from sa_home_node.proto.endpoints import parse_endpoint
 from sa_home_node.proto.wire import Address, make_event
+from sa_home_telegram.book import SubscriptionBook
+from sa_home_telegram.subs import Subscription
 
 from sa_home_devlab import protocol
 from sa_home_devlab.bot.spec import BOT
@@ -421,12 +423,16 @@ async def test_fsck_loop_skips_when_stamp_is_fresh(tmp_path: Path, monkeypatch):
     assert called is False
 
 
-async def test_bot_event_routes_send_alerts_to_owners_only():
-    owner = SimpleNamespace(chat_id=101, is_owner=True)
-    guest = SimpleNamespace(chat_id=202, is_owner=False)
+async def test_bot_event_routes_send_alerts_to_subscribers_only():
+    subscribed = Subscription(
+        name="subscribed",
+        chat_id=101,
+        event_types=frozenset({protocol.EVENT_HUB_DB_CORRUPT, protocol.EVENT_HUB_GIT_CORRUPT}),
+    )
+    other = Subscription(name="other", chat_id=202)
     send_direct = AsyncMock()
     ctx = SimpleNamespace(
-        book=SimpleNamespace(all=lambda: [owner, guest]),
+        book=SubscriptionBook([subscribed, other]),
         notifier=SimpleNamespace(send_direct=send_direct),
     )
 
