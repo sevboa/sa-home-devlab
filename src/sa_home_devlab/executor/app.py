@@ -4,10 +4,12 @@ import asyncio
 import fcntl
 import logging
 import socket
+from dataclasses import replace
 from pathlib import Path
 
 from sa_home_node.proto.server import ProtoServer
 
+from sa_home_devlab import protocol
 from sa_home_devlab.agent.loop_state import AgentLimits
 from sa_home_devlab.agent.model import ModelFactory
 from sa_home_devlab.agent.prompt_texts import use_prompt_texts
@@ -41,6 +43,7 @@ from sa_home_devlab.models.neighbor import NeighborGate, start_following, stop_f
 log = logging.getLogger(__name__)
 
 EXECUTOR_DIR = "executor"
+ASK_DIR = "ask"
 RUNNER_CLOSE_TIMEOUT_S = 20.0
 LOCK_FILE = "executor.lock"
 LOCK_LOG_INTERVAL_S = 30.0
@@ -134,7 +137,11 @@ async def run_executor(
         ask_runner=AskRunner(models or gateways),
     )
     use_prompt_texts(ctx.content.file_text)
-    tester = TestWorker(hub, runner, worker_settings, busy)
+    tester = TestWorker(hub, runner, worker_settings, busy, kinds=(protocol.JOB_KIND_TEST,))
+    ask_dir = work_dir / ASK_DIR
+    ask_dir.mkdir(exist_ok=True)
+    ask_settings = replace(worker_settings, work_dir=ask_dir)
+    asker = TestWorker(hub, runner, ask_settings, busy, kinds=(protocol.JOB_KIND_ASK,))
     slots = SlotRegistry()
     kinds = cfg.agent_slot_models or [MODELS_ANY] * cfg.agent_slots
     slot_dirs = [slot_dir(work_dir, index) for index in range(len(kinds))]
@@ -185,12 +192,13 @@ async def run_executor(
     neighbor = start_following(gate, neighbor_socket) if neighbor_socket else None
     tasks = [
         asyncio.create_task(tester.run(heartbeat=False)),
+        asyncio.create_task(asker.run(heartbeat=False)),
         *(asyncio.create_task(agent.run(heartbeat=False)) for agent in agents),
         asyncio.create_task(
             beat_forever(
                 hub,
                 busy,
-                (tester, *agents),
+                (tester, asker, *agents),
                 cfg.heartbeat_interval_s,
                 agents[0],
                 relay=relay,

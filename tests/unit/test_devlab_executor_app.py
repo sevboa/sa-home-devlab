@@ -17,6 +17,7 @@ PROMPT_NAME = "plain/intro"
 PROMPT_TEXT = "Введение из контента ноды"
 PROMPT_KEY = "devlab/prompts/plain/intro.md"
 TEST_JOB = "job-test"
+ASK_JOB = "job-ask"
 AGENT_JOBS = ("job-agent-1", "job-agent-2")
 TEST_PROGRESS = {TEST_JOB: 2}
 AGENT_PROGRESS = {AGENT_JOBS[0]: 1, AGENT_JOBS[1]: 4}
@@ -75,6 +76,8 @@ class Rig:
         self.agents_expected = agents
         self.devlab = devlab
         self.testers: list[WorkerStub] = []
+        self.askers: list[WorkerStub] = []
+        self.kinds_by_dir: dict[Any, tuple[str, ...]] = {}
         self.agents: list[WorkerStub] = []
         self.beats: list[tuple[list[str], dict, dict]] = []
         self.pushes: list[dict] = []
@@ -92,9 +95,14 @@ class Rig:
         rig = self
 
         class TestWorkerStub(WorkerStub):
-            def __init__(self, hub, runner, settings, busy=None):
-                super().__init__(settings, [TEST_JOB], TEST_PROGRESS, TEST_LIVE)
-                rig.testers.append(self)
+            def __init__(self, hub, runner, settings, busy=None, kinds=()):
+                rig.kinds_by_dir[settings.work_dir] = kinds
+                if kinds == (protocol.JOB_KIND_ASK,):
+                    super().__init__(settings, [ASK_JOB], {}, {})
+                    rig.askers.append(self)
+                else:
+                    super().__init__(settings, [TEST_JOB], TEST_PROGRESS, TEST_LIVE)
+                    rig.testers.append(self)
 
         class AgentWorkerStub(WorkerStub):
             def __init__(self, hub, models, sandboxes, settings, catalog, busy=None):
@@ -201,7 +209,7 @@ class Rig:
                 raise error
 
     def workers(self) -> list[WorkerStub]:
-        return [*self.testers, *self.agents]
+        return [*self.testers, *self.askers, *self.agents]
 
 
 def test_run_executor_takes_context_with_optional_runner_sandboxes_and_models():
@@ -231,6 +239,18 @@ async def test_agent_slots_create_one_worker_per_slot_directory(tmp_path, monkey
     await rig.stop()
 
 
+async def test_questions_do_not_wait_for_tests(tmp_path, monkeypatch):
+    rig = Rig(tmp_path)
+    await rig.start(monkeypatch)
+
+    assert rig.kinds_by_dir == {
+        rig.exec_dir: (protocol.JOB_KIND_TEST,),
+        rig.exec_dir / "ask": (protocol.JOB_KIND_ASK,),
+    }
+    assert (rig.exec_dir / "ask").is_dir()
+    await rig.stop()
+
+
 async def test_agent_slots_default_kind_is_any(tmp_path, monkeypatch):
     rig = Rig(tmp_path, agents=2)
     await rig.start(monkeypatch, agent_slots=2)
@@ -253,7 +273,7 @@ async def test_one_heartbeat_collects_all_workers_and_pushes_reply(tmp_path, mon
     await wait_until(lambda: bool(rig.beats) and bool(rig.pushes), timeout=5)
 
     jobs, progress, live = rig.beats[0]
-    assert jobs == [TEST_JOB, *AGENT_JOBS]
+    assert jobs == [TEST_JOB, ASK_JOB, *AGENT_JOBS]
     assert progress == {**TEST_PROGRESS, **AGENT_PROGRESS}
     assert live == {**TEST_LIVE, **AGENT_LIVE}
     assert rig.pushes == [HEARTBEAT_REPLY]

@@ -198,11 +198,13 @@ class TestWorker(WorkerLoops):
         settings: WorkerSettings,
         busy: BusyTracker | None = None,
         ask_runner: AskAnswerer | None = None,
+        kinds: Sequence[str] = (protocol.JOB_KIND_TEST, protocol.JOB_KIND_ASK),
     ) -> None:
         if ask_runner is not None:
             settings = replace(settings, ask_runner=ask_runner)
         super().__init__(hub, settings, busy)
         self._runner = runner
+        self._kinds = list(kinds)
         self._state_path = settings.work_dir / STATE_FILE
         self._state = load_model(ExecutorState, self._state_path)
         self._stopped: set[str] = set()
@@ -281,7 +283,7 @@ class TestWorker(WorkerLoops):
             return False
         if self._state.current is not None and not await self._settle_orphan():
             return False
-        job = await self._hub.claim([protocol.JOB_KIND_TEST, protocol.JOB_KIND_ASK])
+        job = await self._hub.claim(self._kinds)
         if job is None:
             return False
         await self.handle(job)

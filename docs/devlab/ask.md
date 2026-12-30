@@ -13,9 +13,9 @@ ask (`ask_answer` берёт текст из сообщения `MSG_DONE`).
 
 ## Чем исполняется на ноде
 
-Задание `ask` забирает тот же исполнитель, что и прогоны: `TestWorker.claim_once`
-(`src/sa_home_devlab/executor/worker.py`) запрашивает хаб типами `protocol.JOB_KIND_TEST`
-и `protocol.JOB_KIND_ASK`.
+Задания `ask` забирает отдельный `TestWorker` (`src/sa_home_devlab/executor/worker.py`) с
+`kinds=(protocol.JOB_KIND_ASK,)` и своим каталогом `ask/`: вопрос не ждёт конца прогона тестов
+(`executor/app.py`, `run_executor`).
 
 - `TestWorker.handle` для `JOB_KIND_ASK` идёт в `TestWorker._answer`: поля шаблона
   (`TestWorker._ask_fields` читает `params["fields"]`) и сам промпт уходят в
