@@ -56,3 +56,41 @@ async def test_tester_may_change_an_old_test_the_judge_returned(store):  # noqa:
     assert returned.id != tester.id
     assert set(task_paths(returned.task)) == {OWN_TEST, OLD_TEST}
     assert REASON in returned.task
+
+
+async def finish_tester(store, job_id, red_test, name):
+    job = await store.queue.lookup.get_job(job_id)
+    parent = await epic_support.git(
+        store, "rev-parse", protocol.HEADS_REF_PREFIX + job.base_branch
+    )
+    sha = await epic_support.commit(store, parent, name, "x")
+    branch = protocol.HEADS_REF_PREFIX + protocol.AGENT_BRANCH_PREFIX + job_id
+    await epic_support.git(store, "update-ref", branch, sha)
+    summary = f"{protocol.RED_TESTS_MARKER}\n{protocol.RED_TESTS_ITEM}{red_test}"
+    await store.queue.post_from_executor(
+        job_id,
+        protocol.MSG_DONE,
+        {protocol.PAYLOAD_SUMMARY: summary},
+        executor=epic_support.EXECUTOR,
+    )
+
+
+async def test_developer_resumes_with_the_red_tests_of_the_corrected_file(store):  # noqa: F811
+    tasks = epic_support.plan()
+    tasks[0] |= {"profile": protocol.PROFILE_TESTER, "paths": [OWN_TEST]}
+    tasks[1]["paths"] = ["src/m1.py"]
+    await epic_support.submit(store, tasks, notes=epic_support.NOTE)
+    tester = await epic_support.claim(store)
+    await finish_tester(store, tester.id, f"{OWN_TEST}::test_before", "f0.txt")
+    developer = await epic_support.claim(store)
+    await epic_support.ask_question(store, developer.id, epic_support.QUESTION)
+    await epic_support.answer_architect(store, f"{protocol.ANSWER_BAD_TEST} {OLD_TEST}\n{REASON}")
+    returned = await epic_support.claim(store)
+    await finish_tester(store, returned.id, f"{OWN_TEST}::test_after", "f1.txt")
+
+    resumed = await epic_support.claim(store)
+
+    assert resumed.id == developer.id
+    remarks = resumed.params[protocol.PARAM_REMARKS]
+    assert f"{OWN_TEST}::test_after" in remarks
+    assert f"{OWN_TEST}::test_before" not in remarks

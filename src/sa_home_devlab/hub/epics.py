@@ -74,7 +74,11 @@ OUTCOME_DONE = "done"
 OUTCOME_FAILED = "failed"
 OUTCOME_STOPPED = "stopped"
 EPIC_ID_ATTEMPTS = 20
-RESUME_AFTER_TEST_FIX = "Продолжение после ТЕСТ НЕВЕРЕН: тестер завершился."
+RESUME_AFTER_TEST_FIX = (
+    "Тестер исправил тесты, о которых ты спрашивал: новая версия уже в рабочей копии. "
+    "Прошлые выводы об этих тестах устарели, прогони их заново."
+)
+RED_TESTS_REPLACED = "\n\nСписок красных тестов из задачи заменён этим:"
 LIVE_JOB_STATUSES = (protocol.STATUS_QUEUED, *protocol.ACTIVE_STATUSES)
 FINAL_REPORT_MESSAGES = {
     protocol.STATUS_DONE: protocol.MSG_TEST_DONE,
@@ -897,12 +901,16 @@ class HubEpics:
         if epic.status != protocol.EPIC_RUNNING or epic.question:
             await self._set_epic(epic.id, protocol.EPIC_RUNNING)
 
-    async def _resume_after_test_fix(self, job: Job) -> None:
+    async def _resume_after_test_fix(
+        self, task: EpicTask, tasks: Sequence[EpicTask], job: Job
+    ) -> None:
+        red = red_tests_note(await self._red_tests_before(task, tasks))
+        text = RESUME_AFTER_TEST_FIX + (RED_TESTS_REPLACED + red if red else "")
         await self._queue.post_from_client(
             job.client,
             job.id,
             protocol.MSG_RESUME,
-            {protocol.PAYLOAD_TEXT: RESUME_AFTER_TEST_FIX},
+            {protocol.PAYLOAD_TEXT: text},
             observe=False,
         )
 
@@ -1151,7 +1159,7 @@ class HubEpics:
             case StopLiveArchitect(client=client, architect_job_id=arch_id):
                 await self._stop_live_job(client, arch_id)
             case ResumeAfterTestFix():
-                await self._resume_after_test_fix(job)
+                await self._resume_after_test_fix(task, tasks, job)
             case AutoResumeFailed(text=text):
                 await self._queue.post_from_client(
                     job.client,

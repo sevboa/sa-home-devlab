@@ -18,6 +18,7 @@ AUTHOR_EMAIL = "devlab-agent@localhost"
 AUTHOR_LABEL = "devlab-agent"
 MILESTONE_PREFIX = "веха: "
 LEFTOVER_MESSAGE = "правки перед завершением"
+BASE_UPDATE_MESSAGE = "обновление базы"
 ABANDONED_PREFIX = "не завершено: "
 PUSH_INTERVAL_S = 30.0
 SUBJECT_LIMIT = 200
@@ -151,8 +152,31 @@ class AgentRepo:
                 await self._git("update-ref", self._wip_ref, floor)
                 await self._git("reset", "-q", "--hard")
                 await self._git("clean", "-fdxq")
+            await self._take_base_updates()
             self._pushed = hub_tip
             return floor
+
+    async def _take_base_updates(self) -> None:
+        if await self._is_ancestor(BASE_REF, HEAD_REF):
+            return
+        await self._commit(LEFTOVER_MESSAGE, allow_empty=False)
+        # WHY: _squash кладёт дерево работы поверх базы; без слияния оно отменило бы чужие правки базы.
+        try:
+            await self._git(
+                "merge",
+                "-q",
+                "--no-gpg-sign",
+                "-X",
+                "theirs",
+                "-m",
+                BASE_UPDATE_MESSAGE,
+                BASE_REF,
+                extra_env=self._author_env(),
+            )
+        except GitError:
+            with contextlib.suppress(GitError):
+                await self._git("merge", "--abort")
+            raise
 
     async def _commit(self, message: str, allow_empty: bool) -> str | None:
         await self._git("add", "-A")

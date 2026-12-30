@@ -157,6 +157,58 @@ async def test_resume_continues_from_hub_wip_tip(env):
     assert "- шаг 1" in await show(env, sha, "%B")
 
 
+async def advance_base(env, files: dict[str, bytes]) -> str:
+    snapshot = env.tmp_path / f"snap-{BASE_BRANCH.replace('/', '-')}"
+    for name, data in files.items():
+        (snapshot / name).write_bytes(data)
+    await arun_git(snapshot, "add", "-A")
+    await arun_git(snapshot, "commit", "-q", "-m", "base moved")
+    pushed = await arun_git(
+        snapshot,
+        *auth(env.client_token),
+        "push",
+        env.git_url,
+        f"main:{protocol.HEADS_REF_PREFIX}{BASE_BRANCH}",
+    )
+    assert pushed.returncode == 0, pushed.stderr
+    return (await arun_git(snapshot, "rev-parse", "HEAD")).stdout.strip()
+
+
+@pytest.mark.parametrize("same_directory", [True, False])
+async def test_resume_brings_the_moved_base_into_the_kept_work(env, same_directory):
+    await env.push(BASE_BRANCH, {"a.txt": b"base\n", "test_a.txt": b"wrong test\n"})
+    first = make_repo(env, "w1")
+    await first.open()
+    (first.workdir / "a.txt").write_bytes(b"progress\n")
+    await first.on_change("write_file")
+    await first.flush()
+    moved = await advance_base(env, {"test_a.txt": b"fixed test\n", "test_b.txt": b"new\n"})
+
+    second = make_repo(env, "w1" if same_directory else "w2")
+    await second.open()
+    assert (second.workdir / "a.txt").read_bytes() == b"progress\n"
+    assert (second.workdir / "test_a.txt").read_bytes() == b"fixed test\n"
+    sha = await second.finish("итог")
+
+    assert (await show(env, sha, "%P")).strip() == moved
+    changed = await arun_git(env.tmp_path / "probe", "diff", "--name-only", f"{sha}^", sha)
+    assert changed.stdout.split() == ["a.txt"]
+
+
+async def test_moved_base_wins_over_the_kept_work_in_the_same_lines(env):
+    await env.push(BASE_BRANCH, BASE_FILES)
+    first = make_repo(env, "w1")
+    await first.open()
+    (first.workdir / "a.txt").write_bytes(b"progress\n")
+    await first.on_change("write_file")
+    await first.flush()
+    await advance_base(env, {"a.txt": b"fixed\n"})
+
+    second = make_repo(env, "w2")
+    await second.open()
+    assert (second.workdir / "a.txt").read_bytes() == b"fixed\n"
+
+
 async def test_resume_after_finish_starts_from_previous_agent_result(env):
     base_sha = await env.push(BASE_BRANCH, BASE_FILES)
     first = make_repo(env, "w1")
