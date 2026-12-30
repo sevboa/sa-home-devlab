@@ -24,6 +24,7 @@ ID = Param("id", "string", required=True)
 TASK_PART_PARAMS = tuple(
     Param(name, "string", required=name in protocol.TASK_REQUIRED_PARTS) for name in protocol.TASK_PARTS
 )
+ADVICE_PARAMS = (Param(protocol.FIELD_ADVICE_ID, "string"), Param(protocol.FIELD_ADVICE_REPLY, "string"))
 EPIC_TASK_ITEM: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -63,6 +64,7 @@ TOOLS: tuple[Tool, ...] = (
             Param("depends_on", "array"),
             Param("fallback", "string"),
             Param("compare_ref", "string"),
+            *ADVICE_PARAMS,
         ),
         mcp_jobs.submit,
         retired={protocol.FIELD_TASK: LEGACY_TASK_HINT},
@@ -81,6 +83,7 @@ TOOLS: tuple[Tool, ...] = (
             Param("replaces", "string"),
             Param("notes", "string"),
             Param("priority", "integer"),
+            *ADVICE_PARAMS,
         ),
         mcp_epics.epic_submit,
     ),

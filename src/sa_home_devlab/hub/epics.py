@@ -279,18 +279,9 @@ class HubEpics:
         self._lock = asyncio.Lock()
         queue.events.observers.append(self.sync)
 
-    async def submit(
-        self,
-        client: str,
-        project: str,
-        base_branch: str,
-        raw_tasks: Sequence[Any],
-        notes: str = "",
-        priority: int = 0,
-        carried_red: list[str] | None = None,
-    ) -> dict[str, Any]:
-        if isinstance(priority, bool) or not isinstance(priority, int):
-            raise HubError("epic_priority_integer")
+    async def checked_tasks(
+        self, project: str, base_branch: str, raw_tasks: Sequence[Any]
+    ) -> list[PlanTask]:
         tasks = parse_tasks(raw_tasks)
         if not await self._queue.projects.has(project):
             raise HubError("project_unknown", project=project)
@@ -307,6 +298,21 @@ class HubEpics:
         reasons = check_plan(tasks, existing)
         if reasons:
             raise HubError("plan_rejected", reasons=Phrases(reasons, "\n- "))
+        return tasks
+
+    async def submit(
+        self,
+        client: str,
+        project: str,
+        base_branch: str,
+        raw_tasks: Sequence[Any],
+        notes: str = "",
+        priority: int = 0,
+        carried_red: list[str] | None = None,
+    ) -> dict[str, Any]:
+        if isinstance(priority, bool) or not isinstance(priority, int):
+            raise HubError("epic_priority_integer")
+        tasks = await self.checked_tasks(project, base_branch, raw_tasks)
         async with self._lock:
             epic_id = await self._free_id()
             branch = protocol.EPIC_BRANCH_PREFIX + epic_id

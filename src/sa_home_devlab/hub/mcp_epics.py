@@ -3,8 +3,10 @@ from __future__ import annotations
 from typing import Any
 
 from sa_home_devlab import protocol
+from sa_home_devlab.hub.mcp_advice import advice_first, created_view, held_view
 from sa_home_devlab.hub.mcp_core import Context
 from sa_home_devlab.hub.mcp_texts import model_warnings
+from sa_home_devlab.hub.task_advisor import AdviceRequest
 
 
 async def epic_submit(
@@ -15,7 +17,14 @@ async def epic_submit(
     notes: str = "",
     replaces: str = "",
     priority: int = 0,
+    advice_id: str = "",
+    advice_reply: str = "",
 ) -> Any:
+    plan = await ctx.store.epics.checked_tasks(project, base_branch, tasks)
+    request = AdviceRequest(ctx.client, project, base_branch, plan[0].title, plan)
+    outcome = await advice_first(ctx, request, advice_id, advice_reply)
+    if outcome.advices:
+        return held_view(ctx, outcome)
     carried = ""
     carried_red: list[str] | None = None
     if replaces:
@@ -34,7 +43,12 @@ async def epic_submit(
         await ctx.store.epics.delete(replaces)
     models = sorted({t["model"] for t in tasks if isinstance(t.get("model"), str)})
     warnings = [w for name in models for w in await model_warnings(ctx, name)]
-    return {"epic": view, "warnings": warnings}
+    return {
+        "epic": view,
+        **await created_view(
+            ctx, outcome, advice_id, advice_reply, view[protocol.FIELD_ID], warnings
+        ),
+    }
 
 
 async def epic(ctx: Context, id: str) -> Any:

@@ -10,6 +10,7 @@ from sa_home_devlab import protocol
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.nodes import NodeDirectory
 from sa_home_devlab.hub.store import HubStore, Principal
+from sa_home_devlab.hub.task_advisor import TaskAdvisor
 from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG
 from sa_home_devlab.hub.transitions import TransitionRefused
 from sa_home_devlab.silence import SilenceSource, SilenceState, silence_period, silence_view
@@ -28,6 +29,7 @@ CONTENT_DIR_KEY = web.AppKey("content_dir", Path)
 ALL_JOBS_CLIENTS_KEY = web.AppKey("all_jobs_clients", frozenset)
 UPSTREAMS_KEY = web.AppKey("upstreams", dict)
 TOOLS_LANG_KEY = web.AppKey("tools_lang", str)
+ADVISOR_KEY = web.AppKey("advisor", TaskAdvisor)
 
 
 async def silence_state(app: web.Application) -> SilenceState | None:
@@ -133,6 +135,7 @@ def build_app(
     all_jobs_clients: frozenset[str] = frozenset(),
     upstreams: dict[str, str] | None = None,
     tools_lang: str = DEFAULT_TOOLS_LANG,
+    advisor: TaskAdvisor | None = None,
 ) -> web.Application:
     app = web.Application(middlewares=[error_middleware, auth_middleware])
     app[STORE_KEY] = store
@@ -145,6 +148,8 @@ def build_app(
     app[ALL_JOBS_CLIENTS_KEY] = all_jobs_clients
     app[UPSTREAMS_KEY] = dict(upstreams or {})
     app[TOOLS_LANG_KEY] = tools_lang
+    if advisor is not None:
+        app[ADVISOR_KEY] = advisor
     app.router.add_get(protocol.HTTP_HEALTH_PATH, health)
     app.router.add_get(protocol.HTTP_SILENCE_PATH, show_silence)
     app.router.add_post(protocol.HTTP_SILENCE_PATH, set_silence)

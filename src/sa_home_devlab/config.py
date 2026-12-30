@@ -80,6 +80,13 @@ class DevlabConfig(BaseModel):
     specs_dir: str = ""
 
 
+class DevlabAdvisorConfig(BaseModel):
+    model: str = ""
+    projects: list[str] = Field(default_factory=list)
+    prompt_file: str = ""
+    wait_s: float = Field(default=45.0, gt=0, le=55)
+
+
 class DevlabHubConfig(BaseModel):
     socket: str = "./data/devlab_hub.sock"
     port: int = Field(default=8720, ge=1, le=65535)
@@ -99,6 +106,7 @@ class DevlabHubConfig(BaseModel):
     webui_url: str = ""
     webui_token: str = ""
     webui_model: str = ""
+    advisor: DevlabAdvisorConfig = Field(default_factory=DevlabAdvisorConfig)
     backup_dir: Path | None = None
     backup_interval_s: float = Field(default=3600.0, ge=0)
     backup_keep: int = Field(default=48, ge=1)

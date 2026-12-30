@@ -19,6 +19,7 @@ from sa_home_devlab.hub.epics import HubEpics
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.poll_memory import PollMemory
 from sa_home_devlab.hub.schema import migrate
+from sa_home_devlab.hub.task_advices import TaskAdvices
 from sa_home_devlab.hub.watch import HubWatch
 
 log = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ class HubStore:
         )
         self.epics = HubEpics(self._db, self.queue, self.git_root)
         self.watches = HubWatch(self._db)
+        self.advices = TaskAdvices(self._db)
         self.poll_memory = PollMemory()
 
     async def watching(self, chat_id: str) -> list[str]:

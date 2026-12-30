@@ -9,6 +9,7 @@ from sa_home_devlab import protocol
 from sa_home_devlab.hub import mcp_core, mcp_texts, mcp_tools
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.http import (
+    ADVISOR_KEY,
     ALL_JOBS_CLIENTS_KEY,
     CONTENT_DIR_KEY,
     PRINCIPAL_KEY,
@@ -161,6 +162,7 @@ async def mcp_post(request: web.Request) -> web.Response:
         principal.name in request.app.get(ALL_JOBS_CLIENTS_KEY, frozenset()),
         request.app.get(UPSTREAMS_KEY, {}),
         tools_lang,
+        request.app.get(ADVISOR_KEY),
     )
     try:
         return web.json_response(reply(body["id"], await dispatch(ctx, body["method"], params)))

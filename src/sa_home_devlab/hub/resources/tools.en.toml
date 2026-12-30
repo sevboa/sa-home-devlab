@@ -3,6 +3,8 @@ instructions = "How to use the workshop: resource devlab://usage. Rules for writ
 [common]
 priority = "Priority, higher runs earlier. Default 0."
 project = "Name of a registered project (see devlab_projects)."
+advice_id = "Id from an earlier reply with advices. With it the job or epic is created without asking the advisor again, with the text corrected or as it was."
+advice_reply = "Required with advice_id: for each advice, taken or declined and why, in a few words. Goes to the journal of advices."
 
 [task_parts]
 title = "One line: what the result is. For a developer task the title becomes the commit subject."
@@ -24,6 +26,10 @@ Architect: the plan file plans/<name>.json.'''
 forbidden = "Never in any field: history and reasons; references to who decided; slicing, order of edits and new names (except the interface for a tester); retelling code and line references; project rules, pytest/ruff commands, \"make the test green\". The assembled text should stay under 1000 characters; the hub rejects more than 1500."
 
 [errors]
+advice_next = "Nothing is created yet. The advices come from a small model that does not see the code: take one only if it is right. Correct the text or leave it, then submit again with advice_id=$advice_id and advice_reply."
+advice_absent = "The task was created without advice: the advisor did not answer in time or is not available."
+advice_reply_required = "advice_reply is required with advice_id=$advice_id: say for each advice whether it was taken or declined and why"
+advice_unknown = "there are no advices with id '$advice_id' for this client"
 unknown_param = "$tool: unknown parameter '$param'; parameters: $known"
 missing_param = "$tool: parameter $param is required"
 param_type = "$tool: parameter $param must be $type"

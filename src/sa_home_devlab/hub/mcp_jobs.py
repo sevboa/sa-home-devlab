@@ -9,12 +9,15 @@ from sa_home_node.time import utc_now
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub import job_activity, joblogs, poll_memory, repos
+from sa_home_devlab.hub.epic_plan import PlanTask
 from sa_home_devlab.hub.errors import HubError
+from sa_home_devlab.hub.mcp_advice import advice_first, created_view, held_view
 from sa_home_devlab.hub.mcp_core import Context, check_ref_name
 from sa_home_devlab.hub.mcp_inbox import send
 from sa_home_devlab.hub.mcp_limits import LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT
 from sa_home_devlab.hub.mcp_texts import model_warnings
 from sa_home_devlab.hub.mcp_views import job_view, live_fields, status_message
+from sa_home_devlab.hub.task_advisor import AdviceOutcome, AdviceRequest
 from sa_home_devlab.hub.task_parts import (
     CHECK_EXIT_HINT,
     CHECK_PROFILES,
@@ -68,6 +71,8 @@ async def submit(
     fallback: str = "",
     title: str = "",
     compare_ref: str = "",
+    advice_id: str = "",
+    advice_reply: str = "",
 ) -> Any:
     parts = {
         protocol.TASK_GOAL: goal,
@@ -126,6 +131,18 @@ async def submit(
                     break
         if not ready:
             raise HubError("check_file_missing", file=file, base=base, hint=CHECK_EXIT_HINT)
+    outcome = AdviceOutcome()
+    if purpose != protocol.PURPOSE_BENCH:
+        request = AdviceRequest(
+            ctx.client,
+            project,
+            base_branch or protocol.AGENT_BRANCH_PREFIX + deps[0],
+            title,
+            [PlanTask(title, task, model, profile)],
+        )
+        outcome = await advice_first(ctx, request, advice_id, advice_reply)
+        if outcome.advices:
+            return held_view(ctx, outcome)
     job = await ctx.store.queue.submit(
         ctx.client,
         project,
@@ -142,7 +159,9 @@ async def submit(
     )
     return {
         "job": job_view(job, with_task=False),
-        "warnings": [*await model_warnings(ctx, model)],
+        **await created_view(
+            ctx, outcome, advice_id, advice_reply, job.id, await model_warnings(ctx, model)
+        ),
     }
 
 

@@ -27,7 +27,9 @@ only to you. In the examples `<hub>` is the hub address and port, `<token>` is y
    `devlab://task-template`; field requirements: the tool's field descriptions and `devlab_guide`);
    without `goal` or `bounds` the job is not created, the `task` field is rejected. The reply holds
    the `id` and, if the model is not in the catalog, a warning; assembled text over 1500 characters is
-   rejected with an error.
+   rejected with an error. A project may have an advisor: then the first reply can hold `created: false`
+   and up to three `advices` instead of the job. Correct the text or keep it, then submit again with
+   `advice_id` and `advice_reply`. The same holds for `devlab_epic_submit`.
 5. **Follow the job:** `devlab_list` and `devlab_status id=<id>` show the status, the agent's question
    (`question`), the failure reason (`reason`); if the question was a stop crane, the job has `crane: true`;
    a running agent job also shows `activity`, `idle_s` (seconds without steps) and `near_limit`

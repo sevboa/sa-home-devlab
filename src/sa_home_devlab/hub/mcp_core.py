@@ -9,6 +9,7 @@ from sa_home_devlab import protocol
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.queue_jobs import BRANCH_TAIL_RE
 from sa_home_devlab.hub.store import HubStore
+from sa_home_devlab.hub.task_advisor import TaskAdvisor
 from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG, Phrase, ToolTexts
 
 JSON_TYPES: dict[str, type] = {"string": str, "integer": int, "boolean": bool, "array": list, "object": dict}
@@ -26,6 +27,7 @@ class Context:
     all_jobs: bool = False
     upstreams: dict[str, str] = field(default_factory=dict)
     tools_lang: str = DEFAULT_TOOLS_LANG
+    advisor: TaskAdvisor | None = None
 
     def job_owner(self) -> str | None:
         return None if self.all_jobs else self.client

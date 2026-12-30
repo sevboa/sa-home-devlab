@@ -27,6 +27,7 @@ from sa_home_devlab.hub.nodes import NodeDirectory, SwarmNodes
 from sa_home_devlab.hub.queue import HubQueue
 from sa_home_devlab.hub.service import HubService
 from sa_home_devlab.hub.store import HubStore
+from sa_home_devlab.hub.task_advisor import TaskAdvisor
 from sa_home_devlab.hub.tool_texts import DEFAULT_TOOLS_LANG
 from sa_home_devlab.hub.waker import WAKE_STEP_INTERVAL_S, ExecutorWaker
 from sa_home_devlab.hub.webui import WebUiClient
@@ -174,6 +175,7 @@ def build_hub_app(
     all_jobs_clients: frozenset[str] = frozenset(),
     upstreams: dict[str, str] | None = None,
     tools_lang: str = DEFAULT_TOOLS_LANG,
+    advisor: TaskAdvisor | None = None,
 ) -> web.Application:
     silence_service = silence if silence is not None else SilenceService(store)
     app = build_app(
@@ -185,6 +187,7 @@ def build_hub_app(
         all_jobs_clients,
         upstreams,
         tools_lang,
+        advisor,
     )
     connect_http.add_routes(app)
     git_http.add_routes(app)
@@ -321,6 +324,7 @@ async def run_hub(ctx) -> None:
                 frozenset(cfg.all_jobs_clients),
                 cfg.upstreams,
                 cfg.tools_lang,
+                TaskAdvisor(cfg.advisor, store),
             )
         )
         await runner.setup()

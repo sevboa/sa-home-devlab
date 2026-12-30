@@ -18,6 +18,7 @@ EXPECTED_TABLES = {
     "reviews",
     "epics",
     "epic_tasks",
+    "task_advices",
     "watch_subscriptions",
 }
 EXPECTED_INDEXES = {"jobs_queue", "messages_job"}
