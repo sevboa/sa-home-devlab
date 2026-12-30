@@ -92,8 +92,9 @@ def test_all_reasons_are_listed_together():
 def test_plan_test_files_only_matches_tests_dir_and_pattern():
     from sa_home_devlab.hub.epic_plan import plan_test_files
 
-    paths = ["tests/unit/test_a.py", "tests/unit/helper.py", "src/test_b.py", "tests/conftest.py"]
-    assert plan_test_files(paths) == ["tests/unit/test_a.py"]
+    own = ["tests/unit/test_a.py", "plugins/demo/tests/test_c.py"]
+    foreign = ["tests/unit/helper.py", "src/test_b.py", "tests/conftest.py", "ref/demo/tests/test_d.py"]
+    assert plan_test_files([*own, *foreign]) == own
 
 
 @pytest.mark.parametrize(

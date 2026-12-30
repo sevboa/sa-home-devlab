@@ -3,9 +3,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from sa_home_devlab import protocol
 from sa_home_devlab.executor.spec import ResourceSpec
 
-RESOURCE_DIR = "ref/"
 RESOURCES_HEAD = {
     "ru": "Ресурсы только для чтения (исходники зависимостей, не часть проекта):",
     "en": "Read-only resources (dependency sources, not part of the project):",
@@ -32,7 +32,7 @@ class AgentResource:
 
     @property
     def prefix(self) -> str:
-        return f"{RESOURCE_DIR}{self.name}/"
+        return f"{protocol.RESOURCE_DIR}{self.name}/"
 
     @classmethod
     def from_spec(cls, spec: ResourceSpec) -> AgentResource:

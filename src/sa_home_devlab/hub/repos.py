@@ -15,6 +15,7 @@ from sa_home_node.process import run
 from sa_home_devlab import protocol
 from sa_home_devlab.hub.errors import HubError
 from sa_home_devlab.hub.refpolicy import ZERO_SHA
+from sa_home_devlab.hub.tests_layout import in_tests_dir
 
 log = logging.getLogger(__name__)
 
@@ -292,10 +293,10 @@ async def delete_branch(git_root: Path, project: str, branch: str) -> None:
 
 async def tests_listing(git_root: Path, project: str, branch: str) -> list[str]:
     out = await _out(
-        [*_git_dir(git_root, project), "ls-tree", "-r", "--name-only", _ref(branch), "tests/"],
+        [*_git_dir(git_root, project), "ls-tree", "-r", "--name-only", _ref(branch)],
         "ls-tree",
     )
-    return out.splitlines()
+    return [path for path in out.splitlines() if in_tests_dir(path)]
 
 
 async def is_ancestor(git_root: Path, project: str, older: str, newer: str) -> bool:

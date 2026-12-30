@@ -8,9 +8,9 @@ from typing import Protocol
 
 from sa_home_devlab import protocol
 from sa_home_devlab.hub.task_parts import LONG_TASK_COUNTED, goal_of
+from sa_home_devlab.hub.tests_layout import in_tests_dir
 from sa_home_devlab.hub.tool_texts import Phrase
 
-TESTS_DIR = "tests"
 TEST_FILE_PATTERN = "test_*.py"
 
 
@@ -25,12 +25,11 @@ class PlanTask:
 
 
 def plan_test_files(paths: Collection[str]) -> list[str]:
-    result = []
-    for path in paths:
-        pure = PurePosixPath(path)
-        if pure.parts[:1] == (TESTS_DIR,) and fnmatchcase(pure.name, TEST_FILE_PATTERN):
-            result.append(path)
-    return result
+    return [
+        path
+        for path in paths
+        if in_tests_dir(path) and fnmatchcase(PurePosixPath(path).name, TEST_FILE_PATTERN)
+    ]
 
 
 class Planned(Protocol):
