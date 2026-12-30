@@ -142,6 +142,20 @@ def test_image_tag_depends_on_content():
     assert base != images.image_tag("img", ["a"], {"f": b"1"}, (("K", "v"),))
 
 
+@pytest.mark.parametrize(
+    "changed, same_image",
+    [
+        (b'[project]\nversion = "2"\ndependencies = ["a"]\n', True),
+        (b'[project]\nversion = "1"\ndependencies = ["a", "b"]\n', False),
+        (b"[project\n", False),
+    ],
+)
+def test_image_tag_follows_dependencies_and_not_the_version(changed, same_image):
+    base = b'[project]\nversion = "1"\ndependencies = ["a"]\n'
+    tags = {images.image_tag("img", ["a"], {"pyproject.toml": text}, ()) for text in (base, changed)}
+    assert (len(tags) == 1) is same_image
+
+
 async def test_timeout_inside_container_sets_flag(tmp_path):
     fake = FakeWrapper(exec_code=124)
     result = await make_runner(fake).run(request(tmp_path))

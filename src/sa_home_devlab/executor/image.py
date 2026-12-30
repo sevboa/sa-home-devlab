@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import re
+import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -19,6 +20,7 @@ IMAGE_TAG_HASH_CHARS = 24
 SETUP_DIR = "/setup"
 IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]*$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+PROJECT_FILE = "pyproject.toml"
 
 
 @dataclass(frozen=True)
@@ -77,6 +79,24 @@ def containerfile(
     return "\n".join(lines) + "\n"
 
 
+def _setup_fingerprint(name: str, content: bytes) -> str:
+    if PurePosixPath(name).name == PROJECT_FILE:
+        content = _without_project_version(content)
+    return hashlib.sha256(content).hexdigest()
+
+
+def _without_project_version(content: bytes) -> bytes:
+    # WHY: a release changes only the version, the installed dependencies stay the same
+    try:
+        data = tomllib.loads(content.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return content
+    project = data.get("project")
+    if isinstance(project, dict):
+        project.pop("version", None)
+    return json.dumps(data, sort_keys=True, default=str).encode()
+
+
 def image_tag(
     image: str, setup: Sequence[str], files: dict[str, bytes], env: Sequence[tuple[str, str]]
 ) -> str:
@@ -84,7 +104,7 @@ def image_tag(
     payload = {
         "version": CONTAINERFILE_VERSION,
         "containerfile": containerfile(image, setup, files, env),
-        "files": {name: hashlib.sha256(files[name]).hexdigest() for name in sorted(files)},
+        "files": {name: _setup_fingerprint(name, files[name]) for name in sorted(files)},
     }
     digest.update(json.dumps(payload, sort_keys=True).encode())
     return IMAGE_TAG_PREFIX + digest.hexdigest()[:IMAGE_TAG_HASH_CHARS]
