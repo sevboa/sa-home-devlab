@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -61,6 +62,9 @@ async def test_long_task_rejected_with_reason(tmp_path):
         ({"task": "Сделать X."}, str(LEGACY_TASK_HINT)),
         ({"goal": " "}, "нужно поле goal"),
         ({"bounds": ""}, "нужно поле bounds"),
+        ({"id": "p1-tester"}, "лишние поля id"),
+        ({"paths": "src/x.py"}, "paths должен быть списком путей"),
+        ({"depends_on": ["первая"]}, "номеров прежних задач, счёт с нуля"),
     ],
 )
 async def test_task_fields_rejected_like_hub(tmp_path, change, fragment):
@@ -68,7 +72,7 @@ async def test_task_fields_rejected_like_hub(tmp_path, change, fragment):
     plan[0].update(change)
     failures = await make_guard(tmp_path, plan).verify()
     assert len(failures) == 1
-    assert "элемент 0" in failures[0] and fragment in failures[0]
+    assert re.search("элементе? 0", failures[0]) and fragment in failures[0]
 
 
 async def test_dependency_reason_without_split_hint(tmp_path):

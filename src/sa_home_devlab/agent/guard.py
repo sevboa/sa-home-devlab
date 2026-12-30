@@ -29,7 +29,12 @@ from sa_home_devlab.hygiene.checker import (
     load_forbid_patterns,
     should_check_path,
 )
-from sa_home_devlab.protocol import RED_TESTS_ITEM, RED_TESTS_MARKER
+from sa_home_devlab.protocol import (
+    EPIC_TASK_KEYS,
+    FIELD_TASK,
+    RED_TESTS_ITEM,
+    RED_TESTS_MARKER,
+)
 
 VERDICT_ACCEPTED = "ВЕРДИКТ: принято"
 VERDICT_REWORK = "ВЕРДИКТ: доработать"
@@ -46,6 +51,9 @@ PhaseListener = Callable[[bool], None]
 PLANS_DIR = "plans/"
 PLAN_SUFFIX = ".json"
 PLAN_FIELDS = ("title", "paths")
+DEPENDS_ON_FORMAT = (
+    "depends_on должен быть списком номеров прежних задач, счёт с нуля: [] или [0], а не имена"
+)
 COLLECT_ARGS = ("--collect-only", "-q")
 TESTS_NOT_RUN = (
     "тесты ещё не запускались: сначала исправь причины выше, тесты пойдут на следующей сдаче"
@@ -115,14 +123,19 @@ def _plan_tasks(name: str, raw: bytes) -> tuple[list[PlanTask], str]:
         missing = [key for key in PLAN_FIELDS if key not in item]
         if missing:
             return [], f"{name}: в элементе {index} нет полей {', '.join(missing)}"
+        unknown = sorted(set(item) - {*EPIC_TASK_KEYS, FIELD_TASK})
+        if unknown:
+            return [], f"{name}: в элементе {index} лишние поля {', '.join(unknown)}"
         parts = part_reasons(item)
         if parts:
             return [], f"{name}: элемент {index}: {'; '.join(map(str, parts))}"
         paths, deps = item["paths"], item.get("depends_on", [])
         if not isinstance(item["title"], str):
             return [], f"{name}: в элементе {index} title должен быть строкой"
-        if not _is_list_of(paths, str) or not _is_list_of(deps, int):
-            return [], f"{name}: в элементе {index} paths и depends_on должны быть списками"
+        if not _is_list_of(paths, str):
+            return [], f"{name}: в элементе {index} paths должен быть списком путей-строк"
+        if not _is_list_of(deps, int):
+            return [], f"{name}: в элементе {index} {DEPENDS_ON_FORMAT}"
         fields = {"profile": item["profile"]} if isinstance(item.get("profile"), str) else {}
         tasks.append(
             PlanTask(
