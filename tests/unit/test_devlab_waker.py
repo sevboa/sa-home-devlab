@@ -101,7 +101,7 @@ async def scenario_stop_running(store):
         (scenario_released, False),
         (scenario_resumed, True),
         (scenario_stop_unassigned, False),
-        (scenario_stop_running, True),
+        (scenario_stop_running, False),
     ],
 )
 async def test_pending_work(store, scenario, expected):
@@ -192,6 +192,14 @@ async def test_stale_heartbeat_wakes(store, waker, ensure, monkeypatch):
 
 async def test_no_work_does_not_wake(waker, ensure):
     assert await waker.step() is None
+    assert ensure.calls == []
+
+
+async def test_unnamed_executor_is_not_woken(store, clock, ensure):
+    from sa_home_devlab.hub.waker import ExecutorWaker
+
+    await submit(store)
+    assert await ExecutorWaker(store, object(), object(), "", clock).step() is None
     assert ensure.calls == []
 
 

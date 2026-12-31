@@ -175,7 +175,7 @@ class QueueDispatch:
             " UNION ALL"
             " SELECT 1 FROM messages m JOIN jobs j ON j.id = m.job_id"
             " WHERE m.direction = ? AND m.read_at IS NULL AND m.kind != ?"
-            " AND j.executor IS NOT NULL"
+            f" AND j.executor IS NOT NULL AND j.status NOT IN ({question_marks(protocol.TERMINAL_STATUSES)})"
             " LIMIT 1",
             (
                 protocol.STATUS_QUEUED,
@@ -184,6 +184,7 @@ class QueueDispatch:
                 *bench_args,
                 protocol.DIRECTION_TO_EXECUTOR,
                 protocol.MSG_RELEASE,
+                *protocol.TERMINAL_STATUSES,
             ),
         )
         return await cur.fetchone() is not None

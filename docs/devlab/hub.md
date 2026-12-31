@@ -187,7 +187,7 @@
 ## Тишина GPU и будильник исполнителя
 
 - **Тишина GPU (`silence.py:SilenceService`):** хранится в таблице `state` под ключом `gpu_silence` в формате JSON `SilenceState(until, started_at, set_by)` (`until = null` — бессрочно). Управляется через `GET/POST /api/silence` или Proto-действие `silence`. Во время активной тишины `executor_api.claim` исключает локальные модели (`remote = false`) из выдачи, а облачные выдаются как обычно; в ответе `heartbeat` исполнителю передаётся `silence` и `local_demand = false`.
-- **Будильник (`hub/waker.py:ExecutorWaker`):** раз в 60 с проверяет наличие невыполненной работы (`QueueDispatch.pending_work`: готовые задания в `queued` с учётом `bench_windows` либо непрочитанные команды клиенту→исполнителю кроме `release`). Если исполнитель не слал heartbeat дольше 120 с и тишина GPU не активна, не чаще раза в 10 мин (`WAKE_BACKOFF_S = 600`) вызывает `sa_home_node.wake.ready.ensure_service_ready` для узла `executor_node` с `MemoryWakeCache`.
+- **Будильник (`hub/waker.py:ExecutorWaker`):** раз в 60 с проверяет наличие невыполненной работы (`QueueDispatch.pending_work`: готовые задания в `queued` с учётом `bench_windows` либо непрочитанные команды исполнителю, кроме `release`, у незавершённых заданий). При пустом `executor_node` не работает. Если исполнитель не слал heartbeat дольше 120 с и тишина GPU не активна, не чаще раза в 10 мин (`WAKE_BACKOFF_S = 600`) вызывает `sa_home_node.wake.ready.ensure_service_ready` для узла `executor_node` с `MemoryWakeCache`.
 
 ## Proto-сервис `HubService` (9 действий роя)
 
