@@ -145,6 +145,7 @@ model_not_in_catalog = "Model '$model' is not in the devlab_models catalog right
 wait_range = "wait: from 0 to $limit seconds"
 ask_field_missing = "ask: the template needs the field '$field', which fields does not carry"
 ask_model_missing = "ask: the model '$model' is not in the devlab_models catalog, the question is not queued"
+ask_model_external = "ask: model '$model' is an external agent and cannot answer tool-free questions"
 log_file_not_for_job = "job $job_id ($job_kind) has log files: $allowed"
 log_file_absent = "job $job_id (status $job_status) has no file $file"
 statuses_unknown = "unknown statuses $unknown; known: $known"

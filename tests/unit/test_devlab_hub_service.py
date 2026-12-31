@@ -438,3 +438,53 @@ async def test_describe_method(store):
     
     revoke_action = description.find_action(protocol.ACTION_REVOKE_TOKEN)
     assert revoke_action is not None
+
+    unlock_action = description.find_action(protocol.ACTION_QUOTA_UNLOCK)
+    assert unlock_action is not None
+
+
+async def test_quota_unlock_known_and_unknown_model(store):
+    from datetime import date
+
+    from sa_home_devlab.hub.service import HubService
+
+    class FakeNodes:
+        async def addresses(self):
+            return {}
+
+    day = date(2026, 6, 15)
+    store._today = lambda: day
+    service = HubService(store, FakeNodes())
+    token = await store.issue_token("exec1", protocol.ROLE_EXECUTOR)
+    principal = await store.authenticate(token)
+    await store.heartbeat(
+        principal,
+        {
+            protocol.FIELD_MODELS: [
+                {protocol.MODEL_NAME: "cli-one", protocol.MODEL_KIND: protocol.MODEL_KIND_EXTERNAL},
+                {protocol.MODEL_NAME: "model-small", protocol.MODEL_KIND: protocol.MODEL_KIND_LLAMACPP},
+            ]
+        },
+    )
+    await store._db.conn.execute(
+        "UPDATE heartbeats SET seen = '2020-01-01T00:00:00+00:00' WHERE name = 'exec1'"
+    )
+    await store._db.conn.commit()
+
+    result = await service.run_command(
+        protocol.ACTION_QUOTA_UNLOCK, {protocol.FIELD_MODEL: "cli-one"}
+    )
+    assert result == {protocol.FIELD_MODEL: "cli-one", protocol.FIELD_DAY: "2026-06-15"}
+    assert await store.quota_unlocked() == {"cli-one": "2026-06-15"}
+
+    store._today = lambda: date(2026, 6, 16)
+    assert await store.quota_unlocked() == {}
+
+    with pytest.raises(HubError):
+        await service.run_command(protocol.ACTION_QUOTA_UNLOCK, {protocol.FIELD_MODEL: "model-small"})
+
+    with pytest.raises(HubError):
+        await service.run_command(protocol.ACTION_QUOTA_UNLOCK, {protocol.FIELD_MODEL: "no-such"})
+
+    with pytest.raises(HubError):
+        await service.run_command(protocol.ACTION_QUOTA_UNLOCK, {protocol.FIELD_MODEL: ""})

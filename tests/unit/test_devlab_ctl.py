@@ -71,7 +71,18 @@ def test_add_arguments_accepts_all_subcommands():
     cmd = CTL_COMMANDS[0]
     parser = argparse.ArgumentParser()
     cmd.add_arguments(parser)
-    for subcmd in ("connect", "snapshot", "wait", "watch", "reviews", "drain", "base", "fetch", "drop"):
+    for subcmd in (
+        "connect",
+        "snapshot",
+        "wait",
+        "watch",
+        "reviews",
+        "drain",
+        "quota-unlock",
+        "base",
+        "fetch",
+        "drop",
+    ):
         args = parser.parse_args([subcmd])
         assert args.devlab_command == subcmd
 
@@ -333,3 +344,57 @@ async def test_run_connect_calls_connect(ctx):
     with patch("sa_home_devlab.ctl.connect_mod.connect", return_value=0) as mock_connect:
         await cmd.run(ctx, args)
     mock_connect.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_run_quota_unlock_sends_hub_command(ctx, capsys):
+    from sa_home_devlab import protocol
+    from sa_home_devlab.ctl import CTL_COMMANDS
+
+    cmd = CTL_COMMANDS[0]
+    parser = argparse.ArgumentParser()
+    cmd.add_arguments(parser)
+    args = parser.parse_args(["quota-unlock", "cli-one"])
+
+    client = MagicMock()
+    client.connect = AsyncMock()
+    client.close = AsyncMock()
+    client.command = AsyncMock(
+        return_value={protocol.FIELD_MODEL: "cli-one", protocol.FIELD_DAY: "2026-06-15"}
+    )
+
+    with patch("sa_home_devlab.ctl.ProtoClient", return_value=client):
+        code = await cmd.run(ctx, args)
+
+    assert code == 0
+    client.command.assert_awaited_once()
+    call_args = client.command.call_args
+    assert call_args[0][0] == protocol.ACTION_QUOTA_UNLOCK
+    assert call_args[0][1] == {protocol.FIELD_MODEL: "cli-one"}
+    assert call_args[1]["dst"].service == protocol.SERVICE_NAME
+    assert "cli-one" in capsys.readouterr().out
+
+
+@pytest.mark.asyncio
+async def test_run_quota_unlock_rejects_missing_name_and_proto_error(ctx, capsys):
+    from sa_home_node.proto.wire import ERR_UNKNOWN_ACTION, ProtoError
+
+    from sa_home_devlab.ctl import CTL_COMMANDS
+
+    cmd = CTL_COMMANDS[0]
+    parser = argparse.ArgumentParser()
+    cmd.add_arguments(parser)
+
+    assert await cmd.run(ctx, parser.parse_args(["quota-unlock"])) == 1
+    assert capsys.readouterr().err
+
+    client = MagicMock()
+    client.connect = AsyncMock()
+    client.close = AsyncMock()
+    client.command = AsyncMock(side_effect=ProtoError(ERR_UNKNOWN_ACTION, "неизвестная модель"))
+
+    with patch("sa_home_devlab.ctl.ProtoClient", return_value=client):
+        code = await cmd.run(ctx, parser.parse_args(["quota-unlock", "missing-model"]))
+
+    assert code == 1
+    assert "неизвестная модель" in capsys.readouterr().err

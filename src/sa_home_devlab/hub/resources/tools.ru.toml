@@ -145,6 +145,7 @@ model_not_in_catalog = "Модели '$model' сейчас нет в катал�
 wait_range = "wait: от 0 до $limit секунд"
 ask_field_missing = "ask: в шаблоне нужно поле '$field', а в fields его нет"
 ask_model_missing = "ask: модели '$model' нет в каталоге devlab_models, вопрос не поставлен"
+ask_model_external = "ask: модель '$model' — внешний агент, она не отвечает на вопросы без инструментов"
 log_file_not_for_job = "у задания $job_id ($job_kind) файлы лога: $allowed"
 log_file_absent = "у задания $job_id (статус $job_status) нет файла $file"
 statuses_unknown = "неизвестные статусы $unknown, есть: $known"

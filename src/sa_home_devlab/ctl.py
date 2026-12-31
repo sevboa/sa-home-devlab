@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from sa_home_node.plugins import CtlCommand, CtlContext
 from sa_home_node.proto.client import ProtoClient
-from sa_home_node.proto.wire import Address
+from sa_home_node.proto.wire import Address, ProtoError
 from sa_home_node.services.actions import ACTION_RESTART
 
 from sa_home_devlab import connect as connect_mod
@@ -120,6 +120,29 @@ async def _run(ctx: CtlContext, args: argparse.Namespace) -> int:
             print(f"Прежний файл сохранён в: {quarantined}")
         print("Дальше: nodectl start devlab_hub")
         return 0
+    if args.devlab_command == "quota-unlock":
+        if len(args.devlab_names) != 1:
+            print("Использование: nodectl devlab quota-unlock <имя>", file=sys.stderr)
+            return 1
+        model = args.devlab_names[0]
+        client = ProtoClient(ctx.endpoint, token=ctx.token)
+        try:
+            await client.connect()
+            result = await client.command(
+                protocol.ACTION_QUOTA_UNLOCK,
+                {protocol.FIELD_MODEL: model},
+                dst=Address(service=protocol.SERVICE_NAME),
+            )
+        except (ProtoError, OSError) as exc:
+            print(f"Ошибка снятия лимита: {exc}", file=sys.stderr)
+            return 1
+        finally:
+            await client.close()
+        print(
+            f"Суточный лимит снят для {result.get(protocol.FIELD_MODEL, model)}"
+            f" на {result.get(protocol.FIELD_DAY, '')}"
+        )
+        return 0
     if args.devlab_command in ("base", "fetch", "drop"):
         return snapshot.branch_command(
             settings,
@@ -142,6 +165,7 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
             "reviews",
             "drain",
             "restore-backup",
+            "quota-unlock",
             "base",
             "fetch",
             "drop",

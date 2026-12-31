@@ -55,6 +55,11 @@ SILENCE_ACTION = ActionSpec(
         ),
     ),
 )
+QUOTA_UNLOCK_ACTION = ActionSpec(
+    id=protocol.ACTION_QUOTA_UNLOCK,
+    title="Снять суточный лимит модели",
+    params=(ActionParam(name=protocol.FIELD_MODEL, title="Имя модели"),),
+)
 OWNER_ACTIONS = (
     ActionSpec(
         id=protocol.ACTION_OWNER_INBOX,
@@ -149,7 +154,7 @@ class HubService:
     def describe(self) -> ServiceDescription:
         return ServiceDescription(
             info=ServiceInfo(node=self._node, service=protocol.SERVICE_NAME, version="1"),
-            actions=TOKEN_ACTIONS + OWNER_ACTIONS + (SILENCE_ACTION,),
+            actions=TOKEN_ACTIONS + OWNER_ACTIONS + (SILENCE_ACTION, QUOTA_UNLOCK_ACTION),
         )
 
     async def get_state(self) -> dict[str, Any]:
@@ -294,6 +299,15 @@ class HubService:
         )
         return {protocol.FIELD_SILENCE: silence_view(state)}
 
+    async def _quota_unlock(self, args: dict[str, Any]) -> dict[str, Any]:
+        model = str(args.get(protocol.FIELD_MODEL) or "").strip()
+        if not model:
+            raise HubError("укажите имя модели")
+        if model not in await self._store.known_external_models():
+            raise HubError(f"неизвестная внешняя модель: {model}")
+        day = await self._store.unlock_quota(model)
+        return {protocol.FIELD_MODEL: model, protocol.FIELD_DAY: day}
+
     async def _dispatch(self, action: str, args: dict[str, Any]) -> dict[str, Any]:
         if action == protocol.ACTION_OWNER_INBOX:
             return await self._owner_inbox(args)
@@ -309,6 +323,8 @@ class HubService:
             return await self._owner_jobs(args)
         if action == protocol.ACTION_SILENCE:
             return await self._silence(args)
+        if action == protocol.ACTION_QUOTA_UNLOCK:
+            return await self._quota_unlock(args)
         name = str(args.get("name", ""))
         if action == protocol.ACTION_ISSUE_TOKEN:
             role = str(args.get("role", ""))

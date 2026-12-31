@@ -116,7 +116,12 @@ class TaskAdvisor:
     async def advise(self, request: AdviceRequest) -> AdviceOutcome:
         if not self._config.model or request.project not in self._config.projects:
             return AdviceOutcome()
-        if self._config.model not in {entry[protocol.MODEL_NAME] for entry in await self._store.models()}:
+        ask_models = {
+            entry[protocol.MODEL_NAME]
+            for entry in await self._store.models()
+            if entry.get(protocol.MODEL_KIND) != protocol.MODEL_KIND_EXTERNAL
+        }
+        if self._config.model not in ask_models:
             return AdviceOutcome(warning=Phrase("advice_absent"))
         try:
             instruction = Path(self._config.prompt_file).expanduser().read_text(encoding="utf-8")

@@ -27,7 +27,8 @@ TOKENS_PER_PRICE_UNIT = 1_000_000
 MODELS_ANY = "any"
 MODELS_LOCAL = "local"
 MODELS_REMOTE = "remote"
-MODEL_KINDS = (MODELS_ANY, MODELS_LOCAL, MODELS_REMOTE)
+MODELS_EXTERNAL = "external"
+MODEL_KINDS = (MODELS_ANY, MODELS_LOCAL, MODELS_REMOTE, MODELS_EXTERNAL)
 
 
 def parse_context(raw: Any) -> int:
@@ -52,6 +53,7 @@ class CatalogEntry:
     name: str
     gateway: str
     url: str
+    kind: str = protocol.MODEL_KIND_OPENAI
     free: bool = False
     price_in: float = 0.0
     price_out: float = 0.0
@@ -72,6 +74,7 @@ class CatalogEntry:
             name=data[protocol.MODEL_NAME],
             gateway=data.get(protocol.MODEL_GATEWAY, ""),
             url=data.get(protocol.MODEL_URL) or "",
+            kind=data.get(protocol.MODEL_KIND) or protocol.MODEL_KIND_OPENAI,
             free=bool(data.get(protocol.MODEL_FREE)),
             price_in=float(data.get(protocol.MODEL_PRICE_IN) or 0),
             price_out=float(data.get(protocol.MODEL_PRICE_OUT) or 0),
@@ -148,12 +151,20 @@ class ModelCatalog:
 
     async def names(self, kind: str = MODELS_ANY) -> list[str]:
         all_entries = await self._all()
-        if kind == MODELS_LOCAL:
-            filtered = [e for e in all_entries if e.url and not e.remote and not e.exhausted]
-        elif kind == MODELS_REMOTE:
-            filtered = [e for e in all_entries if e.url and e.remote and not e.exhausted]
+        if kind == MODELS_EXTERNAL:
+            filtered = [
+                e for e in all_entries if e.kind == protocol.MODEL_KIND_EXTERNAL and not e.exhausted
+            ]
         else:
-            filtered = [e for e in all_entries if e.url and not e.exhausted]
+            filtered = [
+                e
+                for e in all_entries
+                if e.kind != protocol.MODEL_KIND_EXTERNAL and e.url and not e.exhausted
+            ]
+            if kind == MODELS_LOCAL:
+                filtered = [e for e in filtered if not e.remote]
+            elif kind == MODELS_REMOTE:
+                filtered = [e for e in filtered if e.remote]
         return sorted({entry.name for entry in filtered})
 
     async def entries(self, model: str, fresh: bool = False) -> list[CatalogEntry]:

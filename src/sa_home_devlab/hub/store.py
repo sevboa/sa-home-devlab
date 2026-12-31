@@ -6,7 +6,7 @@ import logging
 import secrets
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +32,7 @@ LOGS_DIR_NAME = "logs"
 TOKEN_BYTES = 32
 NAME_MAX_CHARS = 64
 HEARTBEAT_FRESH_S = 120
+QUOTA_UNLOCK_KEY = "quota_unlock"
 
 
 @dataclass(frozen=True)
@@ -70,10 +71,16 @@ def token_scope(name: str, tools: Sequence[str], node: str) -> tuple[tuple[str, 
 
 class HubStore:
     def __init__(
-        self, data_dir: Path, bench_windows: Collection[str] = (), *, emitter: Any = None
+        self,
+        data_dir: Path,
+        bench_windows: Collection[str] = (),
+        *,
+        emitter: Any = None,
+        today: Callable[[], date] = date.today,
     ) -> None:
         self.db_path = data_dir / HUB_DB_NAME
         self._db = Database(self.db_path)
+        self._today = today
         self.git_root = data_dir / GIT_DIR_NAME
         self.logs_root = data_dir / LOGS_DIR_NAME
         self.queue = queue.HubQueue(
@@ -247,43 +254,89 @@ class HubStore:
         )
         return await cur.fetchone() is not None
 
+    async def known_external_models(self) -> set[str]:
+        cur = await self._db.conn.execute(
+            "SELECT data FROM heartbeats WHERE role = ?",
+            (protocol.ROLE_EXECUTOR,),
+        )
+        names: set[str] = set()
+        for row in await cur.fetchall():
+            data = json.loads(row["data"])
+            for model in data.get(protocol.FIELD_MODELS) or ():
+                if model.get(protocol.MODEL_KIND) == protocol.MODEL_KIND_EXTERNAL:
+                    names.add(model[protocol.MODEL_NAME])
+        return names
+
+    async def unlock_quota(self, model: str) -> str:
+        target_day = self._today().isoformat()
+
+        def update(raw: str | None) -> str:
+            current = {
+                k: v for k, v in (json.loads(raw) if raw else {}).items() if v == target_day
+            }
+            current[model] = target_day
+            return json.dumps(current, ensure_ascii=False)
+
+        await self.update_state(QUOTA_UNLOCK_KEY, update)
+        return target_day
+
+    async def quota_unlocked(self) -> dict[str, str]:
+        target_day = self._today().isoformat()
+        raw = await self.get_state(QUOTA_UNLOCK_KEY)
+        current = json.loads(raw) if raw else {}
+        return {
+            model: unlocked_day
+            for model, unlocked_day in current.items()
+            if unlocked_day == target_day
+        }
+
     async def models(self, with_urls: bool = False) -> list[dict[str, Any]]:
         border = (utc_now() - timedelta(seconds=HEARTBEAT_FRESH_S)).isoformat()
         cur = await self._db.conn.execute(
-            "SELECT name, data FROM heartbeats WHERE role = ? AND seen >= ? ORDER BY name",
-            (protocol.ROLE_GATEWAY, border),
+            "SELECT name, role, data FROM heartbeats"
+            " WHERE role IN (?, ?) AND seen >= ? ORDER BY role DESC, name",
+            (protocol.ROLE_GATEWAY, protocol.ROLE_EXECUTOR, border),
         )
         catalog: list[dict[str, Any]] = []
         seen_passports: dict[str, tuple[str, tuple[str, bool, bool, str]]] = {}
         for row in await cur.fetchall():
             data = json.loads(row["data"])
+            raw_models = data.get(protocol.FIELD_MODELS)
+            if not raw_models:
+                continue
             limits = data.get(protocol.FIELD_LIMITS)
-            url = {protocol.MODEL_URL: data.get(protocol.FIELD_URL, "")} if with_urls else {}
-            gateway_name = row["name"]
-            for model in data[protocol.FIELD_MODELS]:
+            is_gateway = row["role"] == protocol.ROLE_GATEWAY
+            url = (
+                {protocol.MODEL_URL: data.get(protocol.FIELD_URL, "")}
+                if with_urls and is_gateway
+                else {}
+            )
+            source_name = row["name"]
+            for model in raw_models:
                 model_name = model[protocol.MODEL_NAME]
-                passport = (
-                    model.get(protocol.MODEL_PROMPT_SET) or protocol.DEFAULT_PROMPT_SET,
-                    bool(model.get(protocol.MODEL_INCLUDE_SETTING, False)),
-                    bool(model.get(protocol.MODEL_USE_PROMPT_STYLE, False)),
-                    model.get(protocol.MODEL_CALL_ADAPTER) or protocol.DEFAULT_CALL_ADAPTER,
-                )
-                prev = seen_passports.get(model_name)
-                if prev is None:
-                    seen_passports[model_name] = (gateway_name, passport)
-                elif prev[1] != passport:
-                    log.warning(
-                        "Расхождение паспорта модели %s между шлюзами %s и %s: %s != %s",
-                        model_name,
-                        prev[0],
-                        gateway_name,
-                        prev[1],
-                        passport,
+                if is_gateway:
+                    passport = (
+                        model.get(protocol.MODEL_PROMPT_SET) or protocol.DEFAULT_PROMPT_SET,
+                        bool(model.get(protocol.MODEL_INCLUDE_SETTING, False)),
+                        bool(model.get(protocol.MODEL_USE_PROMPT_STYLE, False)),
+                        model.get(protocol.MODEL_CALL_ADAPTER) or protocol.DEFAULT_CALL_ADAPTER,
                     )
+                    prev = seen_passports.get(model_name)
+                    if prev is None:
+                        seen_passports[model_name] = (source_name, passport)
+                    elif prev[1] != passport:
+                        log.warning(
+                            "Расхождение паспорта модели %s между шлюзами %s и %s: %s != %s",
+                            model_name,
+                            prev[0],
+                            source_name,
+                            prev[1],
+                            passport,
+                        )
                 catalog.append(
                     {
                         **model,
-                        protocol.MODEL_GATEWAY: gateway_name,
+                        protocol.MODEL_GATEWAY: source_name,
                         protocol.FIELD_LIMITS: limits,
                         **url,
                     }

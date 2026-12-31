@@ -259,9 +259,21 @@ async def ask(
     if not 0 <= wait <= protocol.ASK_WAIT_MAX_S:
         raise HubError("wait_range", limit=protocol.ASK_WAIT_MAX_S)
     prompt = filled_prompt(template, fields or {})
-    names = {entry[protocol.MODEL_NAME] for entry in await ctx.store.models()}
-    if names and model.strip() not in names:
-        raise HubError("ask_model_missing", model=model.strip())
+    catalog = await ctx.store.models()
+    chosen = model.strip()
+    if any(
+        entry[protocol.MODEL_NAME] == chosen
+        and entry.get(protocol.MODEL_KIND) == protocol.MODEL_KIND_EXTERNAL
+        for entry in catalog
+    ):
+        raise HubError("ask_model_external", model=chosen)
+    names = {
+        entry[protocol.MODEL_NAME]
+        for entry in catalog
+        if entry.get(protocol.MODEL_KIND) != protocol.MODEL_KIND_EXTERNAL
+    }
+    if names and chosen not in names:
+        raise HubError("ask_model_missing", model=chosen)
     job = await ctx.store.queue.submit_ask(ctx.client, project, model, prompt, session=ctx.session)
     if wait:
         job = await ctx.store.queue.events.wait_terminal(job.id, wait)

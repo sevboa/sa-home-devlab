@@ -4,7 +4,14 @@ import pytest
 
 from sa_home_devlab import protocol
 from sa_home_devlab.executor.hub import ExecutorHub
-from sa_home_devlab.executor.routing import CatalogEntry, ModelCatalog
+from sa_home_devlab.executor.routing import (
+    MODELS_ANY,
+    MODELS_EXTERNAL,
+    MODELS_LOCAL,
+    MODELS_REMOTE,
+    CatalogEntry,
+    ModelCatalog,
+)
 from tests.unit import test_devlab_executor_flow as executor_tests
 
 env = executor_tests.env
@@ -50,3 +57,47 @@ async def test_catalog_names_skip_exhausted(env, relay2_left, expected):
     env.hubs.append(hub)
 
     assert await ModelCatalog(hub).names() == expected
+
+
+async def test_catalog_names_filters_by_slot_kind(env):
+    gw_token = await env.store.issue_token("gw1", protocol.ROLE_GATEWAY)
+    gw_principal = await env.store.authenticate(gw_token)
+    await env.store.heartbeat(
+        gw_principal,
+        {
+            protocol.FIELD_URL: "http://gw1:8721",
+            protocol.FIELD_MODELS: [
+                {
+                    protocol.MODEL_NAME: "model-local",
+                    protocol.MODEL_KIND: protocol.MODEL_KIND_LLAMACPP,
+                    protocol.MODEL_REMOTE: False,
+                },
+                {
+                    protocol.MODEL_NAME: "model-remote",
+                    protocol.MODEL_KIND: protocol.MODEL_KIND_OPENAI,
+                    protocol.MODEL_REMOTE: True,
+                },
+            ],
+        },
+    )
+    exec_principal = await env.store.authenticate(env.executor_token)
+    await env.store.heartbeat(
+        exec_principal,
+        {
+            protocol.FIELD_MODELS: [
+                {
+                    protocol.MODEL_NAME: "cli-one",
+                    protocol.MODEL_KIND: protocol.MODEL_KIND_EXTERNAL,
+                    protocol.MODEL_REMOTE: True,
+                }
+            ]
+        },
+    )
+    hub = ExecutorHub(env.hub_url, env.executor_token)
+    env.hubs.append(hub)
+    catalog = ModelCatalog(hub)
+
+    assert await catalog.names(MODELS_LOCAL) == ["model-local"]
+    assert await catalog.names(MODELS_REMOTE) == ["model-remote"]
+    assert await catalog.names(MODELS_ANY) == ["model-local", "model-remote"]
+    assert await catalog.names(MODELS_EXTERNAL) == ["cli-one"]

@@ -44,6 +44,48 @@ class DevlabProfileConfig(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+class DevlabExternalDefaultsConfig(BaseModel):
+    quota_poll_s: int = Field(default=300, ge=1)
+    quota_min_5h: float = Field(default=0.20, ge=0.0, le=1.0)
+    quota_min_weekly: float = Field(default=0.15, ge=0.0, le=1.0)
+    max_daily_weekly_pct: float = Field(default=10.0, ge=0.0, le=100.0)
+    max_job_weekly_pct: float = Field(default=10.0, ge=0.0, le=100.0)
+    proxy_allow_hosts: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_proxy_hosts(self) -> DevlabExternalDefaultsConfig:
+        for host in self.proxy_allow_hosts:
+            if "*" in host or not host.strip():
+                raise ValueError(f"недопустимый хост в proxy_allow_hosts: {host!r}")
+        return self
+
+
+class DevlabExternalConfig(BaseModel):
+    driver: str = ""
+    enabled: bool = True
+    home_dir: str = ""
+    image: str = ""
+    default_model: str = ""
+    profiles: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _enabled_requires_fields(self) -> DevlabExternalConfig:
+        if self.enabled:
+            missing = [
+                name
+                for name in ("driver", "home_dir", "image", "default_model")
+                if not getattr(self, name).strip()
+            ]
+            if missing:
+                raise ValueError(
+                    f"включённый внешний логин требует непустые поля: {', '.join(missing)}"
+                )
+        return self
+
+    def model_for_profile(self, profile: str) -> str:
+        return self.profiles.get(profile) or self.default_model
+
+
 class DevlabConfig(BaseModel):
     socket: str = "./data/devlab.sock"
     root: str = "/models/sa-home/devlab"
@@ -65,7 +107,9 @@ class DevlabConfig(BaseModel):
     agent_cpus: float = Field(default=6.0, gt=0)
     agent_memory: str = Field(default="12g", pattern=r"^[0-9]+[kmg]$")
     agent_slots: int = Field(default=1, ge=1, le=4)
-    agent_slot_models: list[Literal["any", "local", "remote"]] = Field(default_factory=list, max_length=4)
+    agent_slot_models: list[Literal["any", "local", "remote", "external"]] = Field(
+        default_factory=list, max_length=4
+    )
     build_timeout_s: float = Field(default=1800.0, gt=0)
     agent_max_steps: int = Field(default=60, ge=1)
     agent_max_wall_s: float = Field(default=8 * 3600.0, gt=0)
@@ -78,6 +122,10 @@ class DevlabConfig(BaseModel):
     agent_reply_cap_tokens: int = Field(default=16384, ge=1)
     agent_profiles: dict[str, DevlabProfileConfig] = Field(default_factory=dict)
     specs_dir: str = ""
+    external_defaults: DevlabExternalDefaultsConfig = Field(
+        default_factory=DevlabExternalDefaultsConfig
+    )
+    external: dict[str, DevlabExternalConfig] = Field(default_factory=dict)
 
 
 class DevlabAdvisorConfig(BaseModel):

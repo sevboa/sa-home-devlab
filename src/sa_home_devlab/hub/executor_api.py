@@ -29,6 +29,16 @@ def local_models(catalog: list[dict]) -> set[str]:
     return {m[protocol.MODEL_NAME] for m in catalog if not m.get(protocol.MODEL_REMOTE, True)}
 
 
+def _model_quota_ok(entry: dict[str, Any]) -> bool:
+    limits = entry.get(protocol.FIELD_LIMITS)
+    if not isinstance(limits, dict):
+        return True
+    model_limits = limits.get(entry[protocol.MODEL_NAME])
+    if not isinstance(model_limits, dict):
+        return True
+    return model_limits.get(protocol.LIMIT_QUOTA_OK) is not False
+
+
 @roles(protocol.ROLE_EXECUTOR)
 async def claim(request: web.Request) -> web.Response:
     body = await json_body(request)
@@ -43,11 +53,21 @@ async def claim(request: web.Request) -> web.Response:
         raise HubError("claim: busy_bases — список строк")
     store = request.app[STORE_KEY]
     catalog = await store.models()
-    live_models: list[str] | None = [m[protocol.MODEL_NAME] for m in catalog] or None
+    has_gateway = any(
+        m.get(protocol.MODEL_KIND) != protocol.MODEL_KIND_EXTERNAL for m in catalog
+    )
+    if catalog:
+        live_set = {m[protocol.MODEL_NAME] for m in catalog if _model_quota_ok(m)}
+        blocked = {m[protocol.MODEL_NAME] for m in catalog} - live_set
+    else:
+        live_set = set()
+        blocked = set()
     if await silence_state(request.app) is not None:
         local = local_models(catalog)
-        models = [m for m in models if m not in local]
-        live_models = [m for m in live_models or [] if m not in local]
+        blocked |= local
+        live_set -= local
+    models = [m for m in models if m not in blocked]
+    live_models: list[str] | None = sorted(live_set) if has_gateway else None
     job = await store.queue.dispatch.claim(
         request[PRINCIPAL_KEY].name,
         models,
@@ -146,6 +166,7 @@ async def heartbeat(request: web.Request) -> web.Response:
         reply[protocol.FIELD_LOCAL_DEMAND] = state is None and await store.queue.dispatch.local_demand(
             local_models(await store.models())
         )
+        reply[protocol.FIELD_QUOTA_UNLOCKED] = await store.quota_unlocked()
     elif principal.role == protocol.ROLE_GATEWAY:
         used_today = body.get(protocol.FIELD_USED_TODAY)
         if isinstance(used_today, dict):
