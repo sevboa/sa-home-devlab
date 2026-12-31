@@ -44,6 +44,11 @@ def devlab_home(settings: Settings) -> str:
     return f"{settings.devlab.root}/home"
 
 
+def devlab_proxy_dir(settings: Settings) -> str:
+    work_dir = settings.devlab.work_dir or f"{settings.devlab.root}/executor"
+    return f"{work_dir}/proxy"
+
+
 def _podman_check() -> bool:
     return find_executable("podman") is not None and find_executable("newuidmap") is not None
 
@@ -255,6 +260,7 @@ def make_devlab_delegate_fixup(settings: Settings) -> Fixup:
 
 def devlab_wrapper_content(settings: Settings) -> str:
     home = devlab_home(settings)
+    proxy_dir = devlab_proxy_dir(settings)
     return f"""#!/bin/sh
 set -eu
 umask 077
@@ -262,6 +268,8 @@ export HOME={home}
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 cd "$HOME"
 WORK="$HOME/work"
+CLI_HOMES="$HOME/cli-homes"
+PROXY_DIR={proxy_dir}
 fail() {{ echo "sa-home-devlab: $*" >&2; exit 2; }}
 name() {{ case "${{1:-}}" in ""|-*|*[!a-z0-9-]*) fail "плохое имя: ${{1:-}}";; esac; }}
 number() {{ case "${{1:-}}" in ""|*[!0-9.]*) fail "не число: ${{1:-}}";; esac; }}
@@ -270,6 +278,21 @@ filename() {{
     case "${{1:-}}" in ""|.|..|*[!A-Za-z0-9._-]*) fail "плохое имя файла: ${{1:-}}";; esac
 }}
 size() {{ case "${{1:-}}" in ""|*[!0-9kmg]*) fail "не размер: ${{1:-}}";; esac; }}
+cli_home() {{ [ -d "$CLI_HOMES/$1" ] || fail "нет дома логина $1: сначала cli-login"; }}
+cli_podman() {{
+    mode="$1"; cname="$2"; login="$3"; mem="$4"; pids="$5"
+    replace_flag="$6"; cpus="$7"; work_id="$8"; tag="$9"; shift 9
+    exec podman run --rm "$mode" --name "$cname" --network none \\
+        ${{replace_flag:+--replace}} ${{cpus:+--cpus "$cpus"}} \\
+        --memory "$mem" --pids-limit "$pids" \\
+        ${{work_id:+--volume "$WORK/$work_id:/work"}} \\
+        --volume "$CLI_HOMES/$login:/home/agent" \\
+        --volume "$PROXY_DIR:/run/proxy:ro" \\
+        ${{work_id:+--workdir /work}} \\
+        --read-only --tmpfs /tmp \\
+        --cap-drop all --security-opt no-new-privileges \\
+        "devlab/$tag" "$@"
+}}
 cmd="${{1:-}}"
 if [ $# -gt 0 ]; then shift; fi
 case "$cmd" in
@@ -365,6 +388,32 @@ images)
 prune)
     exec podman image prune --force
     ;;
+cli-run)
+    name "${{1:-}}"; name "${{2:-}}"; name "${{3:-}}"; number "${{4:-}}"; size "${{5:-}}"
+    id="$1"; login="$2"; tag="$3"; cpus="$4"; memory="$5"; shift 5
+    [ $# -gt 0 ] || fail "нет аргументов"
+    cli_home "$login"
+    cli_podman -i "devcli-$id" "$login" "$memory" 4096 "" "$cpus" "$id" "$tag" "$@"
+    ;;
+cli-query)
+    name "${{1:-}}"; name "${{2:-}}"
+    login="$1"; tag="$2"; shift 2
+    [ $# -gt 0 ] || fail "нет аргументов"
+    cli_home "$login"
+    cli_podman -i "devcli-query-$login" "$login" 2g 512 1 "" "" "$tag" "$@"
+    ;;
+cli-login)
+    name "${{1:-}}"; name "${{2:-}}"
+    login="$1"; tag="$2"
+    mkdir -p "$CLI_HOMES/$login"
+    chmod 700 "$CLI_HOMES/$login"
+    cli_podman -it "devcli-login-$login" "$login" 2g 512 1 "" "" "$tag" login
+    ;;
+cli-stop)
+    name "${{1:-}}"
+    case "${{2:-}}" in TERM|KILL) ;; *) fail "не сигнал: ${{2:-}}";; esac
+    podman kill --signal "$2" "devcli-$1" >/dev/null 2>&1 || true
+    ;;
 sweep)
     for keep_name in "$@"; do name "$keep_name"; done
     keep=" $* "
@@ -375,6 +424,12 @@ sweep)
         case "$container" in devlab-*) ;; *) continue;; esac
         kept "${{container#devlab-}}" || podman rm --force "$container" >/dev/null || true
     done
+    listed_cli="$(podman ps --all --filter name=devcli- --format '{{{{.Names}}}}')" \\
+        || fail "podman ps не отработал"
+    for container in $listed_cli; do
+        case "$container" in devcli-*) ;; *) continue;; esac
+        kept "${{container#devcli-}}" || podman rm --force "$container" >/dev/null || true
+    done
     for path in "${{WORK:?}}"/*; do
         [ -e "$path" ] || continue
         base="${{path##*/}}"
@@ -384,7 +439,7 @@ sweep)
     ;;
 *)
     fail "подкоманды: sync-in refresh sync-out clean build create start stop rm pause" \\
-        "unpause interrupt exec session ps images prune sweep"
+        "unpause interrupt exec session ps images prune cli-run cli-query cli-login cli-stop sweep"
     ;;
 esac
 """

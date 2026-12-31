@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from sa_home_devlab.agent.external_agy import CONTAINER_HOME_DIR
 from sa_home_devlab.executor.spec import TestSection
 from sa_home_devlab.executor.wrapper import SYNC_TIMEOUT_S, RunnerError, WrapperClient
 
@@ -18,6 +19,8 @@ CONTAINERFILE_VERSION = 1
 IMAGE_TAG_PREFIX = "t"
 IMAGE_TAG_HASH_CHARS = 24
 SETUP_DIR = "/setup"
+CLI_BASE_IMAGE = "docker.io/library/python:3.13-slim"
+RELAY_SCRIPT = "external_relay.py"
 IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]*$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 PROJECT_FILE = "pyproject.toml"
@@ -76,6 +79,34 @@ def containerfile(
         lines.append(f"COPY {json.dumps([name, f'{SETUP_DIR}/{name}'])}")
     lines += [f"RUN {json.dumps(['sh', '-c', command])}" for command in setup]
     lines.append("WORKDIR /work")
+    return "\n".join(lines) + "\n"
+
+
+def _check_context_filename(name: str, label: str) -> str:
+    rel = PurePosixPath(name)
+    if not name or rel.is_absolute() or len(rel.parts) != 1 or ".." in rel.parts or "\n" in name:
+        raise RunnerError(f"{label}: недопустимое имя файла {name!r}")
+    return rel.name
+
+
+def cli_containerfile(
+    cli_binary: str = "agy",
+    base_image: str = CLI_BASE_IMAGE,
+    relay_file: str = RELAY_SCRIPT,
+) -> str:
+    binary = _check_context_filename(cli_binary, "бинарник CLI")
+    relay = _check_context_filename(relay_file, "скрипт посредника")
+    binary_dest = f"/usr/local/bin/{binary}"
+    relay_dest = f"/usr/local/bin/{relay}"
+    lines = [
+        f"FROM {check_image(base_image)}",
+        f"ENV HOME={json.dumps(CONTAINER_HOME_DIR)}",
+        f"COPY {json.dumps([binary, binary_dest])}",
+        f"COPY {json.dumps([relay, relay_dest])}",
+        f"RUN {json.dumps(['chmod', '0755', binary_dest])}",
+        "WORKDIR /work",
+        f"ENTRYPOINT {json.dumps(['python3', relay_dest])}",
+    ]
     return "\n".join(lines) + "\n"
 
 

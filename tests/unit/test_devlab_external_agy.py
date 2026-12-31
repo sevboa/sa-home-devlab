@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from sa_home_devlab.agent.external_agy import (
+    CONTAINER_HOME_DIR,
     AgyAgent,
     build_agy_args,
     build_agy_settings,
@@ -36,6 +37,21 @@ def _python_spawner(script: str):
     return _spawn
 
 
+def _proc_stop(captured: list[asyncio.subprocess.Process]):
+    async def _stop(sig: str) -> None:
+        if not captured:
+            return
+        proc = captured[-1]
+        if proc.returncode is not None:
+            return
+        if sig == "TERM":
+            proc.terminate()
+        else:
+            proc.kill()
+
+    return _stop
+
+
 @pytest.mark.parametrize(
     ("session_id", "expected_tail"),
     [
@@ -44,12 +60,13 @@ def _python_spawner(script: str):
     ],
 )
 def test_build_agy_args(session_id: str, expected_tail: list[str]) -> None:
-    args = build_agy_args("model-alpha", "/tmp/settings.json", session_id)
+    settings = {"permissions": {"deny": ["command(*)"]}}
+    args = build_agy_args("model-alpha", settings, session_id)
     assert args == [
         "--model",
         "model-alpha",
         "--settings",
-        "/tmp/settings.json",
+        json.dumps(settings, ensure_ascii=False),
         "--mode",
         "accept-edits",
         "--no-server",
@@ -58,6 +75,15 @@ def test_build_agy_args(session_id: str, expected_tail: list[str]) -> None:
         "stream-json",
         *expected_tail,
     ]
+
+
+def test_build_agy_args_serializes_dict_settings_and_default_home() -> None:
+    settings = build_agy_settings(deny_write_paths=["secret.txt"])
+    assert CONTAINER_HOME_DIR == "/home/agent"
+    assert "read_file(/home/agent)" in settings["permissions"]["deny"]
+    args = build_agy_args("model-alpha", settings)
+    idx = args.index("--settings") + 1
+    assert json.loads(args[idx]) == settings
 
 
 def test_build_agy_settings_rules() -> None:
@@ -114,7 +140,15 @@ async def test_agy_agent_parses_stream_and_skips_noise(caplog: pytest.LogCapture
         json.dumps({"event": "result", "result": {"conversation_id": "c-1", "status": "SUCCESS", "response": "Готово", "duration_seconds": 2.0, "usage": {"input_tokens": 150, "cache_read_tokens": 60, "output_tokens": 30, "thinking_tokens": 7}}}),
     ]
     script = f"import sys\nfor line in {lines!r}:\n    print(line, flush=True)\n"
-    agent = AgyAgent("model-alpha", "/tmp/s.json", _python_spawner(script))
+    captured: list[asyncio.subprocess.Process] = []
+    inner_spawn = _python_spawner(script)
+
+    async def spawn(argv: Sequence[str]) -> asyncio.subprocess.Process:
+        proc = await inner_spawn(argv)
+        captured.append(proc)
+        return proc
+
+    agent = AgyAgent("model-alpha", build_agy_settings(), spawn, _proc_stop(captured))
     with caplog.at_level("WARNING"):
         events = [event async for event in agent.run_turn(ExternalTurnRequest("задача"))]
 
@@ -142,7 +176,15 @@ async def test_agy_agent_parses_stream_and_skips_noise(caplog: pytest.LogCapture
     ],
 )
 async def test_agy_agent_error_cases(script: str, expected_fragment: str) -> None:
-    agent = AgyAgent("model-alpha", "/tmp/s.json", _python_spawner(script))
+    captured: list[asyncio.subprocess.Process] = []
+    inner_spawn = _python_spawner(script)
+
+    async def spawn(argv: Sequence[str]) -> asyncio.subprocess.Process:
+        proc = await inner_spawn(argv)
+        captured.append(proc)
+        return proc
+
+    agent = AgyAgent("model-alpha", build_agy_settings(), spawn, _proc_stop(captured))
     events = [event async for event in agent.run_turn(ExternalTurnRequest("задача"))]
     assert len(events) == 1
     assert events[0].kind == "error"
@@ -155,7 +197,15 @@ async def test_agy_agent_handles_megabyte_line() -> None:
         "big = 'x' * (2 * 1024 * 1024)\n"
         "print(json.dumps({'event': 'result', 'result': {'conversation_id': 'c-big', 'status': 'SUCCESS', 'response': big}}), flush=True)\n"
     )
-    agent = AgyAgent("model-alpha", "/tmp/s.json", _python_spawner(script))
+    captured: list[asyncio.subprocess.Process] = []
+    inner_spawn = _python_spawner(script)
+
+    async def spawn(argv: Sequence[str]) -> asyncio.subprocess.Process:
+        proc = await inner_spawn(argv)
+        captured.append(proc)
+        return proc
+
+    agent = AgyAgent("model-alpha", build_agy_settings(), spawn, _proc_stop(captured))
     events = [event async for event in agent.run_turn(ExternalTurnRequest("задача"))]
     assert len(events) == 1
     assert events[0].kind == "result"
@@ -169,14 +219,29 @@ async def test_agy_agent_writes_large_prompt_via_stdin_and_handles_early_exit() 
         "text = sys.stdin.read()\n"
         "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': str(len(text))}}), flush=True)\n"
     )
-    agent = AgyAgent("model-alpha", "/tmp/s.json", _python_spawner(echo_script))
+    captured: list[asyncio.subprocess.Process] = []
+    inner_echo = _python_spawner(echo_script)
+
+    async def spawn_echo(argv: Sequence[str]) -> asyncio.subprocess.Process:
+        proc = await inner_echo(argv)
+        captured.append(proc)
+        return proc
+
+    agent = AgyAgent("model-alpha", build_agy_settings(), spawn_echo, _proc_stop(captured))
     events = [event async for event in agent.run_turn(ExternalTurnRequest(large_prompt))]
     assert len(events) == 1
     assert events[0].kind == "result"
     assert events[0].text == str(len(large_prompt))
 
     exit_script = "import sys; sys.stdin.close(); sys.exit(1)"
-    dead_agent = AgyAgent("model-alpha", "/tmp/s.json", _python_spawner(exit_script))
+    inner_dead = _python_spawner(exit_script)
+
+    async def spawn_dead(argv: Sequence[str]) -> asyncio.subprocess.Process:
+        proc = await inner_dead(argv)
+        captured.append(proc)
+        return proc
+
+    dead_agent = AgyAgent("model-alpha", build_agy_settings(), spawn_dead, _proc_stop(captured))
     dead_events = [event async for event in dead_agent.run_turn(ExternalTurnRequest(large_prompt))]
     assert len(dead_events) == 1
     assert dead_events[0].kind == "error"
@@ -196,7 +261,9 @@ async def test_agy_agent_waits_for_exit_after_result() -> None:
         captured.append(proc)
         return proc
 
-    agent = AgyAgent("model-alpha", "/tmp/s.json", spawn, stop_grace_s=1.0)
+    agent = AgyAgent(
+        "model-alpha", build_agy_settings(), spawn, _proc_stop(captured), stop_grace_s=1.0
+    )
     stream = agent.run_turn(ExternalTurnRequest("задача"))
     event = await anext(stream)
     assert event.kind == "result"
@@ -259,8 +326,8 @@ async def test_external_loop_delete_missing_and_partial_on_change(tmp_path: Path
 
 
 @pytest.mark.parametrize("ignore_sigterm", [False, True])
-async def test_agy_agent_close_terminates_process_group(ignore_sigterm: bool) -> None:
-    captured: list[asyncio.subprocess.Process] = []
+async def test_agy_agent_uses_stop_callback(ignore_sigterm: bool) -> None:
+    signals: list[str] = []
     handler = "signal.signal(signal.SIGTERM, signal.SIG_IGN)" if ignore_sigterm else ""
     script = (
         "import json, signal, time\n"
@@ -269,19 +336,62 @@ async def test_agy_agent_close_terminates_process_group(ignore_sigterm: bool) ->
         "time.sleep(30)\n"
     )
     inner_spawn = _python_spawner(script)
+    captured: list[asyncio.subprocess.Process] = []
 
     async def spawn(argv: Sequence[str]) -> asyncio.subprocess.Process:
         proc = await inner_spawn(argv)
         captured.append(proc)
         return proc
 
-    agent = AgyAgent("model-alpha", "/tmp/s.json", spawn, stop_grace_s=0.1)
+    async def stop(sig: str) -> None:
+        signals.append(sig)
+        if sig == "TERM":
+            captured[0].terminate()
+        else:
+            captured[0].kill()
+
+    agent = AgyAgent("model-alpha", build_agy_settings(), spawn, stop, stop_grace_s=0.1)
     stream = agent.run_turn(ExternalTurnRequest("задача"))
     first = await anext(stream)
     assert first.kind == "step"
     await stream.aclose()
-    assert len(captured) == 1
+    assert signals == (["TERM", "KILL"] if ignore_sigterm else ["TERM"])
     assert captured[0].returncode is not None
+
+
+async def test_agy_agent_logs_and_returns_if_kill_times_out(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    signals: list[str] = []
+    script = (
+        "import json, time\n"
+        "print(json.dumps({'event': 'step_update', 'step_update': {'step_index': 1, 'state': 'ACTIVE', 'step_type': 'agent_response', 'text_delta': 'a'}}), flush=True)\n"
+        "time.sleep(30)\n"
+    )
+    inner_spawn = _python_spawner(script)
+    captured: list[asyncio.subprocess.Process] = []
+
+    async def spawn(argv: Sequence[str]) -> asyncio.subprocess.Process:
+        proc = await inner_spawn(argv)
+        captured.append(proc)
+        return proc
+
+    async def noop_stop(sig: str) -> None:
+        signals.append(sig)
+
+    agent = AgyAgent("model-alpha", build_agy_settings(), spawn, noop_stop, stop_grace_s=0.05)
+    stream = agent.run_turn(ExternalTurnRequest("задача"))
+    first = await anext(stream)
+    assert first.kind == "step"
+    try:
+        with caplog.at_level("WARNING"):
+            await asyncio.wait_for(stream.aclose(), timeout=1.0)
+        assert signals == ["TERM", "KILL"]
+        assert "KILL" in caplog.text
+    finally:
+        if captured and captured[0].returncode is None:
+            captured[0].kill()
+            await captured[0].wait()
 
 
 class _StubAgent:

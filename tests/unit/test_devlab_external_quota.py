@@ -64,8 +64,7 @@ def _config(quota_group: str = "Group A") -> tuple[DevlabExternalConfig, DevlabE
     external = DevlabExternalConfig(
         driver="agy",
         enabled=True,
-        home_dir="/tmp/home",
-        image="devlab/ext:1",
+        image="ext-agy",
         default_model="model-alpha",
         quota_group=quota_group,
     )
@@ -85,7 +84,7 @@ async def test_quota_poll_success_and_heartbeat_view(tmp_path: Path) -> None:
         external, defaults = _config()
 
         async def runner(argv: Sequence[str]) -> tuple[int, str, str]:
-            assert list(argv) == ["agy", "usage", "--json"]
+            assert list(argv) == ["usage", "--json"]
             return 0, _usage_payload(0.72, 0.77, include_reset=False), ""
 
         monitor = ExternalQuotaMonitor(

@@ -25,6 +25,7 @@ from sa_home_devlab.models.neighbor import NeverFrozen
 log = logging.getLogger(__name__)
 
 Spawn = Callable[..., Awaitable[ProcResult]]
+SpawnProcess = Callable[..., Awaitable[asyncio.subprocess.Process]]
 PackFilter = Callable[[str], bool]
 
 
@@ -105,10 +106,12 @@ class WrapperClient:
         spawn: Spawn = process.run,
         pause: PauseClock | None = None,
         clock: Callable[[], float] = time.monotonic,
+        spawn_process: SpawnProcess = asyncio.create_subprocess_exec,
     ) -> None:
         self._spawn = spawn
         self._pause = pause or NeverFrozen()
         self._clock = clock
+        self._spawn_process = spawn_process
         self._prefix = ["sudo", "-n", "-u", cfg.user, str(DEVLAB_WRAPPER_PATH)]
 
     async def call(
@@ -244,6 +247,52 @@ class WrapperClient:
     async def sweep(self, keep: Iterable[str]) -> None:
         names = sorted({job_id.lower() for job_id in keep if NAME_RE.match(job_id.lower())})
         await self.checked("уборка осиротевших копий", "sweep", *names, timeout=SYNC_TIMEOUT_S)
+
+    async def cli_run(
+        self,
+        name: str,
+        login: str,
+        tag: str,
+        cpus: float,
+        memory: str,
+        args: Sequence[str],
+    ) -> asyncio.subprocess.Process:
+        safe_id = job_name(name)
+        safe_login = job_name(login)
+        safe_tag = job_name(tag)
+        return await self._spawn_process(
+            *self._prefix,
+            "cli-run",
+            safe_id,
+            safe_login,
+            safe_tag,
+            f"{cpus:g}",
+            memory,
+            *args,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+    async def cli_query(
+        self,
+        login: str,
+        tag: str,
+        args: Sequence[str],
+        timeout: float = CLEANUP_TIMEOUT_S,
+    ) -> ProcResult:
+        safe_login = job_name(login)
+        safe_tag = job_name(tag)
+        return await self.call("cli-query", safe_login, safe_tag, *args, timeout=timeout)
+
+    async def cli_stop(self, name: str, sig: str = "TERM") -> None:
+        safe_id = job_name(name)
+        if sig not in ("TERM", "KILL"):
+            raise RunnerError(f"недопустимый сигнал остановки: {sig!r}")
+        try:
+            await self.call("cli-stop", safe_id, sig, merge_stderr=True, timeout=CLEANUP_TIMEOUT_S)
+        except Exception as exc:
+            log.warning("cli-stop %s %s: %s", safe_id, sig, exc)
 
     async def cleanup(self, name: str) -> None:
         await self.remove_container(name)

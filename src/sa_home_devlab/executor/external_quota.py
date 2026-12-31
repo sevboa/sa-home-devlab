@@ -14,7 +14,7 @@ from sa_home_devlab.executor.external_ledger import ExternalLedger
 WINDOW_WEEKLY = "weekly"
 WINDOW_FIVE_HOURS = "5h"
 PERCENT_SCALE = 100.0
-USAGE_COMMAND = ("agy", "usage", "--json")
+USAGE_COMMAND = ("usage", "--json")
 
 UsageRunner = Callable[[Sequence[str]], Awaitable[tuple[int, str, str]]]
 

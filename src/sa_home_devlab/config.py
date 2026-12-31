@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Literal
 
@@ -7,6 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 
 CPUSET_PATTERN = r"^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$"
 OPTIONAL_CPUSET_PATTERN = r"^(|" + CPUSET_PATTERN[1:-1] + ")$"
+EXTERNAL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 LLAMACPP_DEFAULTS: dict[str, Any] = {
     "free": True,
@@ -63,7 +65,6 @@ class DevlabExternalDefaultsConfig(BaseModel):
 class DevlabExternalConfig(BaseModel):
     driver: str = ""
     enabled: bool = True
-    home_dir: str = ""
     image: str = ""
     default_model: str = ""
     quota_group: str = ""
@@ -74,13 +75,15 @@ class DevlabExternalConfig(BaseModel):
         if self.enabled:
             missing = [
                 name
-                for name in ("driver", "home_dir", "image", "default_model")
+                for name in ("driver", "image", "default_model")
                 if not getattr(self, name).strip()
             ]
             if missing:
                 raise ValueError(
                     f"включённый внешний логин требует непустые поля: {', '.join(missing)}"
                 )
+        if self.image and not EXTERNAL_NAME_RE.fullmatch(self.image):
+            raise ValueError(f"недопустимый тег образа: {self.image!r}")
         return self
 
     def model_for_profile(self, profile: str) -> str:
@@ -127,6 +130,13 @@ class DevlabConfig(BaseModel):
         default_factory=DevlabExternalDefaultsConfig
     )
     external: dict[str, DevlabExternalConfig] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_external_logins(self) -> DevlabConfig:
+        for login in self.external:
+            if not EXTERNAL_NAME_RE.fullmatch(login):
+                raise ValueError(f"недопустимое имя внешнего логина: {login!r}")
+        return self
 
 
 class DevlabAdvisorConfig(BaseModel):

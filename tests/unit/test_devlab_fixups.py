@@ -1,3 +1,8 @@
+import json
+import os
+import subprocess
+from pathlib import Path
+
 import pytest
 
 EXISTING_SUBIDS = "user1:100000:65536\nuser2:165536:65536\n"
@@ -227,3 +232,231 @@ def test_wrapper_content_has_pause_subcommands(settings):
 
     content = devlab_wrapper_content(settings)
     assert "pause|unpause)" in content and "interrupt)" in content
+
+
+def _setup_fake_wrapper(tmp_path: Path, podman_body: str = ""):
+    from support.fixups_world import make_settings
+
+    from sa_home_devlab.fixups.devlab import devlab_wrapper_content
+
+    cfg = make_settings(["devlab"])
+    cfg.devlab.root = str(tmp_path / "root")
+    cfg.devlab.work_dir = str(tmp_path / "executor")
+    home = Path(cfg.devlab.root) / "home"
+    (home / "work").mkdir(parents=True)
+    wrapper = tmp_path / "wrapper.sh"
+    wrapper.write_text(devlab_wrapper_content(cfg), encoding="utf-8")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls_log = tmp_path / "podman_calls.jsonl"
+    podman = bin_dir / "podman"
+    podman.write_text(
+        f"#!/usr/bin/env python3\n"
+        f"import json, sys\n"
+        f"with open({str(calls_log)!r}, 'a', encoding='utf-8') as f:\n"
+        f"    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        f"{podman_body}\n",
+        encoding="utf-8",
+    )
+    podman.chmod(0o755)
+    env = {"PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}
+    return wrapper, calls_log, home, Path(cfg.devlab.work_dir) / "proxy", env
+
+
+def test_wrapper_cli_run_passes_exact_podman_args_with_json_and_spaces(tmp_path: Path):
+    wrapper, calls_log, home, proxy_dir, env = _setup_fake_wrapper(tmp_path)
+    (home / "cli-homes" / "agy-1").mkdir(parents=True)
+    settings_json = '{"permissions":{"deny":["command(*)"]}}'
+    prompt_arg = "hello world 'quoted'"
+    proc = subprocess.run(
+        [
+            "sh",
+            str(wrapper),
+            "cli-run",
+            "job-1",
+            "agy-1",
+            "ext-agy",
+            "2.5",
+            "4g",
+            "--settings",
+            settings_json,
+            "--note",
+            prompt_arg,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    calls = [json.loads(line) for line in calls_log.read_text(encoding="utf-8").splitlines()]
+    assert calls == [
+        [
+            "run",
+            "--rm",
+            "-i",
+            "--name",
+            "devcli-job-1",
+            "--network",
+            "none",
+            "--cpus",
+            "2.5",
+            "--memory",
+            "4g",
+            "--pids-limit",
+            "4096",
+            "--volume",
+            f"{home}/work/job-1:/work",
+            "--volume",
+            f"{home}/cli-homes/agy-1:/home/agent",
+            "--volume",
+            f"{proxy_dir}:/run/proxy:ro",
+            "--workdir",
+            "/work",
+            "--read-only",
+            "--tmpfs",
+            "/tmp",
+            "--cap-drop",
+            "all",
+            "--security-opt",
+            "no-new-privileges",
+            "devlab/ext-agy",
+            "--settings",
+            settings_json,
+            "--note",
+            prompt_arg,
+        ]
+    ]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["cli-run", "job-1", "agy-1", "ext-agy", "2", "4g", "--help"],
+        ["cli-query", "agy-1", "ext-agy", "usage", "--json"],
+    ],
+)
+def test_wrapper_cli_requires_existing_home_unless_login(tmp_path: Path, args: list[str]):
+    wrapper, calls_log, home, proxy_dir, env = _setup_fake_wrapper(tmp_path)
+    proc = subprocess.run(
+        ["sh", str(wrapper), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 2
+    assert "сначала cli-login" in proc.stderr
+    assert not calls_log.exists()
+
+    login_proc = subprocess.run(
+        ["sh", str(wrapper), "cli-login", "agy-1", "ext-agy"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert login_proc.returncode == 0, login_proc.stderr
+    assert (home / "cli-homes" / "agy-1").stat().st_mode & 0o777 == 0o700
+
+    query_proc = subprocess.run(
+        ["sh", str(wrapper), "cli-query", "agy-1", "ext-agy", "usage", "--json"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert query_proc.returncode == 0, query_proc.stderr
+    calls = [json.loads(line) for line in calls_log.read_text(encoding="utf-8").splitlines()]
+    assert calls[0][:10] == [
+        "run",
+        "--rm",
+        "-it",
+        "--name",
+        "devcli-login-agy-1",
+        "--network",
+        "none",
+        "--replace",
+        "--memory",
+        "2g",
+    ]
+    assert "--pids-limit" in calls[0] and calls[0][calls[0].index("--pids-limit") + 1] == "512"
+    assert calls[1][:10] == [
+        "run",
+        "--rm",
+        "-i",
+        "--name",
+        "devcli-query-agy-1",
+        "--network",
+        "none",
+        "--replace",
+        "--memory",
+        "2g",
+    ]
+    assert calls[1][-2:] == ["usage", "--json"]
+    assert f"{proxy_dir}:/run/proxy:ro" in calls[1]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["cli-run", "../bad", "agy-1", "ext-agy", "2", "4g", "--help"],
+        ["cli-run", "job-1", "BadLogin", "ext-agy", "2", "4g", "--help"],
+        ["cli-run", "job-1", "agy-1", "ext:tag", "2", "4g", "--help"],
+        ["cli-run", "job-1", "agy-1", "ext-agy", "2;rm", "4g", "--help"],
+        ["cli-run", "job-1", "agy-1", "ext-agy", "2", "4x", "--help"],
+        ["cli-query", "-bad", "ext-agy", "usage"],
+        ["cli-login", "agy-1", "bad/tag"],
+        ["cli-stop", "job-1", "INT"],
+    ],
+)
+def test_wrapper_cli_rejects_bad_names_and_args(tmp_path: Path, args: list[str]):
+    wrapper, calls_log, _, _, env = _setup_fake_wrapper(tmp_path)
+    proc = subprocess.run(
+        ["sh", str(wrapper), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 2
+    assert not calls_log.exists()
+
+
+def test_wrapper_sweep_removes_orphaned_devcli_and_pause_ignores_them(tmp_path: Path):
+    podman_body = (
+        "if sys.argv[1] == 'ps' and '--filter' in sys.argv:\n"
+        "    flt = sys.argv[sys.argv.index('--filter') + 1]\n"
+        "    if flt == 'name=devlab-':\n"
+        "        print('devlab-keep1\\ndevlab-drop1')\n"
+        "    elif flt == 'name=devcli-':\n"
+        "        print('devcli-keep1\\ndevcli-drop1')\n"
+    )
+    wrapper, calls_log, _, _, env = _setup_fake_wrapper(tmp_path, podman_body=podman_body)
+    proc = subprocess.run(
+        ["sh", str(wrapper), "sweep", "keep1"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    calls = [json.loads(line) for line in calls_log.read_text(encoding="utf-8").splitlines()]
+    assert ["rm", "--force", "devlab-drop1"] in calls
+    assert ["rm", "--force", "devcli-drop1"] in calls
+    assert ["rm", "--force", "devlab-keep1"] not in calls
+    assert ["rm", "--force", "devcli-keep1"] not in calls
+
+    calls_log.unlink()
+    pause_proc = subprocess.run(
+        ["sh", str(wrapper), "pause"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert pause_proc.returncode == 0, pause_proc.stderr
+    pause_calls = [json.loads(line) for line in calls_log.read_text(encoding="utf-8").splitlines()]
+    assert all("name=devcli-" not in call for call in pause_calls)
+    assert any("name=devlab-" in call for call in pause_calls)

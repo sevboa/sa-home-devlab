@@ -28,6 +28,8 @@
 | `routing.py` | `CatalogEntry`, `ModelPassport` (включая `family`), `resolve_passport`, `ModelCatalog` (TTL 15 с), `SilenceWatch`, `FailoverChat`, `GatewayModels`, `price_reply` |
 | `external_quota.py` | `ExternalQuotaMonitor`, `JobQuotaTracker`, `QuotaStatus`, `parse_usage_buckets` — опрос `usage --json`, пороги остатков, суточный/задачный расход в % недели, `quota_unlocked` и поля лимитов heartbeat |
 | `external_ledger.py` | `ExternalLedger`, `DailyQuotaRecord`, `JobUsageRecord` — SQLite-журнал `external_ledger.sqlite` на `sa_home_node.db.Database` с таблицами `daily_quota` и `job_usage` |
+| `external_proxy.py` | `ExternalConnectProxy` — хостовый allowlist CONNECT-прокси на unix-сокете (только порт 443, точные имена `proxy_allow_hosts`, отказ на не глобальные IP) |
+| `external_relay.py` | Автономный stdlib-посредник внутри контейнера CLI: слушает `127.0.0.1`, задаёт `HTTPS_PROXY`, пересылает байты в unix-сокет прокси и пробрасывает `SIGTERM` |
 | `silence_relay.py` | `SilenceRelay` — передача статуса тишины GPU и `local_demand` на опциональный внешний HTTP-переключатель (`switch_url`) |
 | `state_io.py` | Атомарное чтение/запись Pydantic-моделей (`load_model`, `save_model` поверх `atomic_write_text`) |
 | `sweep.py` | `sweep_orphans` — очистка осиротевших каталогов в `jobs/` и `agent/` и синхронная уборка контейнеров через `wrapper.sweep` |
@@ -42,7 +44,17 @@
 `run_executor` запускает **два** экземпляра `TestWorker` — тестовый (`kinds=(JOB_KIND_TEST,)` в `<work_dir>`) и выделенный воркер вопросов (`kinds=(JOB_KIND_ASK,)` в `<work_dir>/ask`, чтобы задания `ask` и советчик постановки не ждали завершения долгих прогонов тестов) — и от `1` до `4` воркеров `AgentWorker`. Все воркеры участвуют в общем цикле `beat_forever`.
 
 - Специализация слотов задаётся списком `devlab.agent_slot_models` (значения `"any"`, `"local"`, `"remote"`, `"external"`). Если список пуст, создаётся `devlab.agent_slots` слотов типа `"any"`.
-- Общие параметры и профили внешних моделей задаются секциями `[devlab.external_defaults]` (`quota_poll_s`, `quota_min_5h`, `quota_min_weekly`, `max_daily_weekly_pct`, `max_job_weekly_pct`, `proxy_allow_hosts` без `*`) и `[devlab.external.<имя>]` (`driver`, `enabled`, `home_dir`, `image`, `default_model`, `quota_group`, `profiles`).
+- Разрешается только `CONNECT` на порт `443` для точных FQDN из `proxy_allow_hosts` (без `*` и поддоменов) с проверкой, что имя разрешилось в глобальный IP.
+- Поле `home_dir` в `[devlab.external.<логин>]` не задаётся: путь `$HOME/cli-homes/<логин>` вычисляет обёртка, а внутри контейнера дом всегда `/home/agent`.
+
+### Изоляция внешнего CLI и порядок входа
+
+- **Обёртка и контейнер (`cli-run`, `cli-query`, `cli-login`, `cli-stop`):** запускают образ `devlab/<тег>` с `--network none`, `--read-only`, `--tmpfs /tmp`, `--cap-drop all`, `--security-opt no-new-privileges`, томом `$HOME/cli-homes/<логин>:/home/agent` и каталогом сокета прокси `:ro` (`cli-run` дополнительно монтирует `$WORK/<id>:/work`). Аргументы CLI передаются через `"$@"`, настройки уходят JSON-строкой в `--settings`. `pause` не трогает `devcli-*`, а `sweep` удаляет осиротевшие `devcli-*`.
+- **Образ и сеть:** `image.cli_containerfile` формирует `Containerfile` на базе `python:3.13-slim` с бинарником CLI и `external_relay.py` в `ENTRYPOINT`; сборка идёт через `sync-in` и `build`. Внутри контейнера `external_relay.py` поднимает локальный порт на `127.0.0.1`, ставит `HTTPS_PROXY` и пересылает байты в unix-сокет хостового `ExternalConnectProxy`, который пропускает только `CONNECT` на порт `443` для точных хостов из `proxy_allow_hosts` (отклоняя LAN, loopback, link-local и CGNAT до установки соединения).
+- **Порядок входа (первичная настройка):**
+  1. Собрать образ CLI (`sync-in` + `build` по `cli_containerfile`) с тегом из `[a-z0-9-]`.
+  2. Убедиться, что запущен хостовый `ExternalConnectProxy` (его unix-сокет лежит в каталоге прокси).
+  3. Выполнить интерактивный вход: `sudo -n -u devlab /usr/local/libexec/sa-home-devlab cli-login <логин> <тег>` — обёртка создаст `$HOME/cli-homes/<логин>` с правами `0700` и сохранит сессию в `/home/agent`.
 - Учёт квоты и расхода внешних аккаунтов (`external_quota.py`, `external_ledger.py`): `ExternalQuotaMonitor` опрашивает `usage --json` для заданной `quota_group`, переводит доли `0..1` в проценты в одном месте, накапливает падения недельного остатка за местные сутки в `daily_quota` (без вычитания роста и без потери/двойного счёта при перезапуске) и формирует `limits` для heartbeat; `quota_unlocked` из ответа heartbeat снимает только суточный предел, а `JobQuotaTracker.limit_check` останавливает задачу при исчерпании `max_job_weekly_pct`.
 - Слот `0` использует основной `work_dir` (`<root>/executor`), слоты `1..3` — изолированные подкаталоги `<work_dir>/agent-1`, `agent-2`, `agent-3` со своими `agent-state.json` и `agent-outbox.json`.
 - Лимиты контейнера делятся поровну между слотами: CPU = `agent_cpus / N`, память = `split_memory(agent_memory, N)` с порогом не ниже `MIN_SLOT_MEMORY_MB = 2048m`.

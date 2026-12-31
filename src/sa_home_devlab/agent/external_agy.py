@@ -3,9 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
-import signal
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,8 +11,8 @@ from sa_home_devlab.agent.external_contract import ExternalEvent, ExternalTurnRe
 
 log = logging.getLogger(__name__)
 
-DEFAULT_COMMAND = "agy"
 DEFAULT_STOP_GRACE_S = 10.0
+CONTAINER_HOME_DIR = "/home/agent"
 READ_CHUNK_BYTES = 65536
 STDERR_TAIL_BYTES = 4096
 STDERR_TAIL_CHARS = 1000
@@ -22,6 +20,7 @@ IGNORED_STEP_TYPES = frozenset({"user_input", "system_message", "unknown"})
 MUTATING_TOOLS = frozenset({"write_file", "edit_file"})
 
 SpawnProcess = Callable[[Sequence[str]], Awaitable[asyncio.subprocess.Process]]
+StopProcess = Callable[[str], Awaitable[None]]
 
 
 def _validate_exact_path(path: str | Path, label: str) -> str:
@@ -34,7 +33,7 @@ def _validate_exact_path(path: str | Path, label: str) -> str:
 
 
 def build_agy_settings(
-    home_dir: str | Path,
+    home_dir: str | Path = CONTAINER_HOME_DIR,
     deny_write_paths: Sequence[str | Path] = (),
     deny_read_paths: Sequence[str | Path] = (),
 ) -> dict[str, Any]:
@@ -56,14 +55,14 @@ def build_agy_settings(
 
 def build_agy_args(
     model: str,
-    settings_path: str | Path,
+    settings: Mapping[str, Any],
     session_id: str = "",
 ) -> list[str]:
     args = [
         "--model",
         model,
         "--settings",
-        str(settings_path),
+        json.dumps(settings, ensure_ascii=False),
         "--mode",
         "accept-edits",
         "--no-server",
@@ -142,21 +141,10 @@ def _tool_text(tool_info: dict[str, Any]) -> str:
     return ""
 
 
-def _signal_group(process: asyncio.subprocess.Process, sig: signal.Signals) -> None:
-    if process.returncode is not None:
-        return
-    try:
-        os.killpg(process.pid, sig)
-    except OSError:
-        if sig == signal.SIGTERM:
-            process.terminate()
-        else:
-            process.kill()
-
-
 async def _terminate_process(
     process: asyncio.subprocess.Process,
     grace_s: float,
+    stop: StopProcess,
     wait_first: bool = False,
 ) -> None:
     if process.returncode is not None:
@@ -167,12 +155,15 @@ async def _terminate_process(
             return
         except TimeoutError:
             pass
-    _signal_group(process, signal.SIGTERM)
+    await stop("TERM")
     try:
         await asyncio.wait_for(process.wait(), timeout=grace_s)
     except TimeoutError:
-        _signal_group(process, signal.SIGKILL)
-        await process.wait()
+        await stop("KILL")
+        try:
+            await asyncio.wait_for(process.wait(), timeout=grace_s)
+        except TimeoutError:
+            log.warning("Процесс agy не завершился после KILL за %.1f с", grace_s)
 
 
 class AgyAgent:
@@ -181,15 +172,15 @@ class AgyAgent:
     def __init__(
         self,
         model: str,
-        settings_path: str | Path,
+        settings: Mapping[str, Any],
         spawn: SpawnProcess,
-        command: str = DEFAULT_COMMAND,
+        stop: StopProcess,
         stop_grace_s: float = DEFAULT_STOP_GRACE_S,
     ) -> None:
         self._model = model
-        self._settings_path = settings_path
+        self._settings = settings
         self._spawn = spawn
-        self._command = command
+        self._stop = stop
         self._stop_grace_s = stop_grace_s
 
     def _parse_step(
@@ -284,10 +275,7 @@ class AgyAgent:
         )
 
     async def run_turn(self, request: ExternalTurnRequest) -> AsyncIterator[ExternalEvent]:
-        argv = [
-            self._command,
-            *build_agy_args(self._model, self._settings_path, request.session_id),
-        ]
+        argv = build_agy_args(self._model, self._settings, request.session_id)
         process = await self._spawn(argv)
         stdin_task = (
             asyncio.create_task(_write_prompt(process.stdin, request.prompt))
@@ -356,7 +344,9 @@ class AgyAgent:
                     session_id=session_id,
                 )
         finally:
-            await _terminate_process(process, self._stop_grace_s, wait_first=saw_result)
+            await _terminate_process(
+                process, self._stop_grace_s, self._stop, wait_first=saw_result
+            )
             for task in (stdin_task, stderr_task):
                 if task is not None and not task.done():
                     task.cancel()

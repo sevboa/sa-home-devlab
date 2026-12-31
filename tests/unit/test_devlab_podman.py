@@ -405,3 +405,74 @@ async def test_cancelled_build_does_not_wait_for_orphaned_grandchild():
     build.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(build, 2)
+
+
+def test_cli_containerfile_contains_relay_entrypoint_and_home():
+    from sa_home_devlab.executor import image as images
+
+    text = images.cli_containerfile()
+    assert f"FROM {IMAGE}\n" in text
+    assert 'ENV HOME="/home/agent"\n' in text
+    assert 'COPY ["agy", "/usr/local/bin/agy"]\n' in text
+    assert 'COPY ["external_relay.py", "/usr/local/bin/external_relay.py"]\n' in text
+    assert 'ENTRYPOINT ["python3", "/usr/local/bin/external_relay.py"]\n' in text
+
+
+async def test_wrapper_client_cli_run_query_and_stop():
+    from sa_home_devlab.config import DevlabConfig
+    from sa_home_devlab.executor.wrapper import WrapperClient
+    from sa_home_devlab.fixups.devlab import DEVLAB_WRAPPER_PATH
+
+    fake = FakeWrapper()
+    spawned: list[tuple[tuple[str, ...], dict]] = []
+
+    async def fake_spawn_process(*argv: str, **kwargs):
+        spawned.append((argv, kwargs))
+        return object()
+
+    client = WrapperClient(DevlabConfig(), spawn=fake, spawn_process=fake_spawn_process)
+    await client.cli_run("job-1", "agy-1", "ext-agy", 2.0, "4g", ["--model", "m"])
+    assert spawned == [
+        (
+            (
+                "sudo",
+                "-n",
+                "-u",
+                "devlab",
+                str(DEVLAB_WRAPPER_PATH),
+                "cli-run",
+                "job-1",
+                "agy-1",
+                "ext-agy",
+                "2",
+                "4g",
+                "--model",
+                "m",
+            ),
+            {
+                "stdin": asyncio.subprocess.PIPE,
+                "stdout": asyncio.subprocess.PIPE,
+                "stderr": asyncio.subprocess.PIPE,
+            },
+        )
+    ]
+    await client.cli_query("agy-1", "ext-agy", ["usage", "--json"])
+    await client.cli_stop("job-1", "TERM")
+    assert fake.args_of("cli-query") == [["cli-query", "agy-1", "ext-agy", "usage", "--json"]]
+    assert fake.args_of("cli-stop") == [["cli-stop", "job-1", "TERM"]]
+
+
+@pytest.mark.parametrize("bad_name", ["", "-bad", "Bad", "a/b", "ext:1"])
+def test_external_config_validates_login_and_image_tag(bad_name: str):
+    from sa_home_devlab.config import DevlabConfig, DevlabExternalConfig
+
+    with pytest.raises(ValueError):
+        DevlabExternalConfig(driver="agy", enabled=True, image=bad_name, default_model="m")
+    with pytest.raises(ValueError):
+        DevlabConfig(
+            external={
+                bad_name: DevlabExternalConfig(
+                    driver="agy", enabled=True, image="ext-agy", default_model="m"
+                )
+            }
+        )

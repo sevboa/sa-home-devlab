@@ -58,18 +58,31 @@ def test_external_defaults_accepts_boundary_percentages():
     assert cfg.max_job_weekly_pct == 100.0
 
 
-@pytest.mark.parametrize("missing", ["driver", "home_dir", "image", "default_model"])
+@pytest.mark.parametrize("missing", ["driver", "image", "default_model"])
 def test_enabled_external_requires_non_empty_fields(missing):
     data = {
         "driver": "cli",
         "enabled": True,
-        "home_dir": "/var/lib/devlab/cli-one",
-        "image": "devlab/ext-cli:1.0",
+        "image": "ext-cli",
         "default_model": "model-small",
     }
     data[missing] = "   "
     with pytest.raises(ValidationError):
         DevlabExternalConfig(**data)
+
+
+@pytest.mark.parametrize("bad_name", ["", "-bad", "Bad", "a/b", "devlab/ext-cli:1.0", "ext-cli\n"])
+def test_external_rejects_bad_login_or_image_tag(bad_name):
+    with pytest.raises(ValidationError):
+        DevlabExternalConfig(driver="cli", enabled=True, image=bad_name, default_model="model-small")
+    with pytest.raises(ValidationError):
+        DevlabConfig(
+            external={
+                bad_name: DevlabExternalConfig(
+                    driver="cli", enabled=True, image="ext-cli", default_model="model-small"
+                )
+            }
+        )
 
 
 def test_disabled_external_allows_empty_fields():
@@ -81,8 +94,7 @@ def test_model_for_profile_uses_override_or_default():
     cfg = DevlabExternalConfig(
         driver="cli",
         enabled=True,
-        home_dir="/var/lib/devlab/cli-one",
-        image="devlab/ext-cli:1.0",
+        image="ext-cli",
         default_model="model-small",
         profiles={"tester": "model-large"},
     )
