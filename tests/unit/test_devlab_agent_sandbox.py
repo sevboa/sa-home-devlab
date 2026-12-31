@@ -549,3 +549,112 @@ def test_tracked_but_closed_lists_only_matching_tracked_files():
         ".env",
     ]
     assert tracked_but_closed(tracked, []) == []
+
+
+async def test_pull_changes_transfers_allowed_without_refresh(work):
+    box, fake = await started(
+        work,
+        secret_paths=(".env",),
+        forbidden_paths=("tests/",),
+        locked_paths=("src/locked.py",),
+        write_prefixes=("src/",),
+    )
+    (work / "src" / "locked.py").write_text("orig\n")
+    fake.files["src/a.py"] = b"print(2)\n"
+    fake.files["tests/t.py"] = b"bad\n"
+    fake.files["src/locked.py"] = b"bad\n"
+    fake.files["docs/x.md"] = b"bad\n"
+    fake.files[".env"] = b"NEW_SECRET=1\n"
+
+    await box.pull_changes()
+
+    assert (work / "src" / "a.py").read_bytes() == b"print(2)\n"
+    assert (work / "tests" / "t.py").read_text() == "ok\n"
+    assert (work / "src" / "locked.py").read_text() == "orig\n"
+    assert not (work / "docs" / "x.md").exists()
+    assert (work / ".env").read_text() == "TOKEN=secret\n"
+    assert fake.commands().count("refresh") == 0
+
+
+async def test_settle_changes_reverts_forbidden_edits_deletes_and_new_secret(work):
+    (work / "src" / "locked.py").write_text("locked\n")
+    box, fake = await started(
+        work,
+        secret_paths=(".env", "*.key"),
+        forbidden_paths=("tests/",),
+        locked_paths=("src/locked.py",),
+    )
+    fake.files["src/a.py"] = b"print(3)\n"
+    fake.files["tests/t.py"] = b"hacked\n"
+    del fake.files["src/locked.py"]
+    fake.files["new.key"] = b"secret\n"
+
+    reasons = await box.settle_changes()
+
+    assert (work / "src" / "a.py").read_bytes() == b"print(3)\n"
+    assert (work / "tests" / "t.py").read_text() == "ok\n"
+    assert (work / "src" / "locked.py").read_text() == "locked\n"
+    assert not (work / "new.key").exists()
+    assert (work / ".env").read_text() == "TOKEN=secret\n"
+    assert len(reasons) == 3
+    assert any("new.key" in r for r in reasons)
+    assert any("tests/t.py" in r for r in reasons)
+    assert any("src/locked.py" in r for r in reasons)
+    assert not any(".env" in r for r in reasons)
+    assert fake.commands().count("refresh") == 1
+    assert fake.files["tests/t.py"] == b"ok\n"
+    assert fake.files["src/locked.py"] == b"locked\n"
+    assert "new.key" not in fake.files
+
+
+async def test_settle_changes_skips_refresh_when_all_allowed(work):
+    box, fake = await started(work)
+    fake.files["src/a.py"] = b"print(4)\n"
+
+    assert await box.settle_changes() == []
+    assert (work / "src" / "a.py").read_bytes() == b"print(4)\n"
+    assert fake.commands().count("refresh") == 0
+
+
+@pytest.mark.parametrize(
+    ("path", "spec_kwargs"),
+    [
+        ("tests/t.py", {"forbidden_paths": ("tests/",)}),
+        (".env", {"secret_paths": (".env",)}),
+        ("src/a.py", {"locked_paths": ("src/a.py",)}),
+        ("src/a.py", {"write_prefixes": ("docs/",)}),
+    ],
+)
+async def test_delete_file_enforces_write_rules(work, path, spec_kwargs):
+    box, _ = await started(work, **spec_kwargs)
+    with pytest.raises(SandboxPathError):
+        await box.delete_file(path)
+    assert (work / path).exists()
+
+
+async def test_delete_file_removes_allowed_and_errors_on_missing(work):
+    box, _ = await started(work)
+    await box.delete_file("src/a.py")
+    assert not (work / "src" / "a.py").exists()
+    with pytest.raises(FileNotFoundError):
+        await box.delete_file("src/a.py")
+
+
+async def test_push_changes_refreshes_after_delete_and_skips_when_clean(work):
+    box, fake = await started(work)
+    await box.push_changes()
+    assert fake.commands().count("refresh") == 0
+
+    await box.delete_file("src/a.py")
+    await box.push_changes()
+    assert fake.commands().count("refresh") == 1
+    assert "src/a.py" not in fake.files
+    assert await box.settle_changes() == []
+    assert not (work / "src" / "a.py").exists()
+
+
+async def test_settle_changes_raises_on_sync_out_failure(work):
+    box, fake = await started(work)
+    fake.fail = {"sync-out"}
+    with pytest.raises(wrapper.RunnerError, match="sync-out"):
+        await box.settle_changes()

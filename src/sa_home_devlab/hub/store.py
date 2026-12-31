@@ -77,6 +77,7 @@ class HubStore:
         *,
         emitter: Any = None,
         today: Callable[[], date] = date.today,
+        architect_model: str = "",
     ) -> None:
         self.db_path = data_dir / HUB_DB_NAME
         self._db = Database(self.db_path)
@@ -86,7 +87,9 @@ class HubStore:
         self.queue = queue.HubQueue(
             self._db, self.logs_root, self.git_root, bench_windows, emitter=emitter
         )
-        self.epics = HubEpics(self._db, self.queue, self.git_root)
+        self.epics = HubEpics(
+            self._db, self.queue, self.git_root, architect_model=architect_model
+        )
         self.watches = HubWatch(self._db)
         self.advices = TaskAdvices(self._db)
         self.poll_memory = PollMemory()

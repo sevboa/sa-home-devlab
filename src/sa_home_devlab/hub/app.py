@@ -271,7 +271,12 @@ async def run_hub(ctx) -> None:
         raise HubBusyError("Служба devlab_hub уже запущена — сначала остановите её (nodectl stop devlab_hub)")
     try:
         emitter = _ServerEmitter()
-        store = HubStore(cfg.data_dir, cfg.bench_windows, emitter=emitter)
+        store = HubStore(
+            cfg.data_dir,
+            cfg.bench_windows,
+            emitter=emitter,
+            architect_model=cfg.architect_model,
+        )
         try:
             await store.open()
         except (RuntimeError, sqlite3.DatabaseError) as exc:

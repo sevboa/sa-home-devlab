@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fcntl
 import logging
 import socket
@@ -13,17 +14,19 @@ from sa_home_devlab import protocol
 from sa_home_devlab.agent.loop_state import AgentLimits
 from sa_home_devlab.agent.model import ModelFactory
 from sa_home_devlab.agent.prompt_texts import use_prompt_texts
-from sa_home_devlab.config import DevlabConfig
+from sa_home_devlab.config import DevlabConfig, executor_work_dir
 from sa_home_devlab.executor.agent_sandbox import SandboxFactory, podman_sandbox_factory
 from sa_home_devlab.executor.agent_state import SlotRegistry
 from sa_home_devlab.executor.agent_worker import AgentSettings, AgentWorker
 from sa_home_devlab.executor.ask import AskRunner
 from sa_home_devlab.executor.busy import BusyTracker
+from sa_home_devlab.executor.external_runtime import ExternalRuntime, enabled_externals
 from sa_home_devlab.executor.hub import ExecutorHub
 from sa_home_devlab.executor.park import ParkMode
 from sa_home_devlab.executor.podman import PodmanTestRunner
 from sa_home_devlab.executor.routing import (
     MODELS_ANY,
+    MODELS_EXTERNAL,
     GatewayModels,
     ModelCatalog,
 )
@@ -42,7 +45,6 @@ from sa_home_devlab.models.neighbor import NeighborGate, start_following, stop_f
 
 log = logging.getLogger(__name__)
 
-EXECUTOR_DIR = "executor"
 ASK_DIR = "ask"
 RUNNER_CLOSE_TIMEOUT_S = 20.0
 LOCK_FILE = "executor.lock"
@@ -55,7 +57,7 @@ def build_runner(cfg: DevlabConfig, pause: PauseClock | None = None) -> TestRunn
 
 
 def work_dir_of(cfg: DevlabConfig) -> Path:
-    return Path(cfg.work_dir) if cfg.work_dir else Path(cfg.root) / EXECUTOR_DIR
+    return executor_work_dir(cfg)
 
 
 async def acquire_work_lock(work_dir: Path):
@@ -145,12 +147,36 @@ async def run_executor(
     slots = SlotRegistry()
     kinds = cfg.agent_slot_models or [MODELS_ANY] * cfg.agent_slots
     slot_dirs = [slot_dir(work_dir, index) for index in range(len(kinds))]
+    slot_cpus = cfg.agent_cpus / len(kinds)
+    slot_memory = split_memory(cfg.agent_memory, len(kinds))
     sandbox_factory = sandboxes or podman_sandbox_factory(
         cfg,
         pause=gate,
-        cpus=cfg.agent_cpus / len(kinds),
-        memory=split_memory(cfg.agent_memory, len(kinds)),
+        cpus=slot_cpus,
+        memory=slot_memory,
     )
+    external_runtime: ExternalRuntime | None = None
+    enabled_ext = enabled_externals(cfg)
+    if enabled_ext:
+        if MODELS_EXTERNAL not in kinds:
+            log.warning(
+                "Внешние логины настроены (%s), но в agent_slot_models нет слота 'external'",
+                ", ".join(sorted(enabled_ext)),
+            )
+        external_runtime = ExternalRuntime(
+            cfg,
+            containers,
+            work_dir,
+            cpus=slot_cpus,
+            memory=slot_memory,
+        )
+        try:
+            await external_runtime.start()
+        except Exception as exc:
+            log.error("Запуск ExternalRuntime не удался, служба продолжит без внешних моделей: %s", exc)
+            with contextlib.suppress(Exception):
+                await external_runtime.aclose()
+            external_runtime = None
     agents: list[AgentWorker] = []
     for index, directory in enumerate(slot_dirs):
         directory.mkdir(parents=True, exist_ok=True)
@@ -172,6 +198,7 @@ async def run_executor(
                     profiles=cfg.agent_profiles,
                     slots=slots,
                     models_kind=kinds[index],
+                    external_runtime=external_runtime,
                 ),
                 catalog,
                 busy,
@@ -202,9 +229,21 @@ async def run_executor(
                 cfg.heartbeat_interval_s,
                 agents[0],
                 relay=relay,
+                external_runtime=external_runtime,
             )
         ),
     ]
+    if external_runtime is not None:
+        tasks.append(
+            asyncio.create_task(
+                forever(
+                    external_runtime.poll_all,
+                    cfg.external_defaults.quota_poll_s,
+                    "Опрос квоты",
+                    agents[0].scrub,
+                )
+            )
+        )
     try:
         await asyncio.Event().wait()
     finally:
@@ -215,6 +254,8 @@ async def run_executor(
             await asyncio.wait_for(runner.aclose(), RUNNER_CLOSE_TIMEOUT_S)
         except TimeoutError:
             log.warning("Уборка контейнеров не закончилась за %g с", RUNNER_CLOSE_TIMEOUT_S)
+        if external_runtime is not None:
+            await external_runtime.aclose()
         if neighbor is not None:
             await stop_following(neighbor, gate)
         log.info("Останов службы devlab...")
@@ -234,12 +275,20 @@ async def beat_forever(
     interval_s: float,
     scrubber: WorkerLoops,
     relay: SilenceRelay | None = None,
+    external_runtime: ExternalRuntime | None = None,
 ) -> None:
     async def beat() -> None:
         jobs = [job for worker in workers for job in worker.jobs]
         progress = {key: count for worker in workers for key, count in worker.progress.items()}
         live = {key: entry for worker in workers for key, entry in worker.live.items()}
-        reply = await send_heartbeat(hub, busy, jobs, progress, live)
+        if external_runtime is not None:
+            ext_models, ext_limits = external_runtime.heartbeat_models()
+            reply = await send_heartbeat(
+                hub, busy, jobs, progress, live, models=ext_models, limits=ext_limits
+            )
+            external_runtime.update_unlocked(reply.get(protocol.FIELD_QUOTA_UNLOCKED))
+        else:
+            reply = await send_heartbeat(hub, busy, jobs, progress, live)
         if relay is not None:
             await relay.push(reply)
 

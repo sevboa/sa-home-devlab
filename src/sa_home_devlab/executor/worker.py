@@ -74,12 +74,18 @@ def heartbeat_body(
     jobs: Sequence[str],
     progress: Mapping[str, int] | None = None,
     live: Mapping[str, Mapping[str, Any]] | None = None,
+    models: Sequence[Mapping[str, Any]] | None = None,
+    limits: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict:
     body: dict = {protocol.FIELD_BUSY: bool(jobs), protocol.FIELD_JOBS: list(jobs)}
     if progress:
         body[protocol.FIELD_PROGRESS] = dict(progress)
     if live:
         body[protocol.FIELD_LIVE] = {job_id: dict(entry) for job_id, entry in live.items()}
+    if models:
+        body[protocol.FIELD_MODELS] = [dict(entry) for entry in models]
+    if limits:
+        body[protocol.FIELD_LIMITS] = {name: dict(entry) for name, entry in limits.items()}
     return body
 
 
@@ -89,8 +95,10 @@ async def send_heartbeat(
     jobs: Sequence[str],
     progress: Mapping[str, int] | None = None,
     live: Mapping[str, Mapping[str, Any]] | None = None,
+    models: Sequence[Mapping[str, Any]] | None = None,
+    limits: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    reply = await hub.heartbeat(heartbeat_body(jobs, progress, live))
+    reply = await hub.heartbeat(heartbeat_body(jobs, progress, live, models, limits))
     busy.set_queued(int(reply.get(protocol.FIELD_QUEUED, 0)))
     return reply
 

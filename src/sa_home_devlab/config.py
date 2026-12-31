@@ -9,6 +9,9 @@ from pydantic import BaseModel, Field, model_validator
 CPUSET_PATTERN = r"^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$"
 OPTIONAL_CPUSET_PATTERN = r"^(|" + CPUSET_PATTERN[1:-1] + ")$"
 EXTERNAL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+EXECUTOR_DIR = "executor"
+PROXY_DIR_NAME = "proxy"
+PROXY_SOCKET_NAME = "external.sock"
 
 LLAMACPP_DEFAULTS: dict[str, Any] = {
     "free": True,
@@ -139,6 +142,18 @@ class DevlabConfig(BaseModel):
         return self
 
 
+def executor_work_dir(cfg: DevlabConfig) -> Path:
+    return Path(cfg.work_dir) if cfg.work_dir else Path(cfg.root) / EXECUTOR_DIR
+
+
+def proxy_dir_of(cfg: DevlabConfig) -> Path:
+    return executor_work_dir(cfg) / PROXY_DIR_NAME
+
+
+def proxy_socket_of(cfg: DevlabConfig) -> Path:
+    return proxy_dir_of(cfg) / PROXY_SOCKET_NAME
+
+
 class DevlabAdvisorConfig(BaseModel):
     model: str = ""
     projects: list[str] = Field(default_factory=list)
@@ -165,6 +180,7 @@ class DevlabHubConfig(BaseModel):
     webui_url: str = ""
     webui_token: str = ""
     webui_model: str = ""
+    architect_model: str = ""
     advisor: DevlabAdvisorConfig = Field(default_factory=DevlabAdvisorConfig)
     backup_dir: Path | None = None
     backup_interval_s: float = Field(default=3600.0, ge=0)

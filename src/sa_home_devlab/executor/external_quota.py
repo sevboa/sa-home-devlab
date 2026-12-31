@@ -188,7 +188,7 @@ class ExternalQuotaMonitor:
     def latest(self) -> QuotaStatus | None:
         return self._latest
 
-    async def start_job_tracker(self, job_id: str) -> JobQuotaTracker:
+    async def start_job_tracker(self, job_id: str, *, extensions: int = 0) -> JobQuotaTracker:
         initial_weekly = None
         initial_five_h = None
         if self._latest is not None:
@@ -198,7 +198,7 @@ class ExternalQuotaMonitor:
             initial_five_h = five_h.remaining_pct if five_h is not None else None
         existing = await self._ledger.get_job(job_id)
         tracker = JobQuotaTracker(
-            self._defaults.max_job_weekly_pct,
+            self._defaults.max_job_weekly_pct * (1 + extensions),
             initial_weekly_pct=initial_weekly,
             initial_five_h_pct=initial_five_h,
             spent_weekly_pct=existing.weekly_pct if existing is not None else 0.0,
@@ -210,6 +210,14 @@ class ExternalQuotaMonitor:
     def finish_job_tracker(self, tracker: JobQuotaTracker) -> None:
         if tracker in self._active_jobs:
             self._active_jobs.remove(tracker)
+
+    def active_limit_check(self, tracker: JobQuotaTracker) -> str | None:
+        job_reason = tracker.limit_check()
+        if job_reason is not None:
+            return job_reason
+        if self._latest is not None and self._latest.buckets and not self._latest.quota_ok:
+            return self._latest.reason
+        return None
 
     async def poll(self, quota_unlocked: Mapping[str, str] | None = None) -> QuotaStatus:
         day = self._today_fn()

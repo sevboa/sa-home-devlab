@@ -248,6 +248,14 @@ class Sandbox(Protocol):
 
     async def write_bytes(self, path: str, data: bytes) -> None: ...
 
+    async def delete_file(self, path: str) -> None: ...
+
+    async def push_changes(self) -> None: ...
+
+    async def pull_changes(self) -> None: ...
+
+    async def settle_changes(self) -> list[str]: ...
+
     async def list_files(self) -> list[str]: ...
 
     async def exec(self, argv: Sequence[str], timeout_s: float) -> ExecResult: ...
@@ -338,6 +346,21 @@ class LocalSandbox:
         target = self._resolve(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
+
+    async def delete_file(self, path: str) -> None:
+        target = self._resolve(path)
+        if not target.is_file():
+            raise FileNotFoundError(path)
+        target.unlink()
+
+    async def push_changes(self) -> None:
+        return None
+
+    async def pull_changes(self) -> None:
+        return None
+
+    async def settle_changes(self) -> list[str]:
+        return []
 
     async def list_files(self) -> list[str]:
         return self._walk()

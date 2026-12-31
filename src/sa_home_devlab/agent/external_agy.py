@@ -193,7 +193,8 @@ class AgyAgent:
         if step_type in IGNORED_STEP_TYPES:
             return None
         session_id = str(update.get("conversation_id") or default_session)
-        step_index = int(update.get("step_index") if update.get("step_index") is not None else -1)
+        raw_index = update.get("step_index")
+        step_index = int(raw_index) if raw_index is not None else -1
         state = str(update.get("state") or "")
         duration_s = float(update.get("duration_seconds") or 0.0)
         input_tokens, cache_read_tokens, output_tokens, thinking_tokens = _usage_tokens(update)

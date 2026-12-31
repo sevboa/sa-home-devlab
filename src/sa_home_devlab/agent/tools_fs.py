@@ -3,16 +3,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from sa_home_devlab.agent.paths import matches
+from sa_home_devlab.agent.paths import write_denial
 from sa_home_devlab.agent.sandbox import Sandbox, safe_relative
 from sa_home_devlab.agent.spec import AgentSpec
 from sa_home_devlab.agent.tools_base import ToolError, argument
-
-LOCKED_PATH_TEXT = (
-    "путь {path} — тест-файл тестера, запись закрыта; её открывает отвечающий, когда "
-    "возвращает задание с этим путём в unlock"
-)
-
 
 LIST_MAX_ENTRIES = 200
 GREP_MAX_MATCHES = 50
@@ -40,16 +34,9 @@ class FileTools:
 
     def _check_writable(self, path: str) -> str:
         relative = safe_relative(path)
-        if matches(relative, self._spec.locked_paths):
-            raise ToolError(LOCKED_PATH_TEXT.format(path=relative))
-        if matches(relative, self._spec.forbidden_paths + self._spec.secret_paths):
-            raise ToolError(f"путь {relative} закрыт для правок правилами проекта")
-        if self._spec.write_prefixes and not any(
-            relative.startswith(prefix) for prefix in self._spec.write_prefixes
-        ):
-            raise ToolError(
-                f"путь {relative} вне путей роли: {', '.join(self._spec.write_prefixes)}"
-            )
+        reason = write_denial(relative, self._spec)
+        if reason is not None:
+            raise ToolError(reason)
         return relative
 
     async def _read_text(self, path: str) -> str:

@@ -9,7 +9,7 @@ from typing import Any
 
 from sa_home_node import process
 
-from sa_home_devlab.agent.paths import matches
+from sa_home_devlab.agent.paths import matches, write_denial
 from sa_home_devlab.agent.sandbox import (
     IGNORED_DIRS,
     CallHandler,
@@ -85,12 +85,13 @@ class PodmanSandbox:
     def _is_protected(self, relative: str) -> bool:
         return matches(relative, self._spec.forbidden_paths)
 
-    def _is_foreign(self, relative: str) -> bool:
-        return (
-            relative == JUNIT_FILE
-            or bool(IGNORED_DIRS.intersection(PurePosixPath(relative).parts))
-            or self._is_secret(relative)
+    def _is_artifact(self, relative: str) -> bool:
+        return relative == JUNIT_FILE or bool(
+            IGNORED_DIRS.intersection(PurePosixPath(relative).parts)
         )
+
+    def _is_foreign(self, relative: str) -> bool:
+        return self._is_artifact(relative) or self._is_secret(relative)
 
     def _checked_path(self, path: str) -> str:
         relative = safe_relative(path)
@@ -107,6 +108,34 @@ class PodmanSandbox:
             raise SandboxPathError(f"путь {relative} закрыт для правок правилами проекта")
         await self._local.write_bytes(relative, data)
         self._stale = True
+
+    async def delete_file(self, path: str) -> None:
+        relative = safe_relative(path)
+        reason = write_denial(relative, self._spec)
+        if reason is not None:
+            raise SandboxPathError(reason)
+        await self._local.delete_file(relative)
+        self._stale = True
+
+    async def push_changes(self) -> None:
+        async with self._lock:
+            await self._ready()
+
+    async def pull_changes(self) -> None:
+        async with self._lock:
+            remote = await self._sync_out_remote()
+            if remote is not None:
+                await self._reconcile_external(remote)
+
+    async def settle_changes(self) -> list[str]:
+        async with self._lock:
+            remote = await self._sync_out_remote(strict=True)
+            assert remote is not None
+            reasons = await self._reconcile_external(remote)
+            if reasons:
+                await self._wrapper.push_tree("refresh", self._name, self._workdir, self._is_foreign)
+                self._stale = False
+            return reasons
 
     async def list_files(self) -> list[str]:
         return [rel for rel in await self._local.list_files() if not self._is_secret(rel)]
@@ -253,17 +282,60 @@ class PodmanSandbox:
             await self._wrapper.push_tree("refresh", self._name, self._workdir, self._is_foreign)
             self._stale = False
 
-    async def _pull(self) -> None:
+    async def _sync_out_remote(self, *, strict: bool = False) -> dict[str, bytes] | None:
         try:
             result = await self._wrapper.call("sync-out", self._name, timeout=SYNC_TIMEOUT_S)
         except Exception as exc:
+            if strict:
+                raise RunnerError(f"sync-out {self._name}: {exc}") from exc
             log.warning("sync-out %s: %s", self._name, exc)
-            return
+            return None
         if result.returncode != 0:
+            if strict:
+                raise RunnerError(f"sync-out {self._name}: код {result.returncode}")
             log.warning("sync-out %s: код %s", self._name, result.returncode)
-            return
-        remote = await asyncio.to_thread(extract_files, result.stdout)
-        await self._reconcile(remote)
+            return None
+        return await asyncio.to_thread(extract_files, result.stdout)
+
+    async def _reconcile_external(self, remote: dict[str, bytes]) -> list[str]:
+        seen: set[str] = set()
+        reasons: list[str] = []
+        for name in sorted(remote):
+            try:
+                relative = safe_relative(name)
+            except SandboxPathError:
+                continue
+            if self._is_artifact(relative):
+                continue
+            seen.add(relative)
+            if self._is_secret(relative):
+                reason = write_denial(relative, self._spec)
+                if reason is not None:
+                    reasons.append(reason)
+                continue
+            current = await self._local.read_bytes(relative)
+            data = remote[name]
+            if current == data:
+                continue
+            reason = write_denial(relative, self._spec)
+            if reason is not None:
+                reasons.append(reason)
+            else:
+                await self._local.write_bytes(relative, data)
+        for relative in await self._local.list_files():
+            if relative in seen or self._is_foreign(relative):
+                continue
+            reason = write_denial(relative, self._spec)
+            if reason is not None:
+                reasons.append(reason)
+            else:
+                (self._workdir / relative).unlink(missing_ok=True)
+        return reasons
+
+    async def _pull(self) -> None:
+        remote = await self._sync_out_remote()
+        if remote is not None:
+            await self._reconcile(remote)
 
     async def _reconcile(self, remote: dict[str, bytes]) -> None:
         seen: set[str] = set()

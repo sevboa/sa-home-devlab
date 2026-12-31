@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,7 +35,10 @@ from sa_home_devlab.agent.sandbox import SandboxPathError, safe_relative
 from sa_home_devlab.agent.spend import JobSpend
 from sa_home_devlab.agent.trace import TraceSink
 
+log = logging.getLogger(__name__)
+
 DEFAULT_MAX_TURNS = 10
+DEFAULT_PULL_INTERVAL_S = 60.0
 ASK_DENIED_PROMPT = (
     "Вопросы владельцу в этом задании запрещены. "
     "Прими решение самостоятельно и доведи задачу до конца."
@@ -44,9 +48,14 @@ NO_RESULT_REASON = "внешний агент завершился без ито
 DEFAULT_ERROR_REASON = "ошибка внешнего агента"
 MAX_TURNS_REASON = "исчерпан общий предел числа ходов ({limit})"
 CANCEL_SYNC_LABEL = "отмена: сохранение правок"
+TURN_SYNC_LABEL = "итог хода: сохранение правок"
 MISSING_ANSWER_ERROR = "диалог без ответа владельца не продолжается"
+DENIED_EDITS_PROMPT = "Эти правки отменены:\n{reasons}\nСделай задачу без них."
 
 LimitCheck = Callable[[], str | None]
+PushChanges = Callable[[], Awaitable[None]]
+PullChanges = Callable[[], Awaitable[None]]
+SettleChanges = Callable[[], Awaitable[list[str]]]
 
 
 @dataclass
@@ -82,6 +91,10 @@ class ExternalAgentLoop:
         delete_file: DeleteFile | None = None,
         allow_ask_owner: bool = True,
         max_turns: int = DEFAULT_MAX_TURNS,
+        push_changes: PushChanges | None = None,
+        pull_changes: PullChanges | None = None,
+        settle_changes: SettleChanges | None = None,
+        pull_interval_s: float = DEFAULT_PULL_INTERVAL_S,
     ) -> None:
         self._agent = agent
         self._limits = limits or AgentLimits()
@@ -93,10 +106,30 @@ class ExternalAgentLoop:
         self._delete_file = delete_file
         self._allow_ask_owner = allow_ask_owner
         self._max_turns = max_turns
+        self._push_changes = push_changes
+        self._pull_changes = pull_changes
+        self._settle_changes = settle_changes
+        self._pull_interval_s = pull_interval_s
+        self._last_pull = float("-inf")
+        self._last_seg: Segment | None = None
+        self._last_turns = 0
         self._journal = LoopJournal(trace)
         self._finisher = Finisher(guard)
 
-    def _result(self, status: AgentStatus, seg: Segment, **fields: Any) -> AgentResult:
+    @property
+    def last_usage(self) -> tuple[int, int, int, int, int]:
+        seg = self._last_seg
+        if seg is None:
+            return 0, 0, 0, 0, self._last_turns
+        return (
+            seg.tokens_in,
+            seg.cache_read_tokens,
+            seg.tokens_out,
+            seg.thinking_tokens,
+            self._last_turns,
+        )
+
+    def _result(self, status: AgentStatus, seg: Segment, turns: int = 0, **fields: Any) -> AgentResult:
         crane = fields.get("crane")
         self._journal.emit(
             event="end",
@@ -111,6 +144,9 @@ class ExternalAgentLoop:
             tokens_in=seg.tokens_in,
             tokens_out=seg.tokens_out,
             cache_read_tokens=seg.cache_read_tokens,
+            thinking_tokens=seg.thinking_tokens,
+            turns=turns,
+            duration_s=max(0.0, self._clock() - seg.started),
             **fields,
         )
 
@@ -127,13 +163,15 @@ class ExternalAgentLoop:
         )
 
     def _crane_result(
-        self, seg: Segment, state: _SessionState, crane: Crane, reason: str
+        self, seg: Segment, state: _SessionState, crane: Crane, reason: str, turns: int = 0
     ) -> AgentResult:
         if crane is Crane.PARK:
             dialog = self._dialog(state, PARK_QUESTION, parked=True)
         else:
             dialog = self._dialog(state, CRANE_QUESTION.format(reason=reason))
-        return self._result(AgentStatus.ASKED, seg, reason=reason, dialog=dialog, crane=crane)
+        return self._result(
+            AgentStatus.ASKED, seg, turns=turns, reason=reason, dialog=dialog, crane=crane
+        )
 
     def _crane(self, seg: Segment) -> tuple[Crane, str] | None:
         limits = self._limits
@@ -171,6 +209,7 @@ class ExternalAgentLoop:
         seg.tokens_in += tokens_in
         seg.tokens_out += tokens_out
         seg.cache_read_tokens += cache_read
+        seg.thinking_tokens += thinking
         state.accounted_in += tokens_in
         state.accounted_out += tokens_out
         state.accounted_thinking += thinking
@@ -284,15 +323,8 @@ class ExternalAgentLoop:
                         if event.step_index >= 0:
                             state.last_step = event.step_index
                         self._record_step(seg, state, event)
-                    if (
-                        event.kind == "tool"
-                        and event.state == "DONE"
-                        and event.mutating
-                        and self._on_change is not None
-                    ):
-                        head = (event.text.splitlines() or [""])[0]
-                        label = f"{event.tool_name}: {head}" if head else event.tool_name
-                        await self._on_change(label)
+                    if event.kind == "tool" and event.state == "DONE" and event.mutating:
+                        await self._maybe_pull_and_commit(event)
                 if asked_question is not None and not active_tools:
                     break
                 if pending_crane is None:
@@ -300,21 +332,49 @@ class ExternalAgentLoop:
                 if pending_crane is not None and not active_tools:
                     break
         except asyncio.CancelledError:
-            if self._on_change is not None:
-                await self._on_change(CANCEL_SYNC_LABEL)
+            await self._close_stream(stream)
+            await self._save_on_cancel()
             raise
         except Exception as exc:
             error_reason = str(exc) or type(exc).__name__
-        finally:
-            aclose = getattr(stream, "aclose", None)
-            if aclose is not None:
-                await aclose()
+            await self._close_stream(stream)
+        else:
+            await self._close_stream(stream)
         return _TurnOutcome(
             result=result_event,
             crane=pending_crane,
             question=asked_question,
             error=error_reason,
         )
+
+    @staticmethod
+    async def _close_stream(stream: Any) -> None:
+        aclose = getattr(stream, "aclose", None)
+        if aclose is not None:
+            await aclose()
+
+    async def _maybe_pull_and_commit(self, event: ExternalEvent) -> None:
+        if self._pull_changes is None and self._on_change is None:
+            return
+        now = self._clock()
+        if now - self._last_pull < self._pull_interval_s:
+            return
+        self._last_pull = now
+        if self._pull_changes is not None:
+            await self._pull_changes()
+        if self._on_change is not None:
+            head = (event.text.splitlines() or [""])[0]
+            label = f"{event.tool_name}: {head}" if head else event.tool_name
+            await self._on_change(label)
+
+    async def _save_on_cancel(self) -> None:
+        try:
+            if self._settle_changes is not None:
+                await self._settle_changes()
+            if self._on_change is not None:
+                await self._on_change(CANCEL_SYNC_LABEL)
+        except Exception as exc:
+            log.warning("Сбой сохранения правок при отмене: %s", exc)
 
     async def _apply_deletes(self, text: str) -> str | None:
         paths = extract_delete_paths(text)
@@ -361,24 +421,45 @@ class ExternalAgentLoop:
         else:
             next_prompt = prompt
         seg = Segment([], self._clock())
+        self._last_seg = seg
+        self._last_turns = 0
         self._journal.emit(event="start", resumed=resume is not None)
         turns = 0
         while True:
             crane = self._crane(seg)
             if crane is not None:
-                return self._crane_result(seg, state, *crane)
-            turns += 1
-            if turns > self._max_turns:
+                return self._crane_result(seg, state, *crane, turns=turns)
+            if turns >= self._max_turns:
                 return self._result(
                     AgentStatus.STUCK,
                     seg,
+                    turns=turns,
                     reason=MAX_TURNS_REASON.format(limit=self._max_turns),
                 )
+            turns += 1
+            self._last_turns = turns
+            if self._push_changes is not None:
+                await self._push_changes()
             outcome = await self._run_single_turn(next_prompt, seg, state)
+            settle_reasons: list[str] = []
+            if self._settle_changes is not None:
+                try:
+                    settle_reasons = await self._settle_changes()
+                except Exception as exc:
+                    return self._result(
+                        AgentStatus.MODEL_FAILED,
+                        seg,
+                        turns=turns,
+                        reason=str(exc) or type(exc).__name__,
+                    )
+                if self._on_change is not None:
+                    await self._on_change(TURN_SYNC_LABEL)
             if outcome.error is not None:
-                return self._result(AgentStatus.MODEL_FAILED, seg, reason=outcome.error)
+                return self._result(
+                    AgentStatus.MODEL_FAILED, seg, turns=turns, reason=outcome.error
+                )
             if outcome.crane is not None:
-                return self._crane_result(seg, state, *outcome.crane)
+                return self._crane_result(seg, state, *outcome.crane, turns=turns)
             asked_question = outcome.question
             if asked_question is None and outcome.result is not None:
                 asked_question = extract_marker_question(outcome.result.text)
@@ -389,11 +470,18 @@ class ExternalAgentLoop:
                 return self._result(
                     AgentStatus.ASKED,
                     seg,
+                    turns=turns,
                     reason=asked_question,
                     dialog=self._dialog(state, asked_question),
                 )
+            if settle_reasons:
+                formatted = "\n".join(f"- {reason}" for reason in settle_reasons)
+                next_prompt = DENIED_EDITS_PROMPT.format(reasons=formatted)
+                continue
             if outcome.result is None:
-                return self._result(AgentStatus.MODEL_FAILED, seg, reason=NO_RESULT_REASON)
+                return self._result(
+                    AgentStatus.MODEL_FAILED, seg, turns=turns, reason=NO_RESULT_REASON
+                )
             delete_error = await self._apply_deletes(outcome.result.text)
             if delete_error is not None:
                 next_prompt = delete_error
@@ -402,13 +490,16 @@ class ExternalAgentLoop:
                 {"summary": outcome.result.text}, seg
             )
             if final_summary is not None:
-                return self._result(AgentStatus.FINISHED, seg, summary=final_summary)
+                return self._result(
+                    AgentStatus.FINISHED, seg, turns=turns, summary=final_summary
+                )
             if seg.asked is not None:
                 question, _ = seg.asked
                 seg.asked = None
                 return self._result(
                     AgentStatus.ASKED,
                     seg,
+                    turns=turns,
                     reason=question,
                     dialog=self._dialog(state, question),
                 )

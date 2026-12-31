@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -579,3 +580,228 @@ def test_max_turns_limit() -> None:
     result = asyncio.run(loop.run("задача"))
     assert result.status is AgentStatus.STUCK
     assert len(agent.requests) == 2
+
+
+def test_turn_order_push_run_close_settle_commit_and_counters() -> None:
+    events_log: list[str] = []
+    now = [10.0]
+
+    def clock() -> float:
+        return now[0]
+
+    class OrderedAgent:
+        def run_turn(self, request: ExternalTurnRequest) -> AsyncIterator[ExternalEvent]:
+            async def _stream() -> AsyncIterator[ExternalEvent]:
+                try:
+                    events_log.append("run")
+                    now[0] += 2.5
+                    yield ExternalEvent(
+                        kind="result",
+                        session_id="s-ord",
+                        text="Готово",
+                        input_tokens=50,
+                        output_tokens=10,
+                        thinking_tokens=7,
+                        cumulative_usage=True,
+                    )
+                finally:
+                    events_log.append("close")
+
+            return _stream()
+
+    async def push() -> None:
+        events_log.append("push")
+
+    async def settle() -> list[str]:
+        events_log.append("settle")
+        return []
+
+    async def on_change(label: str) -> None:
+        events_log.append(f"commit:{label}")
+
+    loop = ExternalAgentLoop(
+        OrderedAgent(),
+        FakeGuard(),  # type: ignore[arg-type]
+        on_change=on_change,
+        clock=clock,
+        push_changes=push,
+        settle_changes=settle,
+    )
+    result = asyncio.run(loop.run("задача"))
+    assert result.status is AgentStatus.FINISHED
+    assert events_log[:4] == ["push", "run", "close", "settle"]
+    assert events_log[4].startswith("commit:")
+    assert result.turns == 1
+    assert result.thinking_tokens == 7
+    assert result.duration_s == pytest.approx(2.5)
+
+
+def test_pull_changes_throttled_by_clock() -> None:
+    now = [0.0]
+    calls: list[str] = []
+
+    class MultiEditAgent:
+        def run_turn(self, request: ExternalTurnRequest) -> AsyncIterator[ExternalEvent]:
+            async def _stream() -> AsyncIterator[ExternalEvent]:
+                for step, ts in enumerate((0.0, 30.0, 60.0)):
+                    now[0] = ts
+                    yield ExternalEvent(
+                        kind="tool",
+                        step_index=step,
+                        state="DONE",
+                        tool_name="edit_file",
+                        text=f"f{step}.py",
+                        mutating=True,
+                    )
+                yield ExternalEvent(kind="result", text="Готово")
+
+            return _stream()
+
+    async def pull() -> None:
+        calls.append(f"pull@{now[0]:g}")
+
+    async def on_change(label: str) -> None:
+        calls.append(f"change@{now[0]:g}:{label}")
+
+    loop = ExternalAgentLoop(
+        MultiEditAgent(),
+        FakeGuard(),  # type: ignore[arg-type]
+        on_change=on_change,
+        clock=lambda: now[0],
+        pull_changes=pull,
+        pull_interval_s=60.0,
+    )
+    result = asyncio.run(loop.run("задача"))
+    assert result.status is AgentStatus.FINISHED
+    assert calls == [
+        "pull@0",
+        "change@0:edit_file: f0.py",
+        "pull@60",
+        "change@60:edit_file: f2.py",
+    ]
+
+
+@pytest.mark.parametrize("settle_fails", [False, True])
+def test_cancellation_closes_stream_before_settle_and_tolerates_save_error(
+    settle_fails: bool,
+) -> None:
+    order: list[str] = []
+    started = asyncio.Event()
+
+    class BlockingAgent:
+        def run_turn(self, request: ExternalTurnRequest) -> AsyncIterator[ExternalEvent]:
+            async def _stream() -> AsyncIterator[ExternalEvent]:
+                try:
+                    started.set()
+                    await asyncio.Future()
+                    yield ExternalEvent(kind="result")
+                finally:
+                    order.append("close")
+
+            return _stream()
+
+    async def settle() -> list[str]:
+        order.append("settle")
+        if settle_fails:
+            raise RuntimeError("sync-out boom")
+        return []
+
+    async def on_change(label: str) -> None:
+        order.append("commit")
+
+    async def _run() -> None:
+        loop = ExternalAgentLoop(
+            BlockingAgent(),
+            FakeGuard(),  # type: ignore[arg-type]
+            on_change=on_change,
+            settle_changes=settle,
+        )
+        task = asyncio.create_task(loop.run("задача"))
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(_run())
+    assert order == (["close", "settle"] if settle_fails else ["close", "settle", "commit"])
+
+
+def test_settle_reasons_reprompt_without_finisher_and_respect_max_turns() -> None:
+    guard = FakeGuard()
+    agent = FakeExternalAgent(
+        [
+            [ExternalEvent(kind="result", session_id="s1", text="Попытка 1")],
+            [ExternalEvent(kind="result", session_id="s1", text="Попытка 2")],
+        ]
+    )
+
+    async def settle() -> list[str]:
+        return ["путь tests/t.py закрыт для правок правилами проекта"]
+
+    loop = ExternalAgentLoop(
+        agent,
+        guard,  # type: ignore[arg-type]
+        max_turns=2,
+        settle_changes=settle,
+    )
+    result = asyncio.run(loop.run("задача"))
+    assert result.status is AgentStatus.STUCK
+    assert result.turns == 2
+    assert guard.verify_calls == 0
+    assert "tests/t.py" in agent.requests[1].prompt
+
+
+@pytest.mark.parametrize("trigger", ["crane", "question"])
+def test_settle_reasons_yield_to_crane_and_question(trigger: str) -> None:
+    park_flag = [False]
+    if trigger == "question":
+        agent: Any = FakeExternalAgent(
+            [[ExternalEvent(kind="result", session_id="s1", text="DEVLAB_QUESTION: Уточни?")]]
+        )
+    else:
+        class MidTurnParkAgent:
+            def __init__(self) -> None:
+                self.requests: list[ExternalTurnRequest] = []
+
+            def run_turn(self, request: ExternalTurnRequest) -> AsyncIterator[ExternalEvent]:
+                self.requests.append(request)
+
+                async def _stream() -> AsyncIterator[ExternalEvent]:
+                    park_flag[0] = True
+                    yield ExternalEvent(kind="step", step_index=0, state="DONE", session_id="s1")
+                    yield ExternalEvent(kind="result", session_id="s1", text="Готово")
+
+                return _stream()
+
+        agent = MidTurnParkAgent()
+
+    async def settle() -> list[str]:
+        return ["путь tests/t.py закрыт"]
+
+    loop = ExternalAgentLoop(
+        agent,
+        FakeGuard(),  # type: ignore[arg-type]
+        park=lambda: park_flag[0],
+        settle_changes=settle,
+    )
+    result = asyncio.run(loop.run("задача"))
+    assert result.status is AgentStatus.ASKED
+    assert len(agent.requests) == 1
+
+
+def test_settle_exception_returns_model_failed_without_finisher() -> None:
+    guard = FakeGuard()
+    agent = FakeExternalAgent([[ExternalEvent(kind="result", session_id="s1", text="Готово")]])
+
+    async def broken_settle() -> list[str]:
+        raise RuntimeError("sync-out failed")
+
+    loop = ExternalAgentLoop(
+        agent,
+        guard,  # type: ignore[arg-type]
+        settle_changes=broken_settle,
+    )
+    result = asyncio.run(loop.run("задача"))
+    assert result.status is AgentStatus.MODEL_FAILED
+    assert "sync-out failed" in result.reason
+    assert guard.verify_calls == 0

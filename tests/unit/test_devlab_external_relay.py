@@ -101,14 +101,12 @@ async def test_relay_forwards_sigterm_to_child(tmp_path: Path) -> None:
     env["DEVLAB_CLI_BIN"] = sys.executable
 
     child_code = (
-        "import signal, sys, time\n"
+        "import os, signal, time\n"
         "def on_term(signum, frame):\n"
-        "    sys.stdout.write('got-sigterm\\n')\n"
-        "    sys.stdout.flush()\n"
-        "    sys.exit(42)\n"
+        "    os.write(1, b'got-sigterm\\n')\n"
+        "    os._exit(42)\n"
         "signal.signal(signal.SIGTERM, on_term)\n"
-        "sys.stdout.write('ready\\n')\n"
-        "sys.stdout.flush()\n"
+        "os.write(1, b'ready\\n')\n"
         "time.sleep(30)\n"
     )
     proc = await asyncio.create_subprocess_exec(

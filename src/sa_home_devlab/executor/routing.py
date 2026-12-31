@@ -40,7 +40,12 @@ def parse_context(raw: Any) -> int:
         return 0
 
 
-def _exhausted(used: dict[str, Any]) -> bool:
+def _exhausted(used: dict[str, Any] | None, kind: str) -> bool:
+    if kind == protocol.MODEL_KIND_EXTERNAL:
+        return not isinstance(used, dict) or used.get(protocol.LIMIT_QUOTA_OK) is not True
+    if not isinstance(used, dict):
+        return False
+
     def zero(key: str) -> bool:
         value = used.get(key)
         return isinstance(value, int) and not isinstance(value, bool) and value == 0
@@ -70,17 +75,18 @@ class CatalogEntry:
     def from_hub(cls, data: dict[str, Any]) -> CatalogEntry:
         limits = data.get(protocol.FIELD_LIMITS)
         used = limits.get(data[protocol.MODEL_NAME]) if isinstance(limits, dict) else None
+        kind = data.get(protocol.MODEL_KIND) or protocol.MODEL_KIND_OPENAI
         return cls(
             name=data[protocol.MODEL_NAME],
             gateway=data.get(protocol.MODEL_GATEWAY, ""),
             url=data.get(protocol.MODEL_URL) or "",
-            kind=data.get(protocol.MODEL_KIND) or protocol.MODEL_KIND_OPENAI,
+            kind=kind,
             free=bool(data.get(protocol.MODEL_FREE)),
             price_in=float(data.get(protocol.MODEL_PRICE_IN) or 0),
             price_out=float(data.get(protocol.MODEL_PRICE_OUT) or 0),
             remote=bool(data.get(protocol.MODEL_REMOTE, True)),
             context=parse_context(data.get(protocol.MODEL_CONTEXT)),
-            exhausted=isinstance(used, dict) and _exhausted(used),
+            exhausted=_exhausted(used if isinstance(used, dict) else None, kind),
             prompt_set=data.get(protocol.MODEL_PROMPT_SET) or protocol.DEFAULT_PROMPT_SET,
             family=data.get(protocol.MODEL_FAMILY) or "",
             include_setting=bool(data.get(protocol.MODEL_INCLUDE_SETTING, False)),
@@ -168,7 +174,11 @@ class ModelCatalog:
         return sorted({entry.name for entry in filtered})
 
     async def entries(self, model: str, fresh: bool = False) -> list[CatalogEntry]:
-        return [e for e in await self._all(fresh) if e.name == model and e.url]
+        return [
+            e
+            for e in await self._all(fresh)
+            if e.name == model and (e.url or e.kind == protocol.MODEL_KIND_EXTERNAL)
+        ]
 
 
 def price_reply(entry: CatalogEntry, reply: ModelReply) -> ModelReply:

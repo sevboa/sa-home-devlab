@@ -42,6 +42,7 @@ from sa_home_devlab.executor.agent_state import (
     SpendBook,
 )
 from sa_home_devlab.executor.busy import BusyTracker
+from sa_home_devlab.executor.external_runtime import ExternalRuntime
 from sa_home_devlab.executor.hub import ExecutorHub, HubRequestError
 from sa_home_devlab.executor.routing import MODELS_ANY, Catalog, resolve_passport
 from sa_home_devlab.executor.spec import SPEC_FILE, load_project_spec
@@ -75,6 +76,7 @@ class AgentSettings(WorkerSettings):
     steps_upload_interval_s: float = STEPS_UPLOAD_INTERVAL_S
     slots: SlotRegistry = field(default_factory=SlotRegistry)
     models_kind: str = MODELS_ANY
+    external_runtime: ExternalRuntime | None = None
 
 
 class AgentWorker(WorkerLoops):
@@ -378,68 +380,105 @@ class AgentWorker(WorkerLoops):
         limits = job_setup.limits_for(self._settings.limits, spend, entries, profile)
         spend.set_context_limit(limits.context_tokens)
         spend.set_segment(0, limits.max_steps, limits.max_tokens)
-        chat = self._models(
-            job.model,
-            job.id,
-            spec.chat_style,
-            reminder_text,
+        guard = FinishGuard(
+            sandbox,
+            spec,
+            self._settings.slots.heavy,
             lambda active: self._spend_book.set_phase(
-                job.id, protocol.PHASE_MODEL_WAIT if active else None
+                job.id, protocol.PHASE_FINISH_TESTS if active else None
             ),
-            spec.prompt_set,
-            spec.use_prompt_style,
+            task=job.task,
         )
-        if spec.code_mode:
-            chat = AdapterChat(chat, adapter)
-        loop = AgentLoop(
-            MeteredChat(chat, spend),
-            ToolBox(
-                sandbox,
-                spec,
-                read_max_lines(limits.context_tokens),
-                self._notes_of(job.id),
-                limits.context_tokens,
-            ),
-            FinishGuard(
-                sandbox,
-                spec,
-                self._settings.slots.heavy,
-                lambda active: self._spend_book.set_phase(
-                    job.id, protocol.PHASE_FINISH_TESTS if active else None
-                ),
-                task=job.task,
-            ),
-            limits,
-            on_change=repo.on_change,
-            on_step=lambda title: self._step_done(run, title),
-            spend=spend.total_cost,
-            tokens=spend.segment_tokens,
-            trace=self._link.steps_trace(run.root).record,
-            overflow_hint=job_setup.rules_hint(rules),
-            on_fold=spend.note_fold,
-            on_segment=spend.set_segment,
-            park=lambda: self._settings.park.active,
-        )
-        system = build_system(
-            rules,
-            spec.allowed_commands,
-            code_mode=spec.code_mode,
-            lang=spec.prompt_lang,
-            style=spec.chat_style,
-            intro=intro_text,
-            prompt_set=spec.prompt_set,
-            include_setting=spec.include_setting,
-            use_prompt_style=spec.use_prompt_style,
-            call_format=adapter.format_hint(spec.prompt_lang) if spec.code_mode else "",
-        )
-        if role_text is not None:
-            system = system + "\n\n" + role_text
         resources = resources_text(spec.resources, spec.prompt_lang)
-        if resources:
-            system = system + "\n\n" + resources
         dialog = self._answered_dialog(run)
+        is_external = any(e.kind == protocol.MODEL_KIND_EXTERNAL for e in checked_entries)
         uploads = asyncio.create_task(self._upload_steps_while_running(job.id, run.root))
         try:
+            if is_external:
+                runtime = self._settings.external_runtime
+                if runtime is None:
+                    raise job_setup.ModelUnavailable(
+                        f"внешняя модель {job.model!r}: не настроен ExternalRuntime"
+                    )
+                task_text = (
+                    ""
+                    if dialog is not None
+                    else build_task(
+                        job.task,
+                        await sandbox.changed_paths(),
+                        await repo.milestones(),
+                        job.params.get(protocol.PARAM_REMARKS, ""),
+                        review_diff=review_diff,
+                        task_code="",
+                    )
+                )
+                return await runtime.run_external_job(
+                    job=job,
+                    profile_name=profile_name,
+                    spec=spec,
+                    sandbox=sandbox,
+                    guard=guard,
+                    limits=limits,
+                    spend=spend,
+                    rules=rules,
+                    role_text=role_text,
+                    resources=resources,
+                    task_text=task_text,
+                    dialog=dialog,
+                    on_change=repo.on_change,
+                    trace=self._link.steps_trace(run.root).record,
+                    park=lambda: self._settings.park.active,
+                )
+            chat = self._models(
+                job.model,
+                job.id,
+                spec.chat_style,
+                reminder_text,
+                lambda active: self._spend_book.set_phase(
+                    job.id, protocol.PHASE_MODEL_WAIT if active else None
+                ),
+                spec.prompt_set,
+                spec.use_prompt_style,
+            )
+            if spec.code_mode:
+                chat = AdapterChat(chat, adapter)
+            loop = AgentLoop(
+                MeteredChat(chat, spend),
+                ToolBox(
+                    sandbox,
+                    spec,
+                    read_max_lines(limits.context_tokens),
+                    self._notes_of(job.id),
+                    limits.context_tokens,
+                ),
+                guard,
+                limits,
+                on_change=repo.on_change,
+                on_step=lambda title: self._step_done(run, title),
+                spend=spend.total_cost,
+                tokens=spend.segment_tokens,
+                trace=self._link.steps_trace(run.root).record,
+                overflow_hint=job_setup.rules_hint(rules),
+                on_fold=spend.note_fold,
+                on_segment=spend.set_segment,
+                park=lambda: self._settings.park.active,
+            )
+            system = build_system(
+                rules,
+                spec.allowed_commands,
+                code_mode=spec.code_mode,
+                lang=spec.prompt_lang,
+                style=spec.chat_style,
+                intro=intro_text,
+                prompt_set=spec.prompt_set,
+                include_setting=spec.include_setting,
+                use_prompt_style=spec.use_prompt_style,
+                call_format=adapter.format_hint(spec.prompt_lang) if spec.code_mode else "",
+            )
+            if role_text is not None:
+                system = system + "\n\n" + role_text
+            if resources:
+                system = system + "\n\n" + resources
             if dialog is not None:
                 return await loop.run(system, job.task, resume=dialog)
             task = build_task(

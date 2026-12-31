@@ -56,6 +56,9 @@ class AgentResult:
     tokens_in: int = 0
     tokens_out: int = 0
     cache_read_tokens: int = 0
+    thinking_tokens: int = 0
+    turns: int = 0
+    duration_s: float = 0.0
     dialog: Dialog | None = None
     crane: Crane | None = None
 
@@ -77,6 +80,7 @@ class Segment:
     tokens_in: int = 0
     tokens_out: int = 0
     cache_read_tokens: int = 0
+    thinking_tokens: int = 0
     asked: tuple[str, str | None] | None = None
     calls: list[dict[str, Any]] = field(default_factory=list)
     skipped: int = 0

@@ -16,6 +16,7 @@ DEFAULT_MAX_HEADER_BYTES = 8192
 DEFAULT_HEADER_TIMEOUT_S = 10.0
 DEFAULT_CONNECT_TIMEOUT_S = 10.0
 DEFAULT_MAX_CONNECTIONS = 64
+PROXY_DIR_MODE = 0o711
 CHUNK_BYTES = 65536
 CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 
@@ -52,7 +53,7 @@ def is_global_ip(ip_text: str) -> bool:
 async def default_resolver(host: str, port: int) -> list[str]:
     loop = asyncio.get_running_loop()
     infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    return [str(info[4][0]) for info in infos if info[4]]
+    return [str(info[4][0]) for info in infos if isinstance(info[4], tuple)]
 
 
 async def _read_header(
@@ -141,6 +142,7 @@ class ExternalConnectProxy:
         connect_timeout_s: float = DEFAULT_CONNECT_TIMEOUT_S,
         max_connections: int = DEFAULT_MAX_CONNECTIONS,
         socket_mode: int = 0o666,
+        dir_mode: int = PROXY_DIR_MODE,
     ) -> None:
         self._socket_path = Path(socket_path)
         self._allow_hosts = frozenset(
@@ -152,6 +154,7 @@ class ExternalConnectProxy:
         self._connect_timeout_s = connect_timeout_s
         self._max_connections = max_connections
         self._socket_mode = socket_mode
+        self._dir_mode = dir_mode
         self._server: asyncio.Server | None = None
         self._active_connections = 0
         self._tasks: set[asyncio.Task[None]] = set()
@@ -164,6 +167,7 @@ class ExternalConnectProxy:
         if self._server is not None:
             return
         self._socket_path.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(self._socket_path.parent, self._dir_mode)
         self._socket_path.unlink(missing_ok=True)
         self._server = await asyncio.start_unix_server(
             self._on_client,

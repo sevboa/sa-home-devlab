@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from sa_home_devlab.config import Settings
 
 from sa_home_devlab import protocol
+from sa_home_devlab.config import proxy_dir_of
 
 PODMAN_PACKAGES = ("podman", "uidmap", "passt")
 DEVLAB_WRAPPER_PATH = Path("/usr/local/libexec/sa-home-devlab")
@@ -45,8 +46,7 @@ def devlab_home(settings: Settings) -> str:
 
 
 def devlab_proxy_dir(settings: Settings) -> str:
-    work_dir = settings.devlab.work_dir or f"{settings.devlab.root}/executor"
-    return f"{work_dir}/proxy"
+    return str(proxy_dir_of(settings.devlab))
 
 
 def _podman_check() -> bool:
@@ -393,7 +393,7 @@ cli-run)
     id="$1"; login="$2"; tag="$3"; cpus="$4"; memory="$5"; shift 5
     [ $# -gt 0 ] || fail "нет аргументов"
     cli_home "$login"
-    cli_podman -i "devcli-$id" "$login" "$memory" 4096 "" "$cpus" "$id" "$tag" "$@"
+    cli_podman -i "devcli-$id" "$login" "$memory" 4096 1 "$cpus" "$id" "$tag" "$@"
     ;;
 cli-query)
     name "${{1:-}}"; name "${{2:-}}"

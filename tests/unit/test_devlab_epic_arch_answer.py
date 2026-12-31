@@ -10,6 +10,7 @@ from sa_home_devlab.hub.store import HubStore
 CLIENT = "claude"
 EXECUTOR = "worker-node"
 MODEL = "test-model"
+EXTERNAL = "external-login"
 PROJECT = "demo"
 BASE = "base/start"
 NOTE = "правь ветку аккуратно"
@@ -37,8 +38,8 @@ def plan(count=2):
 
 
 @pytest.fixture
-async def store(tmp_path):
-    hub_store = HubStore(tmp_path)
+async def store(request, tmp_path):
+    hub_store = HubStore(tmp_path, architect_model=getattr(request, "param", ""))
     await hub_store.open()
     await init_bare(hub_store.git_root, PROJECT)
     await hub_store.queue.projects.add(PROJECT)
@@ -181,6 +182,18 @@ async def test_question_event_goes_to_architect_with_note(store):
     view = await store.epics.view(CLIENT, view["id"])
     assert [t["job_id"] for t in view["tasks"]] == [job.id, None]
     assert view["current"] == 0
+
+
+@pytest.mark.parametrize("store", [EXTERNAL], indirect=True)
+@pytest.mark.parametrize("live_model", [EXTERNAL, MODEL])
+async def test_architect_model_setting_falls_back_to_task_model(store, live_model):
+    await submit(store, notes=NOTE)
+    job = await claim(store)
+    await ask_question(store, job.id, QUESTION)
+    (arch,) = await architect_jobs(store)
+    assert (arch.model, arch.params[S.PARAM_FALLBACK]) == (EXTERNAL, MODEL)
+    claimed = await store.queue.dispatch.claim(EXECUTOR, [live_model], live_models={live_model})
+    assert (claimed.id, claimed.model) == (arch.id, live_model)
 
 
 async def test_architect_answer_resumes_question_job(store):

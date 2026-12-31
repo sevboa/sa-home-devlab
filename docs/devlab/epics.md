@@ -106,7 +106,7 @@ flowchart TD
 
 Условие запуска (`_can_spawn_architect`): `architect = True`, непустое `epic.notes`, `task.architect_answers < EPIC_MAX_ARCHITECT_ANSWERS` (`2`) и нет уже активного задания архитектора (`task.architect_job_id is None`).
 
-Хаб ставит задание с профилем `architect-answer` (`_architect_job`) на ветку `wip/<job_id>` (если существует, иначе `epic/<id>`) на том же исполнителе, передавая:
+Хаб ставит задание с профилем `architect-answer` (`_architect_job`) на ветку `wip/<job_id>` (если существует, иначе `epic/<id>`) на том же исполнителе. Модель берётся из настройки `devlab_hub.architect_model` (если задана, с `fallback = task.model`, чтобы при недоступности или `quota_ok = false` внешней модели задание не зависало), иначе используется `task.model`. В задание передаются:
 - причину эскалации, `epic.notes`, список заголовков плана, текст текущей задачи и хвост журнала `steps.jsonl` (до 10 последних шагов / 80 строк / 3000 символов);
 - блокировку всех тестовых файлов эпика (`epic_test_files`).
 

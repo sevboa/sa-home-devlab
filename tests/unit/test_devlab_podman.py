@@ -411,7 +411,7 @@ def test_cli_containerfile_contains_relay_entrypoint_and_home():
     from sa_home_devlab.executor import image as images
 
     text = images.cli_containerfile()
-    assert f"FROM {IMAGE}\n" in text
+    assert "FROM docker.io/library/python:3.13.5-slim\n" in text
     assert 'ENV HOME="/home/agent"\n' in text
     assert 'COPY ["agy", "/usr/local/bin/agy"]\n' in text
     assert 'COPY ["external_relay.py", "/usr/local/bin/external_relay.py"]\n' in text

@@ -272,10 +272,13 @@ async def insert_epic_task(
 
 
 class HubEpics:
-    def __init__(self, db: Database, queue: HubQueue, git_root: Path) -> None:
+    def __init__(
+        self, db: Database, queue: HubQueue, git_root: Path, *, architect_model: str = ""
+    ) -> None:
         self._db = db
         self._queue = queue
         self._git_root = git_root
+        self._architect_model = architect_model.strip()
         self._lock = asyncio.Lock()
         queue.events.observers.append(self.sync)
 
@@ -773,17 +776,20 @@ class HubEpics:
             if await repos.ref_exists(self._git_root, epic.project, wip_ref)
             else epic.branch
         )
+        model = self._architect_model or task.model
+        fallback = task.model if self._architect_model and self._architect_model != task.model else ""
         async with self._db.transaction() as conn:
             arch = await insert_agent_job(
                 conn,
                 epic.client,
                 epic.project,
-                task.model,
+                model,
                 architect_task_text(epic, task, tasks, job, reason, tail),
                 base,
                 epic.priority,
                 protocol.PROFILE_ARCHITECT_ANSWER,
                 protocol.PURPOSE_DEV,
+                fallback=fallback,
                 executor=job.executor,
                 extra_params={
                     protocol.PARAM_EPIC: epic.id,

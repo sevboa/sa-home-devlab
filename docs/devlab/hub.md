@@ -149,6 +149,7 @@
 
 - `devlab_hub.tools_lang` (`"en"` по умолчанию или `"ru"`) выбирает каталог `hub/resources/tools.<lang>.toml` (`hub/tool_texts.py:ToolTexts`) для `instructions`, схем, описаний параметров, ресурсов и текстов `HubError` (`Phrase`/`Phrases`). `str(HubError)` всегда рендерится по-русски для логов и Telegram.
 - `devlab_hub.all_jobs_clients` перечисляет клиентов, которые через MCP видят задания всех клиентов (`ctx.job_owner() == None`) и могут фильтровать `devlab_list` по параметру `client`.
+- `devlab_hub.architect_model` (по умолчанию пусто) задаёт модель для заданий `architect-answer` в эпиках; если указана отличная от `task.model` модель (в том числе внешняя `kind = "external"`), хаб автоматически ставит `fallback = task.model`.
 - Заголовок `X-Devlab-Session` сохраняется в `params.session` для заданий `devlab_submit` и `devlab_ask` (используется для фильтрации в `sa_home_devlab.channel`).
 - `devlab_inbox` по умолчанию возвращает только непрочитанные события из `INBOX_KINDS` (включая `limit_warning`, без `started`, `step_done` и `tail` тестов, со строками до 1500 символов и до 10 `failures`) и сразу помечает их прочитанными (`mark_read`).
 - Проверка строки `Проверка:` / `Check:` (`hub/task_parts.py:check_files_of`) понимает и английскую метку, отсекает поясняющий текст после списка `.py`-файлов, а поиск существующих тестов (`repos.tests_listing` через `hub/tests_layout.py:in_tests_dir`) видит тесты и в каталогах плагинов (`plugins/*/tests/`), исключая `ref/`.

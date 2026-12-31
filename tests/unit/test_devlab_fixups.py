@@ -300,6 +300,7 @@ def test_wrapper_cli_run_passes_exact_podman_args_with_json_and_spaces(tmp_path:
             "devcli-job-1",
             "--network",
             "none",
+            "--replace",
             "--cpus",
             "2.5",
             "--memory",

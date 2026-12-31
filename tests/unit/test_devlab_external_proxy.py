@@ -168,3 +168,14 @@ async def test_proxy_rejects_disallowed_requests_and_logs_without_headers(
     assert response.startswith(b"HTTP/1.1 " + expected_status)
     assert log_fragment in caplog.text
     assert "top-secret" not in caplog.text
+
+
+async def test_proxy_sets_dir_mode_0o711_without_changing_work_dir(tmp_path: Path) -> None:
+    work_dir = tmp_path / "exec"
+    work_dir.mkdir(mode=0o700)
+    work_dir.chmod(0o700)
+    sock = work_dir / "proxy" / "external.sock"
+
+    async with ExternalConnectProxy(sock, ["example.com"]):
+        assert sock.parent.stat().st_mode & 0o777 == 0o711
+        assert work_dir.stat().st_mode & 0o777 == 0o700

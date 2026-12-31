@@ -213,7 +213,8 @@ async def check_model(
         raise ModelUnavailable(MODEL_MISSING_REASON.format(model=job.model))
     if not project.agent.allow_remote_models and any(e.remote for e in entries):
         raise ModelUnavailable(REMOTE_FORBIDDEN_REASON.format(model=job.model))
-    if not code_mode:
+    is_external = any(e.kind == protocol.MODEL_KIND_EXTERNAL for e in entries)
+    if not code_mode and not is_external:
         check_prompt_set(job.model, resolve_passport(entries))
     return entries
 
