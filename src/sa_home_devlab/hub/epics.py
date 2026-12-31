@@ -911,11 +911,26 @@ class HubEpics:
         if epic.status != protocol.EPIC_RUNNING or epic.question:
             await self._set_epic(epic.id, protocol.EPIC_RUNNING)
 
+    async def _red_tests_after_test_fix(
+        self, epic: Epic, task: EpicTask, tasks: Sequence[EpicTask], job: Job
+    ) -> list[str]:
+        returned = tasks[_tester_idx(task, tasks)]
+        corrected = await repos.changed_files(self._git_root, epic.project, returned.commit)
+        former = job.params.get(protocol.PARAM_EPIC_RED_TESTS) or []
+        untouched = [test for test in former if test.split("::", 1)[0] not in corrected]
+        return list(dict.fromkeys(untouched + await self._red_tests_before(task, tasks)))
+
     async def _resume_after_test_fix(
-        self, task: EpicTask, tasks: Sequence[EpicTask], job: Job
+        self, epic: Epic, task: EpicTask, tasks: Sequence[EpicTask], job: Job
     ) -> None:
-        red = red_tests_note(await self._red_tests_before(task, tasks))
-        text = RESUME_AFTER_TEST_FIX + (RED_TESTS_REPLACED + red if red else "")
+        red = await self._red_tests_after_test_fix(epic, task, tasks, job)
+        params = {**job.params, protocol.PARAM_EPIC_RED_TESTS: red}
+        async with self._db.transaction() as conn:
+            await conn.execute(
+                "UPDATE jobs SET params = ? WHERE id = ?",
+                (json.dumps(params, ensure_ascii=False), job.id),
+            )
+        text = RESUME_AFTER_TEST_FIX + (RED_TESTS_REPLACED + red_tests_note(red) if red else "")
         await self._queue.post_from_client(
             job.client,
             job.id,
@@ -1169,7 +1184,7 @@ class HubEpics:
             case StopLiveArchitect(client=client, architect_job_id=arch_id):
                 await self._stop_live_job(client, arch_id)
             case ResumeAfterTestFix():
-                await self._resume_after_test_fix(task, tasks, job)
+                await self._resume_after_test_fix(epic, task, tasks, job)
             case AutoResumeFailed(text=text):
                 await self._queue.post_from_client(
                     job.client,

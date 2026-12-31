@@ -273,6 +273,14 @@ async def diff(git_root: Path, project: str, base: str, ref: str, paths: list[st
     return stat, patch
 
 
+async def changed_files(git_root: Path, project: str, commit: str) -> list[str]:
+    out = await _out(
+        [*_git_dir(git_root, project), "diff", "--name-only", f"{commit}^1", commit],
+        "diff",
+    )
+    return out.splitlines()
+
+
 async def fetch_upstream(git_root: Path, project: str, url: str, ref: str) -> str:
     await _out(
         [*_git_dir(git_root, project), "fetch", "--no-tags", "--quiet", url, ref],
