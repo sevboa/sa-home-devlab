@@ -522,8 +522,8 @@ class HubEpics:
     async def _stop_current(self, epic: Epic) -> None:
         tasks = await self._tasks(epic.id)
         current = next((t for t in tasks if t.outcome != OUTCOME_DONE), None)
-        job_id = current.job_id if current else epic.final_job_id
-        if job_id is not None:
+        job_ids = (current.job_id, current.architect_job_id) if current else (epic.final_job_id,)
+        for job_id in filter(None, job_ids):
             await self._stop_live_job(epic.client, job_id)
 
     async def sync(self, job_id: str) -> None:

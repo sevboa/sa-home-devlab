@@ -278,6 +278,16 @@ async def test_architect_answer_after_stop_waits_for_owner(store):
     assert waiting[0].payload[S.PARAM_EPIC] == view["id"]
 
 
+async def test_epic_stop_also_stops_its_live_architect(store):
+    view = await submit(store, notes=NOTE)
+    job = await claim(store)
+    await store.queue.post_from_client(CLIENT, job.id, S.MSG_STOP, {})
+    architect = await claim(store)
+    await store.epics.stop(view["id"])
+    assert (await store.queue.lookup.get_job(architect.id)).status == S.STATUS_STOPPED
+    assert (await store.epics.view(CLIENT, view["id"]))["status"] == S.EPIC_STOPPED
+
+
 async def test_stop_after_architect_limit_waits_for_owner(store):
     view = await submit(store, notes=NOTE)
     job = await claim(store)
