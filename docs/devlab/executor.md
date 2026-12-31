@@ -73,7 +73,7 @@
    - Если у задания задан `compare_ref`, `prepare_review_diff` записывает унифицированный дифф `compare_ref...<base>` в `plans/review/<job_id>.diff` одновременно в `work` и `base`, добавляет путь в `info/exclude` (чтобы дифф не попал в коммит) и в `free_reads`.
    - Вычисляет контекстное окно (`window_tokens`: 90 % контекста модели из каталога, для локальных моделей ограничено сверху `agent_context_tokens`) и лимиты (`limits_for`, умножая `max_cost_usd` и `max_tokens` на `1 + spend.extensions`).
 2. **Выполнение и живой статус:**
-   - Запускает `AgentLoop` (передавая `on_segment = spend.set_segment`) и фоновую выгрузку `steps.jsonl` каждые 60 с.
+   - Запускает `AgentLoop` (передавая `on_segment = spend.set_segment`) и фоновую выгрузку `steps.jsonl` каждые 60 с. Журнал прошлого круга хаб сохраняет рядом как `steps.<номер>.jsonl` (`joblogs.save`).
    - Общий цикл `beat_forever` каждые `heartbeat_interval_s` (30 с) отправляет на хаб активные `jobs`, счётчик ответов модели `progress` и словарь `live` (`model_steps`, `tokens`, `segment_tokens`, `segment_steps`, `max_steps`, `max_tokens`, `reasoning_tokens`, `context_tokens`, `context_limit`, `folds`, `phase`).
 3. **Завершение и парковка (`JobFinisher`):**
    - `FINISHED` — удаляет заметки, сквошит `wip/<id>` в `agent/<id>` (`repo.finish`), удаляет `wip/<id>`, шлёт `MSG_DONE`.

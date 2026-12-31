@@ -9,6 +9,7 @@ from sa_home_devlab import protocol
 from sa_home_devlab.hub.errors import HubError
 
 PARTIAL_SUFFIX = ".part"
+ROUND_START = b'"event": "start"'
 
 
 class LogTooLarge(HubError):
@@ -23,6 +24,22 @@ def check_name(name: str) -> str:
     if name not in protocol.LOG_FILES:
         raise HubError("log_file_invalid", known=", ".join(protocol.LOG_FILES))
     return name
+
+
+def _first_line(path: Path) -> bytes:
+    with path.open("rb") as handle:
+        return handle.readline()
+
+
+def _starts_another_round(current: Path, uploaded: Path) -> bool:
+    # WHY: a journal cut to its tail no longer begins with the start event, it is the same round
+    started = _first_line(uploaded)
+    return ROUND_START in started and started != _first_line(current)
+
+
+def _keep_finished_round(current: Path) -> None:
+    finished = len(list(current.parent.glob(f"{current.stem}.*{current.suffix}")))
+    current.rename(current.with_name(f"{current.stem}.{finished + 1}{current.suffix}"))
 
 
 async def save(
@@ -45,6 +62,12 @@ async def save(
                 if size > limit:
                     raise LogTooLarge("log_too_large", limit=limit)
                 out.write(chunk)
+        if (
+            name == protocol.LOG_FILE_STEPS
+            and target.is_file()
+            and _starts_another_round(target, partial)
+        ):
+            _keep_finished_round(target)
         os.replace(partial, target)
     finally:
         partial.unlink(missing_ok=True)
