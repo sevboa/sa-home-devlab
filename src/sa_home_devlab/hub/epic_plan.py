@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
@@ -12,6 +13,15 @@ from sa_home_devlab.hub.tests_layout import in_tests_dir
 from sa_home_devlab.hub.tool_texts import Phrase
 
 TEST_FILE_PATTERN = "test_*.py"
+SECTION_HEADING = re.compile(r"^## ", re.MULTILINE)
+RETURNED_TEST_GOAL = "## Цель\nИсправь тест по замечанию. Замечание:\n{remark}\n\n"
+RETURNED_TEST_BOUNDS = (
+    "## Границы\n**Менять можно только:** {allowed}. Меняй только то, о чём замечание.\n\n"
+)
+RETURNED_TEST_CONTEXT = (
+    "## Прежняя задача\n"
+    "Уже выполнена, её правки лежат в ветке. Не делай её заново, она здесь для справки.\n\n"
+)
 
 
 @dataclass(frozen=True)
@@ -87,17 +97,22 @@ def tester_locked_files(tasks: Sequence[Planned], index: int) -> list[str]:
     return [path for path in dict.fromkeys(earlier) if path not in own]
 
 
-def open_returned_test(
-    task_text: str, paths: Sequence[str], remark: str
-) -> tuple[str, list[str]]:
+def _paths_with_returned_test(paths: Sequence[str], remark: str) -> list[str]:
     returned = remark.splitlines()[0].strip()
     is_test_file = fnmatchcase(PurePosixPath(returned).name, TEST_FILE_PATTERN)
-    if not is_test_file or returned in paths:
-        return task_text, list(paths)
-    opened = protocol.ALLOWED_PATHS_MARK.sub(
-        lambda mark: f"{mark.group(0)} `{returned}`,", task_text, count=1
-    )
-    return opened, [*paths, returned]
+    return [*paths, returned] if is_test_file and returned not in paths else list(paths)
+
+
+def returned_test_task(
+    task_text: str, paths: Sequence[str], remark: str
+) -> tuple[str, list[str]]:
+    opened = _paths_with_returned_test(paths, remark)
+    allowed = ", ".join(f"`{path}`" for path in opened)
+    bounds = RETURNED_TEST_BOUNDS.format(allowed=allowed) if opened else ""
+    _, returned_before, first_task = task_text.partition(RETURNED_TEST_CONTEXT)
+    done_task = first_task if returned_before else SECTION_HEADING.sub("### ", task_text)
+    goal = RETURNED_TEST_GOAL.format(remark=remark.strip())
+    return goal + bounds + RETURNED_TEST_CONTEXT + done_task, opened
 
 
 def parse_red_tests(summary: str) -> list[str]:
