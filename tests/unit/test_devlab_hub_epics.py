@@ -501,6 +501,25 @@ async def test_developer_gets_red_tests_only_of_testers_it_depends_on(store):
     assert "test_m0.py" not in developer.task
 
 
+async def test_developer_is_not_asked_to_pass_red_tests_of_a_later_developer(store):
+    tasks = plan(4)
+    tasks[0]["profile"] = S.PROFILE_TESTER
+    tasks[1]["profile"] = S.PROFILE_TESTER
+    tasks[1]["depends_on"] = []
+    tasks[2]["depends_on"] = [0]
+    tasks[3]["depends_on"] = [1, 2]
+    await submit(store, tasks)
+    for test in ("tests/unit/test_m0.py::test_a", "tests/unit/test_m1.py::test_b"):
+        tester = await claim(store)
+        await finish_tester(store, tester.id, [test])
+    first_developer = await claim(store)
+    assert first_developer.params[S.PARAM_EPIC_RED_TESTS] == ["tests/unit/test_m0.py::test_a"]
+    assert "test_m1.py::test_b" not in first_developer.task
+    await executor_finishes(store, first_developer.id, name="f2.txt")
+    second_developer = await claim(store)
+    assert "tests/unit/test_m1.py::test_b" in second_developer.params[S.PARAM_EPIC_RED_TESTS]
+
+
 async def test_delete_stops_live_job_and_removes_epic_and_branch(store):
     from sa_home_devlab.hub import mcp_core, mcp_epics, repos
 

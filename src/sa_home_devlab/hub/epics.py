@@ -692,8 +692,12 @@ class HubEpics:
                 if test in current_set or not any(f in test for f in tester_files)
             ]
 
-            all_red = list(dict.fromkeys(filtered_stored + current_red + red))
-            red = all_red
+            skipped_files = set(later_test_files(tasks, task.idx))
+            red = [
+                test
+                for test in dict.fromkeys(filtered_stored + current_red + red)
+                if test.split("::", 1)[0] not in skipped_files
+            ]
         plan_tasks = [
             PlanTask(t.title, t.task, t.model, t.profile, tuple(t.paths), tuple(t.depends_on)) for t in tasks
         ]
