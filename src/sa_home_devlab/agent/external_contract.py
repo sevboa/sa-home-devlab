@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 QUESTION_MARKER = "DEVLAB_QUESTION:"
+DELETE_MARKER = "DEVLAB_DELETE:"
 ASK_QUESTION_TOOL = "ask_question"
+DeleteFile = Callable[[str], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -25,6 +27,7 @@ class ExternalEvent:
     tool_info: dict[str, Any] = field(default_factory=dict)
     mutating: bool = False
     input_tokens: int = 0
+    cache_read_tokens: int = 0
     output_tokens: int = 0
     thinking_tokens: int = 0
     cumulative_usage: bool = False
@@ -65,3 +68,14 @@ def extract_marker_question(text: str) -> str | None:
             parts = [part for part in (first, tail) if part]
             return "\n".join(parts) if parts else QUESTION_MARKER
     return None
+
+
+def extract_delete_paths(text: str) -> list[str]:
+    paths: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(DELETE_MARKER):
+            target = stripped[len(DELETE_MARKER) :].strip()
+            if target:
+                paths.append(target)
+    return paths

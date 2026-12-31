@@ -26,6 +26,8 @@
 | `spec.py` | Парсер `ProjectSpec` (`TestSection`, `AgentSection`, `HygieneSection`, `ResourceSpec`), загрузка из `specs_dir/<project>.toml` или `.devlab.toml` |
 | `hub.py` | HTTP-клиент `ExecutorHub` (наследник `HubHttp`), возвращающий `Job` и `Message` из `src/sa_home_devlab/wire.py`, исключение `HubRequestError` |
 | `routing.py` | `CatalogEntry`, `ModelPassport` (включая `family`), `resolve_passport`, `ModelCatalog` (TTL 15 с), `SilenceWatch`, `FailoverChat`, `GatewayModels`, `price_reply` |
+| `external_quota.py` | `ExternalQuotaMonitor`, `JobQuotaTracker`, `QuotaStatus`, `parse_usage_buckets` — опрос `usage --json`, пороги остатков, суточный/задачный расход в % недели, `quota_unlocked` и поля лимитов heartbeat |
+| `external_ledger.py` | `ExternalLedger`, `DailyQuotaRecord`, `JobUsageRecord` — SQLite-журнал `external_ledger.sqlite` на `sa_home_node.db.Database` с таблицами `daily_quota` и `job_usage` |
 | `silence_relay.py` | `SilenceRelay` — передача статуса тишины GPU и `local_demand` на опциональный внешний HTTP-переключатель (`switch_url`) |
 | `state_io.py` | Атомарное чтение/запись Pydantic-моделей (`load_model`, `save_model` поверх `atomic_write_text`) |
 | `sweep.py` | `sweep_orphans` — очистка осиротевших каталогов в `jobs/` и `agent/` и синхронная уборка контейнеров через `wrapper.sweep` |
@@ -40,7 +42,8 @@
 `run_executor` запускает **два** экземпляра `TestWorker` — тестовый (`kinds=(JOB_KIND_TEST,)` в `<work_dir>`) и выделенный воркер вопросов (`kinds=(JOB_KIND_ASK,)` в `<work_dir>/ask`, чтобы задания `ask` и советчик постановки не ждали завершения долгих прогонов тестов) — и от `1` до `4` воркеров `AgentWorker`. Все воркеры участвуют в общем цикле `beat_forever`.
 
 - Специализация слотов задаётся списком `devlab.agent_slot_models` (значения `"any"`, `"local"`, `"remote"`, `"external"`). Если список пуст, создаётся `devlab.agent_slots` слотов типа `"any"`.
-- Общие параметры и профили внешних моделей задаются секциями `[devlab.external_defaults]` (`quota_poll_s`, `quota_min_5h`, `quota_min_weekly`, `max_daily_weekly_pct`, `max_job_weekly_pct`, `proxy_allow_hosts` без `*`) и `[devlab.external.<имя>]` (`driver`, `enabled`, `home_dir`, `image`, `default_model`, `profiles`).
+- Общие параметры и профили внешних моделей задаются секциями `[devlab.external_defaults]` (`quota_poll_s`, `quota_min_5h`, `quota_min_weekly`, `max_daily_weekly_pct`, `max_job_weekly_pct`, `proxy_allow_hosts` без `*`) и `[devlab.external.<имя>]` (`driver`, `enabled`, `home_dir`, `image`, `default_model`, `quota_group`, `profiles`).
+- Учёт квоты и расхода внешних аккаунтов (`external_quota.py`, `external_ledger.py`): `ExternalQuotaMonitor` опрашивает `usage --json` для заданной `quota_group`, переводит доли `0..1` в проценты в одном месте, накапливает падения недельного остатка за местные сутки в `daily_quota` (без вычитания роста и без потери/двойного счёта при перезапуске) и формирует `limits` для heartbeat; `quota_unlocked` из ответа heartbeat снимает только суточный предел, а `JobQuotaTracker.limit_check` останавливает задачу при исчерпании `max_job_weekly_pct`.
 - Слот `0` использует основной `work_dir` (`<root>/executor`), слоты `1..3` — изолированные подкаталоги `<work_dir>/agent-1`, `agent-2`, `agent-3` со своими `agent-state.json` и `agent-outbox.json`.
 - Лимиты контейнера делятся поровну между слотами: CPU = `agent_cpus / N`, память = `split_memory(agent_memory, N)` с порогом не ниже `MIN_SLOT_MEMORY_MB = 2048m`.
 - Все слоты разделяют один экземпляр `SlotRegistry` (`executor/agent_state.py`):

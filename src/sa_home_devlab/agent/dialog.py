@@ -18,6 +18,7 @@ class Dialog(BaseModel):
     external_tokens_in: int = 0
     external_tokens_out: int = 0
     external_thinking_tokens: int = 0
+    external_cache_read_tokens: int = 0
 
     def resumed_messages(self) -> list[dict[str, Any]]:
         if self.parked:

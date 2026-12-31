@@ -9,9 +9,11 @@ from typing import Any
 from sa_home_devlab.agent.dialog import ANSWER_PREFIX, Dialog
 from sa_home_devlab.agent.external_contract import (
     ASK_QUESTION_TOOL,
+    DeleteFile,
     ExternalAgent,
     ExternalEvent,
     ExternalTurnRequest,
+    extract_delete_paths,
     extract_marker_question,
     extract_tool_question,
 )
@@ -28,6 +30,7 @@ from sa_home_devlab.agent.loop_state import (
 )
 from sa_home_devlab.agent.loop_trace import TRACE_TEXT_CHARS, LoopJournal
 from sa_home_devlab.agent.model import ModelReply
+from sa_home_devlab.agent.sandbox import SandboxPathError, safe_relative
 from sa_home_devlab.agent.spend import JobSpend
 from sa_home_devlab.agent.trace import TraceSink
 
@@ -53,6 +56,7 @@ class _SessionState:
     accounted_in: int = 0
     accounted_out: int = 0
     accounted_thinking: int = 0
+    accounted_cache_read: int = 0
 
 
 @dataclass(frozen=True)
@@ -75,6 +79,7 @@ class ExternalAgentLoop:
         clock: Callable[[], float] = time.monotonic,
         park: Callable[[], bool] | None = None,
         limit_check: LimitCheck | None = None,
+        delete_file: DeleteFile | None = None,
         allow_ask_owner: bool = True,
         max_turns: int = DEFAULT_MAX_TURNS,
     ) -> None:
@@ -85,6 +90,7 @@ class ExternalAgentLoop:
         self._clock = clock
         self._park = park
         self._limit_check = limit_check
+        self._delete_file = delete_file
         self._allow_ask_owner = allow_ask_owner
         self._max_turns = max_turns
         self._journal = LoopJournal(trace)
@@ -104,6 +110,7 @@ class ExternalAgentLoop:
             steps=seg.steps,
             tokens_in=seg.tokens_in,
             tokens_out=seg.tokens_out,
+            cache_read_tokens=seg.cache_read_tokens,
             **fields,
         )
 
@@ -116,6 +123,7 @@ class ExternalAgentLoop:
             external_tokens_in=state.accounted_in,
             external_tokens_out=state.accounted_out,
             external_thinking_tokens=state.accounted_thinking,
+            external_cache_read_tokens=state.accounted_cache_read,
         )
 
     def _crane_result(
@@ -155,16 +163,19 @@ class ExternalAgentLoop:
         tokens_in: int,
         tokens_out: int,
         thinking: int,
+        cache_read: int = 0,
         text: str = "",
     ) -> None:
-        if not (tokens_in or tokens_out or thinking):
+        if not (tokens_in or tokens_out or thinking or cache_read):
             return
         seg.tokens_in += tokens_in
         seg.tokens_out += tokens_out
+        seg.cache_read_tokens += cache_read
         state.accounted_in += tokens_in
         state.accounted_out += tokens_out
         state.accounted_thinking += thinking
-        if self._spend is not None:
+        state.accounted_cache_read += cache_read
+        if self._spend is not None and (tokens_in or tokens_out or thinking):
             self._spend.record(
                 ModelReply(
                     content=text,
@@ -182,6 +193,7 @@ class ExternalAgentLoop:
             event.input_tokens,
             event.output_tokens,
             event.thinking_tokens,
+            event.cache_read_tokens,
             event.text,
         )
         if self._spend is not None:
@@ -202,6 +214,7 @@ class ExternalAgentLoop:
             model_s=round(event.duration_s, 2),
             tokens_in=event.input_tokens,
             tokens_out=event.output_tokens,
+            cache_read_tokens=event.cache_read_tokens,
             cost_usd=None,
             window=0,
             folded=False,
@@ -218,11 +231,15 @@ class ExternalAgentLoop:
             delta_in = max(0, event.input_tokens - state.accounted_in)
             delta_out = max(0, event.output_tokens - state.accounted_out)
             delta_thinking = max(0, event.thinking_tokens - state.accounted_thinking)
+            delta_cache_read = max(0, event.cache_read_tokens - state.accounted_cache_read)
         else:
             delta_in = event.input_tokens
             delta_out = event.output_tokens
             delta_thinking = event.thinking_tokens
-        self._add_usage(seg, state, delta_in, delta_out, delta_thinking, event.text)
+            delta_cache_read = event.cache_read_tokens
+        self._add_usage(
+            seg, state, delta_in, delta_out, delta_thinking, delta_cache_read, event.text
+        )
 
     async def _run_single_turn(
         self,
@@ -242,6 +259,7 @@ class ExternalAgentLoop:
                 if event.session_id:
                     state.session_id = event.session_id
                 if event.kind == "error":
+                    self._apply_result_usage(seg, state, event)
                     error_reason = event.text or DEFAULT_ERROR_REASON
                     break
                 if event.kind == "result":
@@ -298,6 +316,33 @@ class ExternalAgentLoop:
             error=error_reason,
         )
 
+    async def _apply_deletes(self, text: str) -> str | None:
+        paths = extract_delete_paths(text)
+        if not paths:
+            return None
+        if self._delete_file is None:
+            return "Удаление файлов недоступно"
+        deleted: list[str] = []
+        try:
+            for raw_path in paths:
+                try:
+                    path = safe_relative(raw_path)
+                except SandboxPathError as exc:
+                    return f"Удаление отклонено: {exc}"
+                if path == ".":
+                    return "Удаление отклонено: нельзя удалить корень рабочей папки"
+                try:
+                    await self._delete_file(path)
+                except FileNotFoundError:
+                    pass
+                except (SandboxPathError, OSError, ValueError) as exc:
+                    return f"Удаление {path} отклонено: {exc}"
+                deleted.append(path)
+        finally:
+            if deleted and self._on_change is not None:
+                await self._on_change(f"delete: {', '.join(deleted)}")
+        return None
+
     async def run(self, prompt: str, resume: Dialog | None = None) -> AgentResult:
         state = _SessionState()
         if resume is not None:
@@ -306,6 +351,7 @@ class ExternalAgentLoop:
             state.accounted_in = resume.external_tokens_in
             state.accounted_out = resume.external_tokens_out
             state.accounted_thinking = resume.external_thinking_tokens
+            state.accounted_cache_read = resume.external_cache_read_tokens
             if resume.parked:
                 next_prompt = RESUME_PARKED_PROMPT
             else:
@@ -348,6 +394,10 @@ class ExternalAgentLoop:
                 )
             if outcome.result is None:
                 return self._result(AgentStatus.MODEL_FAILED, seg, reason=NO_RESULT_REASON)
+            delete_error = await self._apply_deletes(outcome.result.text)
+            if delete_error is not None:
+                next_prompt = delete_error
+                continue
             reply_text, final_summary = await self._finisher.finish(
                 {"summary": outcome.result.text}, seg
             )

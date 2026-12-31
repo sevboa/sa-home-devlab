@@ -55,6 +55,7 @@ class AgentResult:
     steps: int = 0
     tokens_in: int = 0
     tokens_out: int = 0
+    cache_read_tokens: int = 0
     dialog: Dialog | None = None
     crane: Crane | None = None
 
@@ -75,6 +76,7 @@ class Segment:
     best_runs: dict[str, tuple[int, int]] = field(default_factory=dict)
     tokens_in: int = 0
     tokens_out: int = 0
+    cache_read_tokens: int = 0
     asked: tuple[str, str | None] | None = None
     calls: list[dict[str, Any]] = field(default_factory=list)
     skipped: int = 0

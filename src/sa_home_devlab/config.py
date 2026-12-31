@@ -66,6 +66,7 @@ class DevlabExternalConfig(BaseModel):
     home_dir: str = ""
     image: str = ""
     default_model: str = ""
+    quota_group: str = ""
     profiles: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
