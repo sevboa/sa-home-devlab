@@ -70,9 +70,15 @@ def _title_numbers(title: str) -> set[int]:
 
 
 class Finisher:
-    def __init__(self, guard: FinishGuard, tools: ToolBox, on_step: StepListener | None) -> None:
+    def __init__(
+        self,
+        guard: FinishGuard,
+        tools: ToolBox | None = None,
+        on_step: StepListener | None = None,
+    ) -> None:
         self._guard = guard
         self._tools = tools
+        self._code_mode = tools is not None and tools.code_mode
         self._on_step = on_step
         self.task_steps: list[int] = []
         self._closed_steps: set[int] = set()
@@ -105,11 +111,12 @@ class Finisher:
         failures = await self._guard.verify_step()
         if failures:
             seg.red_runs += 1
-            rejected = CODE_STEP_REJECTED if self._tools.code_mode else STEP_REJECTED
+            rejected = CODE_STEP_REJECTED if self._code_mode else STEP_REJECTED
             return rejected + "\n" + "\n".join(failures)
         seg.red_runs = 0
         self._closed_steps |= _title_numbers(title)
-        self._tools.close_steps(self._closed_steps)
+        if self._tools is not None:
+            self._tools.close_steps(self._closed_steps)
         if self._on_step is not None:
             await self._on_step(title.strip())
         return ""
@@ -137,7 +144,7 @@ class Finisher:
             looped = self._finish_looped(failures, seg)
             if looped is not None:
                 return looped, None
-            rejected = CODE_FINISH_REJECTED if self._tools.code_mode else FINISH_REJECTED
+            rejected = CODE_FINISH_REJECTED if self._code_mode else FINISH_REJECTED
             return rejected + "\n" + "\n".join(failures), None
         self._finish_signature, self._finish_repeats = "", 0
         await self._close_open_steps(summary.strip())
@@ -160,8 +167,9 @@ class Finisher:
         )
 
     async def _close_open_steps(self, summary: str) -> None:
-        if not self._tools.code_mode or self._on_step is None:
+        if not self._code_mode or self._on_step is None:
             return
+        assert self._tools is not None
         head = (summary.splitlines() or [""])[0][:FINISH_STEP_SUMMARY_CHARS]
         for number in self.task_steps:
             if number in self._closed_steps:

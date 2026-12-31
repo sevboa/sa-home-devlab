@@ -6,7 +6,7 @@
 
 | Подсистема | Модули | Назначение |
 |---|---|---|
-| Цикл и состояние | `loop.py`, `loop_state.py`, `loop_cranes.py`, `loop_finish.py`, `loop_trace.py`, `trace.py`, `unsaved_thinking.py` | `AgentLoop`, 8 стоп-кранов `Crane`, `RepeatGuard` (`collapse_text_calls`, 6 отказов чтения), подсказка несохранённого обдумывания, `Finisher` (`FLAKY_PASSED`), `LoopJournal`, кольцевой журнал `StepTrace` (`steps.jsonl`, лимит 8 МиБ) |
+| Цикл и состояние | `loop.py`, `loop_state.py`, `loop_cranes.py`, `loop_finish.py`, `loop_trace.py`, `trace.py`, `unsaved_thinking.py`, `external_contract.py`, `external_loop.py` | `AgentLoop`, `ExternalAgentLoop`, 8 стоп-кранов `Crane`, `RepeatGuard` (`collapse_text_calls`, 6 отказов чтения), подсказка несохранённого обдумывания, `Finisher` (`FLAKY_PASSED`), `LoopJournal`, кольцевой журнал `StepTrace` (`steps.jsonl`, лимит 8 МиБ) |
 | Инструменты | `tools.py`, `tools_base.py`, `tools_schemas.py`, `tools_fs.py`, `tools_exec.py`, `tools_script.py`, `tools_host.py` | `ToolBox`, файловые операции `FileTools`, команды и узкие тесты `CommandTools` (`without_xdist`), скрытие `ask_owner`/`order_test` (`hidden_functions`), запуск скрипта `ScriptRunner`, хостовые обработчики `HostCalls` |
 | Персистентный скрипт и песочница | `script.py`, `sandbox.py` | Воркер `PROLOGUE` внутри контейнера, протокол фреймов `PipeSession`, `LocalSandbox`, перехват `open`/`subprocess`, `source`/`replace_source`/`outline`, AST-граф кода и автовывод определения в `grep` |
 | Страж приёмки | `guard.py`, `scoped_tests.py`, `pytest_failures.py` | `FinishGuard` (проверки до тестов, `required_text`, строгая проверка планов, красные тесты, атрибуция вины, `flaky`, дифф `ty`, гигиена), отбор тестов плагинов `select_scoped_tests`, единый отчёт о падениях `failure_report` |
@@ -167,3 +167,12 @@ flowchart TD
 - **`callees(name)`:** выводит разрешённые вызовы внутри `name`, а все нераспознанные сводит в одну итоговую строку `... N нераспозванных вызовов`.
 - **`importers(module)` / `imports(module)`:** показывают входящие и исходящие импорты модуля (с совпадением по хвосту, например `importers("my_pkg.claims")`).
 - **Ограничение выдачи:** списки графа ограничены `SCRIPT_CODE_GRAPH_MAX_LINES = 200` строк.
+
+## Внешний агент (`external_contract.py`, `external_loop.py`)
+
+Модуль `agent/external_contract.py` задаёт контракт `ExternalAgent` (`run_turn`), структуры `ExternalTurnRequest` и `ExternalEvent`, а `agent/external_loop.py` — цикл `ExternalAgentLoop`, возвращающий тот же `AgentResult`, что и `AgentLoop`:
+
+- **Ход и журнал:** каждый ход читает поток событий до `result`; завершённые шаги и инструменты пишутся в `LoopJournal` / `StepTrace` и `JobSpend`, а после завершённого мутирующего инструмента сразу вызывается `on_change`.
+- **Стоп-краны:** `STEPS`, `TOKENS`, `WALL`, `PARK` и дополнительный предел `limit_check` проверяются после каждого события; остановка и закрытие потока выполняются только при отсутствии инструментов в состоянии `ACTIVE`.
+- **Приёмка и вопросы:** после `result` вызывается `Finisher.finish` (`FinishGuard`); отказы уходят следующим ходом в тот же разговор до `FINISH_LOOP_LIMIT` повторов одной причины или общего лимита ходов `max_turns`. Вопросы через инструмент `ask_question` или маркер `DEVLAB_QUESTION:` переводят цикл в `ASKED` (если `allow_ask_owner = true`), иначе отправляется следующий ход с просьбой решить самостоятельно.
+- **Продолжение и ошибки:** в `Dialog` сохраняются `external_session_id`, `external_last_step` и учтённые токены — уже учтённые шаги пропускаются, а накопительный `usage` из `result` добавляет только дельту. Ошибка CLI или завершение без `result` дают `MODEL_FAILED`; отмена задачи закрывает поток и вызывает `on_change`.

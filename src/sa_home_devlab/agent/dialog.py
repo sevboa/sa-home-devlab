@@ -13,6 +13,11 @@ class Dialog(BaseModel):
     call_id: str | None = None
     answer: str | None = None
     parked: bool = False
+    external_session_id: str = ""
+    external_last_step: int = -1
+    external_tokens_in: int = 0
+    external_tokens_out: int = 0
+    external_thinking_tokens: int = 0
 
     def resumed_messages(self) -> list[dict[str, Any]]:
         if self.parked:
