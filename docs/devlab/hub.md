@@ -1,306 +1,206 @@
-# devlab_list: фильтрация по клиенту
+# Хаб `devlab_hub`
 
-2026-12-11. `devlab_list` (`mcp_jobs.list_jobs`) теперь поддерживает параметр `client`.
-Поведение зависит от роли principal:
-- Роль `client` — видит только свои задания (как раньше), параметр `client` игнорируется.
-- Не-клиентские роли (`executor`, `gateway`) — видят все задания; параметр `client` фильтрует по имени клиента.
+`devlab_hub` — singleton-служба роя (`src/sa_home_devlab/hub/app.py:run_hub`), выступающая единым источником истины для очереди заданий, эпиков, bare Git-репозиториев, токенов доступа, каталога живых моделей, ящика сообщений, логов и подписок чатов.
 
-2026-12-17. `devlab_list` отдаёт страницу `{total, offset, limit, jobs}`: свежие первыми, `limit` по умолчанию 20, максимум 50, `offset` сдвигает начало. В строках нет `params`, есть `profile`.
+## Адрес прослушивания и запуск
 
-Настройка `all_jobs_clients` секции `[devlab_hub]` — список имён клиентов. Токен с таким именем видит все задания (статус, лог теста, ответ, возобновление, остановка, освобождение, эпики), а свои постановки идёт от своего имени.
+При старте `run_hub` выполняет:
 
-```toml
-[devlab_hub]
-all_jobs_clients = ["web"]
-```
+1. Вычисляет IP-адрес прослушивания (`address.resolve_bind_address`): используется `devlab_hub.bind_host`, а если он пуст — запускается `devlab_hub.address_command` (берётся первое слово первой непустой строки). При пустом результате или ошибке служба не стартует.
+2. Захватывает эксклюзивную блокировку `<data_dir>/hub.lock` (`sqlite_backup.HubLock`). Повторный экземпляр завершается с `HubBusyError`.
+3. Открывает `<data_dir>/hub.sqlite` (`HubStore.open`) с `synchronous="FULL"` и `PRAGMA quick_check` до включения WAL, затем применяет миграции до схемы v4 (`hub/schema.py:migrate`). При повреждении БД отправляет аварийное событие `devlab_hub_db_corrupt` и завершается; при успешном открытии удаляет маркер `hub.corrupt.notified`.
+4. Подключает отправитель Open WebUI (`WebUiClient`), создаёт советчика постановки `TaskAdvisor(cfg.advisor, store)` (`ADVISOR_KEY`), переписывает устаревшие или пропавшие хуки `pre-receive` в bare-репозиториях под текущий `sys.executable` (`repos.refresh_hooks`), приводит конфиг репозиториев к `REPO_CONFIG` включая `core.fsync` (`repos.ensure_repo_config`) и возобновляет незавершённые эпики (`epics.resume_all`).
+5. Поднимает `ServiceLink` к сокету ноды, `ProtoServer` (`HubService` на `devlab_hub.socket`), HTTP-приложение (`build_hub_app` на `host:port`) и фоновые циклы:
+   - `purge_loop` (раз в 24 ч) — очистка старых прочитанных сообщений, таблиц `job_progress`/`job_live`, логов завершённых тестовых заданий и брошенных веток `wip/*` старше `mailbox_retention_days`;
+   - `wake_loop` (каждые 60 с) — пробуждение спящего исполнителя (`ExecutorWaker`);
+   - `stall_loop` (каждые `stall_check_s`, по умолчанию 60 с) — фиксация зависших и ожидающих заданий;
+   - `fsck_loop` (задержка старта 5 мин, далее не чаще раза в 24 ч по `<data_dir>/git.fsck.last`) — проверка bare-репозиториев;
+   - `backup_loop` (каждые `backup_interval_s`, если `> 0`) — резервное копирование SQLite.
 
-Поле `role` добавлено в `mcp_core.Context` (по умолчанию `ROLE_CLIENT`), передаётся из `mcp_http.py` при создании контекста.
+## Аутентификация, IP-проверка и матрица ролей
 
-## 2026-12-29: предупреждение о лимите и стоп-кран в статусе
+Все HTTP-маршруты, кроме помеченных `@public`, проходят `hub/http.py:auth_middleware`:
 
-Исполнитель шлёт в живых данных `segment_steps` (шаги текущего отрезка), `max_steps`, `max_tokens`
-(`agent/spend.py`); порог 70 % считает `limit_watch.py` (корень пакета): ресурс близок к лимиту, если
-`used * 10 >= maximum * 7` в целых числах (`threshold(maximum) = maximum * 7`, сравнение в `near` и `crossed`). Когда `hub/queue_observe.py` (`note_live`) видит переход через порог
-(`limit_watch.crossed`: прежнее значение ниже порога, отсутствовало или больше нового — начался новый
-отрезок), хаб один раз посылает клиенту сообщение `limit_warning` с payload
-`{resource, used, max}`, шлёт шину `devlab_job` с `kind: limit_warning`, level low, text «шаги 42/60»
-(`limit_watch.bus_text`) и подписчикам чата «[devlab] abc123: близко к лимиту — шаги 42/60»
-(`hub/watch_push.py`, `on_limit_warning`); id чат-событий уникальны по номеру сообщения. `limit_warning`
-входит в виды `devlab_inbox` по умолчанию (`hub/mcp_limits.py`, `INBOX_KINDS`).
+1. Из заголовка `Authorization: Bearer <token>` извлекается токен (`dlh_<urlsafe>`), его SHA-256 хэш (`HubStore.authenticate`, `hash_token`) ищется среди неотозванных записей таблицы `tokens`.
+2. Определяется узел-источник `source = principal.node or principal.name`. `NodeDirectory` (`hub/nodes.py:SwarmNodes`, кэш 30 с из `get_state().peers` + DNS-резолв IPv4 с таймаутом 3 с) возвращает разрешённые IP узла. Если `request.remote` отсутствует в списке — возвращается `403 Forbidden`.
+3. **Изоляция токенов со списком инструментов (`principal.tools`):** при выпуске токена с явным параметром `tools` обязательно задаётся `node` (отличный от `name`), разрешаются только известные имена из `TOOLS_BY_NAME`, а HTTP-запросы к `/api/*` и `/git/*` безусловно отклоняются с `403 Forbidden`. Внутри `/mcp` такой токен видит и может вызывать только выданные инструменты.
+4. Декоратор `@roles(...)` проверяет совпадение `principal.role` с допустимыми ролями маршрута (`client`, `executor`, `gateway`).
 
-Поля `segment_steps`, `max_steps`, `max_tokens` попадают в `devlab_status` через `mcp_views.live_fields`
-(`protocol.LIVE_VIEW_FIELDS`) и в отпечаток `unchanged` не входят; `near_limit` — список ресурсов за
-порогом, только у идущего задания агента, пустого списка нет и в отпечаток входит
-(`mcp_views.live_fields`, `limit_watch.near`). Вопрос с `crane: true` (`protocol.PAYLOAD_CRANE`)
-даёт поле `crane: true` в `devlab_status` и строках `devlab_list` (`mcp_views.status_message`);
-у обычного вопроса поля нет. `PollMemory.mark` больше не принимает `note`: подсказку пишет `mcp_jobs.status`.
+| Эндпоинт | Метод | Роли / доступ | Назначение |
+|---|---|---|---|
+| `/health` | `GET` | `@public` | Проверка живости (`{"ok": true, "service": "devlab_hub"}`) |
+| `/connect` | `POST` | `@public` + `X-Swarm-Token` + IP узла роя | Выпуск/замена клиентского токена (`ROLE_CLIENT`) по IP-адресу узла (`connect_http.py`) |
+| `/mcp` | `POST` | `client` | MCP JSON-RPC 2.0 (`mcp_http.py`) |
+| `/api/silence` | `GET`, `POST` | `client` | Чтение и установка/снятие тишины GPU (`http.py`) |
+| `/api/claim` | `POST` | `executor` | Атомарная выдача задания по `models`, `kinds`, `busy_bases` (`executor_api.py`) |
+| `/api/post` | `POST` | `executor` | Публикация сообщения исполнителя (`started`, `step_done`, `question`, `done`, `failed`, `stopped`, `test_done`, `requeue`) |
+| `/api/log` | `PUT` | `executor` | Потоковая загрузка файла лога (`?name=...`, заголовок `X-Devlab-Job`; до 8 МиБ для `steps.jsonl`, до 50 МиБ для `output.log`/`junit.xml`) |
+| `/api/poll` | `POST` | `executor` | Получение команд клиента для данного исполнителя с курсора `since` |
+| `/api/catalog` | `POST` | `executor` | Каталог моделей живых шлюзов с URL (`with_urls=True`) |
+| `/api/heartbeat` | `POST` | `executor`, `gateway` | Обновление живости; для `executor` — запись `progress`/`live` и ответ `{queued, silence, local_demand}`; для `gateway` — приём каталога/квот и ответ `{shared_used}` |
+| `/api/introspect` | `POST` | `gateway` | Проверка токена и IP исполнителя для авторизации на шлюзе моделей (`200` или `404`) |
+| `/git/<project>.git/<rest>` | `*` | `client`, `executor` | CGI-прокси в `git http-backend`, ограничен семафором `MAX_CONCURRENT = 4` (`git_http.py`) |
 
-## 2026-12-29: нестабильные тесты перезапускаются на исполнителе
+## Bare Git-репозитории, ACL `pre-receive` и `git fsck`
 
-После красного прогона pytest (`executor/flaky.py`: `rerun_plan`, `merge`) упавшие тесты (не больше пяти, без ошибок сбора) запускаются ещё раз одним прогоном без xdist (`agent/tools_exec.without_xdist`) с идентификаторами из строк `FAILED путь::тест` (`agent/sandbox.failed_test_ids`), в том же рабочем каталоге. Перезапуска нет, если команда не pytest, первый прогон зелёный, оборвался по таймауту или остановлен, упало больше пяти или есть ошибки сбора. Перезапуск не нужен и когда число идентификаторов не равно числу упавших в сводке (`flaky.rerun_plan`). Вывод второго прогона всегда идёт в `output.log` (если перезапуск был), между прогонами — заголовок с числом перезапущенных (`flaky.RERUN_HEADER`); junit первого прогона читается до перезапуска и удаляется перед ним, поэтому в лог junit.xml и в отчёт идёт первый прогон, а `merge` сравнивает имена junit (`a/b.py::X::t[p]`) с именами из строк FAILED первого прогона (`flaky.test_key`, `flaky._failed_line_failures`). Второй прогон считается доказательством только если passed + failed в нём равно числу перезапущенных и нет ошибок и пропусков (`flaky._usable_rerun_report`), иначе остаётся первый результат с `flaky: []`; исключение runner при перезапуске тоже оставляет первый результат (`TestWorker._run_job`). Имя в `flaky` берётся целиком из строки `FAILED`, а `summary.flaky` есть всегда. Прошедшие со второго раза уходят в поле `flaky` (`protocol.PAYLOAD_FLAKY`, `protocol.SUMMARY_FLAKY`), упавшие оба раза остаются в `failures`; `exit_code` 0, если со второго раза прошли все. Хаб проверяет `flaky` так же, как `failures` (`hub/queue.py:_test_result`, ошибка `test_done_flaky`), и отдаёт поле как есть в `devlab_test` и `devlab_status`; старый исполнитель поля не шлёт — ответ прежний.
+Репозитории проектов хранятся в `<data_dir>/git/<project>.git` (`hub/repos.py`). При инициализации (`init_bare`) и при каждом старте (`ensure_repo_config`) задаются настройки:
 
-## 2026-12-29: devlab_status показывает, идёт ли задание
+- `http.receivepack = true`
+- `receive.denyDeletes = false`
+- `receive.denyNonFastForwards = false`
+- `core.fsync = objects,derived-metadata,reference`
 
-`mcp_jobs.status` для идущего задания агента (`STATUS_RUNNING`, `JOB_KIND_AGENT`) дополняет ответ
-полями `activity` и `idle_s` (`hub/job_activity.py`, `running_agent_activity`, `idle_seconds`):
-последний шаг — это `started` задания, последнее не-`stalled` сообщение (`messages`) или
-`job_progress.changed` (`hub/queue_observe.py`, `job_news`, тот же запрос у `flag_stalled`),
-а `idle_s` = `now - last_news`, не меньше нуля. Порядок активностей: `executor_silent` (нет живых данных дольше
-`hub/store.HEARTBEAT_FRESH_S`) > `model_wait`/`finish_tests` (свежая фаза: `job_live.changed` не
-старше `started`) > `stalled` (последнее `stalled`-сообщение новее последнего шага) > `quiet`
-(`idle_s >= hub/job_activity.QUIET_S`) > `working`. Поля не добавляются test-заданиям и заданиям
-не в `running`; `idle_s` входит в `protocol.PROGRESS_COUNTER_FIELDS`, а `activity` — в отпечаток
-`devlab_status`, так что смена активности снимает `unchanged`, а рост `idle_s` его оставляет.
-При `unchanged: true` подсказка — `hub/poll_memory.running_note` ("статус тот же, задание …").
+Каждая отправка (`git push`) проверяется хуком `pre-receive`, который запускает `python -m sa_home_devlab.hub.refpolicy` с переменными окружения `DEVLAB_ROLE` и `REMOTE_USER`, проброшенными `git_http.py`. Разрешены операции только над `refs/heads/*` (теги и прочие refs запрещены):
 
-Параметр `peek=true` (`protocol.FIELD_PEEK`) отдаёт тот же вид без обращения к
-`HubStore.poll_memory`: ответ `nodectl devlab wait` не должен сбивать подсказку следующему
-вызову клиента из чата. Живые данные задания (`hub/queue_observe.py`, `live_views`,
-`live_changed_at`) читаются один раз на вызов `mcp_jobs.status` и передаются в `running_activity`.
+| Роль | Префикс ветки | Разрешённые операции |
+|---|---|---|
+| `executor` | `wip/*` | `create`, `update`, `delete` |
+| `executor` | `agent/*` | `create`, `update` |
+| `executor` | `test/*` | `delete` |
+| `client` | `base/*` | `create`, `update`, `delete` |
+| `client` | `agent/*` | `delete` |
+| `client` | `archive/agent/*` | `create` |
+| `client` | `test/<user>/*` | `create`, `update` (только в собственном пространстве `REMOTE_USER`) |
+| `gateway` / прочие | любые | запрещено |
 
-# Задания из чата без git: devlab_branches, devlab_base, devlab_file, devlab_diff
+Проверка целостности `repos.fsck_all` выполняет `git fsck --connectivity-only` с префиксом `ionice -c3 nice -n 19` (при наличии утилит) и таймаутом 15 мин (`FSCK_TIMEOUT_S = 900.0`). Превышение таймаута логируется как `WARNING` и не считается повреждением; ненулевой код возврата вызывает `ERROR` и рассылку события `protocol.EVENT_HUB_GIT_CORRUPT` (`devlab_hub_git_corrupt`) в шину роя.
 
-2026-12-18. Клиенту без git (чат) нечем было создать `base/<имя>`, а `devlab_submit` без готовой ветки отказывал советом `git push`. Теперь:
+## Схема SQLite v4 и резервное копирование
 
-- `devlab_branches project [prefix] [limit]` (`mcp_repos.branches`) — ветки хаба свежими сверху (`wip/`, `test/`, `archive/` скрыты, пока не задан `prefix`) и ветки/теги основного репозитория (`upstream`: `main`/`master`, теги от новых к старым, остальные ветки; `null`, если он не настроен).
-- `devlab_base project name from_ref` (`mcp_repos.base`) — ставит `base/<name>` на коммит `from_ref`: сначала ветка хаба, затем `git fetch` ветки или тега из основного репозитория (`repos.fetch_upstream`). Существующая база передвигается, прежний коммит в `previous_sha`.
-- Отказ `devlab_submit` по отсутствующей ветке называет оба инструмента.
-- Приёмка из чата: `devlab_file project ref path [start_line] [max_lines]` (`mcp_repos.read_file`) читает файл ветки хаба (план архитектора, код агента), `devlab_diff project ref base [paths] [max_chars]` (`mcp_repos.show_diff`) отдаёт `git diff --stat` и дифф `base...ref`, обрезанный по `max_chars` (`truncated`).
+Файл `<data_dir>/hub.sqlite` управляется `hub/schema.py` (`SCHEMA_VERSION = 4`) и содержит таблицы:
 
-Основной репозиторий проекта задаётся в `[devlab_hub]` (путь или URL, который читает `git` на ноде хаба):
+- `tokens` — `(name, role)` PK, SHA-256 `hash` UNIQUE, `created`, `revoked`, `tools`, `node`;
+- `heartbeats` — `(name, role)` PK, JSON `data`, `seen` (живость — окно `HEARTBEAT_FRESH_S = 120` с);
+- `state` — произвольное персистентное состояние key/value (включая `gpu_silence`);
+- `projects` — реестр проектов;
+- `jobs` — задания с автоинкрементным `seq`, коротким 6-символьным `id`, статусом, приоритетом, `params` (JSON), `tokens`, `cost_usd`, `active_seconds`, `active_since` и индексом `jobs_queue (status, priority DESC, seq)`;
+- `messages` — двунаправленный журнал событий (`direction`: `client` / `executor`) с отметкой `read_at`;
+- `job_progress`, `job_live` — живой прогресс и фазы выполняемых заданий;
+- `reviews` — вердикты и теги проблем по `job_id`;
+- `epics`, `epic_tasks` — состояние эпиков и их шагов (миграция v2 → v3 добавила колонки `epics.final_job_id` и `epics.final_fix_rounds`);
+- `watch_subscriptions` (миграция v1 → v2) — подписки `(chat_id, watched_id)` для чатов Open WebUI;
+- `task_advices` (миграция v3 → v4) — журнал советчика постановки (`id`, `client`, `project`, `title`, `advices`, `reply`, `created_id`, `created`).
 
-```toml
-[devlab_hub.upstreams]
-my-project = "/srv/git/my-project"
-```
+> **Откат схемы:** старая версия хаба отказывается открывать `hub.sqlite` с более высоким `PRAGMA user_version`. Лишние колонки `epics` и таблица `task_advices` старому коду не мешают — при откате на остановленном хабе достаточно выставить прежний `PRAGMA user_version` (например `PRAGMA user_version = 2`).
 
-Токену с явным списком инструментов новые имена нужно выдать заново (`revoke_token`, `issue_token`).
+Резервное копирование (`sqlite_backup.py`, `hub/backup.py`) работает через `sqlite3.backup()` в файл `hub-<utc>.sqlite` внутри `backup_dir` (`<data_dir>/backups`), переключает снимок в `PRAGMA journal_mode=DELETE`, вызывает `os.fsync`, переименовывает атомарно, верифицирует через `PRAGMA quick_check` в режиме `?mode=ro&immutable=1` и ротирует по числу поколений (`backup_keep = 48`). При сбое `quick_check` при старте хаб отправляет событие `protocol.EVENT_HUB_DB_CORRUPT` (`devlab_hub_db_corrupt`) через `ctx.broadcast` или временный `ProtoServer` и пишет маркер дедупликации `hub.corrupt.notified`. Восстановление выполняется командой `nodectl devlab restore-backup` (см. [ctl.md](ctl.md)).
 
-# Язык описаний инструментов
+## Модульная очередь `HubQueue`
 
-2026-12-18. Тексты, которые MCP отдаёт модели (`instructions`, описания инструментов и полей, ресурсы), лежат каталогами `hub/resources/tools.en.toml` и `tools.ru.toml` с одинаковыми ключами (`hub/tool_texts.py`, `ToolTexts`); числа пределов подставляются из `mcp_texts.TEXT_VALUES`. Английский — основной: локальные модели надёжнее следуют английским инструкциям; русский — копия для людей и для `tools_lang = "ru"`. Ресурсы: `usage.en.md`, `task-template.en.md` и русские `usage.md`, `task-template.md` (их же читают агенты, `task_template.py`). `devlab_guide` читает `devlab_guide.<язык>.md` из `content_dir`. Заголовки разделов task.md и ошибки хаба остаются русскими.
+`HubQueue` (`hub/queue.py`) агрегирует специализированные компоненты:
 
-```toml
-[devlab_hub]
-tools_lang = "en"
-```
+- `QueueTransactions` (`queue_transactions.py`) — сериализация транзакций SQLite;
+- `QueueDispatch` (`queue_dispatch.py`) — выдача заданий исполнителям;
+- `QueueProjects` (`queue_projects.py`) — реестр проектов (`PROJECT_NAME_RE`);
+- `QueueInbox` (`queue_inbox.py`) — клиентский ящик, `ack` и `poll` исполнителя (фильтрующий устаревшие `stop`, перекрытые последующим `resume`);
+- `QueueEvents` (`queue_events.py`) — `wait_terminal`, список наблюдателей (`observers`, куда подключается `HubEpics.sync`), публикация `devlab_job` в шину (`epic_of_job` учитывает и финальные тестовые задания эпика; `level = low` у `question`, `stalled`, `limit_warning`, `executor_offline`, `epic_waiting`, `failed`, `stopped`, `done` вне эпика и у `test_done` финального прогона, после которого эпик стал `done`) и push-доставка в Open WebUI;
+- `QueueObservation` (`queue_observe.py`) + `job_activity.py` + `limit_watch.py` — учёт `progress`/`live` (включая `segment_steps`, `max_steps`, `max_tokens` и паузу `active_since` на фазе `model_wait`), контроль перехода порога 70 % лимита отрезка (`limit_watch.crossed`), детекция застоев (`job_news`, `flag_stalled`), расчёт `activity`/`idle_s` и очистка по `retention_days`;
+- `QueueReviews` (`queue_reviews.py`) — запись (`QueueReviews.add`) и выборка (`QueueReviews.select`) ревью;
+- `QueueLookup` (`queue_lookup.py`) — чтения заданий, пагинация, статистика шагов и ожидание слота;
+- `transitions.py` — валидация переходов `protocol.TRANSITIONS` (`TransitionRefused`) и пересчёт `active_seconds`.
 
-# Адрес служб devlab
+### Порядок выдачи и планирование (`QueueDispatch.claim`)
 
-Службы `devlab_hub` и `devlab_models` слушают адрес, который выбирается при старте:
+Задания выдаются из статуса `queued` только после того, как все зависимости из `params.depends_on` перешли в `done` (`READY_SQL`), и при соблюдении следующих правил:
 
-- `bind_host` — адрес задан явно, он и используется;
-- `address_command` — если `bind_host` пуст, служба запускает эту команду (список аргументов) и берёт первое слово первой непустой строки её вывода.
+1. **Приоритет (`QUEUE_ORDER_SQL`):**
+   - `kind = 'test'` всегда первее `agent` и `ask`;
+   - далее `purpose`: `fix` (0) → `dev` (1) → `bench` (2);
+   - внутри группы: `priority DESC`, затем FIFO по `seq ASC`.
+2. **Окна стенда (`bench_windows`):** задания с `purpose = 'bench'` выдаются только внутри настроенных интервалов `"HH:MM-HH:MM"` (поддерживаются ночные окна через полночь; пустой список разрешает всегда).
+3. **Занятые базы (`busy_bases`):** агентское задание не выдаётся, если его `base_branch` уже занята другим слотом на этом исполнителе.
+4. **Активация запасной модели (`fallback`):** если у задания указан `fallback`, находящийся среди доступных моделей исполнителя, хаб может переключить задание на `fallback`, когда основная модель занята в другом `running`-задании либо отсутствует в `live_models`. Прежняя модель сохраняется в `params.original_model`.
+5. **Автоповторы (`requeue`):** при получении `MSG_REQUEUE` от исполнителя задание возвращается в `queued` с инкрементом `params.attempts` до предела `TEST_MAX_REQUEUES = 2` или `AGENT_MAX_REQUEUES = 2`, после чего переводится в `failed` с уведомлением зависимых заданий (`MSG_DEPENDENCY_FAILED`).
+6. **Цикл автофикса (`fix_model`):** если тестовое задание (`devlab_test`) с заданным `fix_model` завершилось с ненулевым `exit_code`, `queue_jobs.maybe_fix_job` автоматически ставит агентское задание с профилем `executor-xs` (`FIX_PROFILE`) и `purpose = 'fix'` (до `FIX_MAX_ROUNDS = 2` кругов; при исчерпании шлёт `MSG_FIX_EXHAUSTED`). После успешного завершения фикс-агента `maybe_retest` автоматически ставит повторный тестовый прогон ветки `agent/<fix_job_id>`.
+7. **Ревью по диффу (`compare_ref`):** `devlab_submit(..., compare_ref=...)` сохраняет ветку сравнения в `params.compare_ref` после проверки синтаксиса (`check_ref_name`, запрет `..`), существования ветки и непустоты сравнения (`_nothing_to_review` через `repos.is_ancestor(base_branch, compare_ref)`: если в `base_branch` нет коммитов сверх `compare_ref`, возвращается ошибка `review_diff_empty`). Исполнитель материализует дифф `compare_ref...<base>` в `plans/review/<job_id>.diff`.
+8. **Нестабильные тесты (`flaky`):** `hub/queue.py:_test_result` валидирует поле `flaky` (`list[dict]`, ошибка `test_done_flaky`) наравне с `failures`, а `devlab_test` и `devlab_status` отдают `flaky` и `summary.flaky` (старые исполнители без `flaky` остаются совместимы).
 
-Если адрес не задан ни так, ни так, команда завершилась с ошибкой или ничего не вывела, служба не стартует и пишет причину.
+### Предупреждение о лимите 70 % (`limit_watch.py`, `queue_observe.py`)
 
-```toml
-[devlab_hub]
-address_command = ["my-address-tool", "--ipv4"]
+Исполнитель передаёт в живых данных `segment_steps`, `max_steps` и `max_tokens` (`agent/spend.py`). Корневой модуль `limit_watch.py` считает ресурс (`steps`, `tokens`) близким к лимиту при целочисленном условии `used * 10 >= maximum * 7` (`threshold(maximum) = maximum * 7`).
 
-[devlab_models]
-bind_host = "10.0.0.5"
-```
+Когда `QueueObservation.note_live` фиксирует переход через порог для идущего задания агента (`limit_watch.crossed`: предыдущее значение было ниже порога, отсутствовало либо превышало новое — начался новый отрезок):
 
-## Тишина видеокарты
+- клиенту один раз записывается сообщение `limit_warning` с `payload = {resource, used, max}` (входит в `INBOX_KINDS` по умолчанию);
+- в шину публикуется событие `devlab_job` с `kind = "limit_warning"`, `level = "low"` и текстом `limit_watch.bus_text` (например `шаги 42/60`);
+- подписанным чатам Open WebUI уходит `[devlab] <job_id>: близко к лимиту — <text>` с уникальным `event_id = "limit:<job_id>:<message_no>"` (`HubWatchPush.on_limit_warning`).
 
-### 2026-12-10
+## MCP-интерфейс (29 инструментов и 2 ресурса)
 
-Тишина GPU живёт в таблице `state` базы хаба (`hub/store.py`, `HubStore.get_state`,
-`HubStore.update_state`), ключ `gpu_silence` (`silence.py`, `GPU_SILENCE_KEY`), а не в памяти
-процесса: `hub/app.py`, `run_hub` даёт `SilenceService(store)` и будильнику, и HTTP-приложению.
-Значение — JSON `SilenceState` (`until`, `started_at`, `set_by`); `until: null` — тишина без срока,
-пустая запись — тишины нет. Просроченную тишину `SilenceService.load` не отдаёт, так что рестарт
-не оживляет её и не снимает.
+Эндпоинт `POST /mcp` (`hub/mcp_http.py`) реализует JSON-RPC 2.0 (версии протокола `2025-06-18`, `2025-03-26`, `2024-11-05`; уведомления без `id` возвращают `202`). Реестр описан в `hub/mcp_tools.py`: 28 инструментов доступны по умолчанию (`TOOLS`), ещё 1 (`devlab_guide`) выдаётся явно через ограничение `tools` токена (`GUIDE_TOOL`, входит в `TOOLS_BY_NAME`).
 
-Включение и снятие:
+| Группа / модуль | Инструменты |
+|---|---|
+| Модели и проекты (`mcp_jobs.py`, `mcp_repos.py`) | `devlab_models`, `devlab_project_add`, `devlab_projects` |
+| Задания (`mcp_jobs.py`) | `devlab_submit` (параметры `goal`, `bounds`, `example`, `sources`, `title`, `base_branch`, `priority`, `profile`, `purpose`, `depends_on`, `fallback`, `compare_ref`, `advice_id`, `advice_reply`; устаревший `task` отклоняется), `devlab_test`, `devlab_test_log`, `devlab_ask`, `devlab_list`, `devlab_status` (`id`, `peek`), `devlab_resume`, `devlab_stop`, `devlab_release` |
+| Эпики (`mcp_epics.py`) | `devlab_epic_submit` (включая `advice_id`, `advice_reply`), `devlab_epic` (с блоком `final_run`), `devlab_epic_resume`, `devlab_epic_stop`, `devlab_epic_delete` |
+| Ящик и диалог (`mcp_inbox.py`) | `devlab_inbox`, `devlab_ack`, `devlab_answer`, `devlab_watch`, `devlab_unwatch` |
+| Ревью (`mcp_jobs.py`) | `devlab_review` (вердикты: `accepted`, `accepted_with_fixes`, `resumed_with_step_list`, `redone`, `abandoned`; теги проблем: `loop`, `missed_case`, `unhandled_error`, `debug_leftover`, `comments`, `rules`, `scope`, `task_spec`, `env`), `devlab_reviews` |
+| Работа с репозиторием без git (`mcp_repos.py`) | `devlab_branches`, `devlab_base`, `devlab_file`, `devlab_diff` |
+| Справка (`mcp_tools.py`, opt-in) | `devlab_guide` (читает `<content_dir>/devlab_guide.<lang>.md` либо `task_template.architect_section()`) |
 
-- HTTP, роль `client`: `GET api/silence` — `{silence: null}` или `{silence: {until}}`,
-  `POST api/silence` с `{minutes}` либо `{off: true}` (`hub/http.py`, `show_silence`,
-  `set_silence`, путь `protocol.HTTP_SILENCE_PATH`);
-- действие роя `silence` с параметрами `minutes`/`off` (`hub/service.py`, `SILENCE_ACTION`,
-  `HubService._silence`).
+**Ресурсы MCP (`resources/list`, `resources/read`):**
 
-Срок проверяет `silence.silence_period` (от 1 минуты, иначе `HubError`), наружу отдают
-`silence.silence_view`. При тишине исполнитель в `claim` (`hub/executor_api.py`) и в heartbeat
-не получает работу для локальных моделей; облачные модели при тишине выдаются как раньше.
-Исполнитель снимает в strata только свою тишину: `executor/silence_relay.py`, `SilenceRelay.push`
-при `null` читает `/v1/switch/status` и оставляет чужую (ручную) тишину strata.
+- `devlab://task-template` — шаблон структуры задания (`resources/task-template.{md,en.md}`);
+- `devlab://usage` — памятка по работе с инструментами (`resources/usage.{md,en.md}`).
 
-## Ящик сообщений и ошибки хаба
+**Локализация и видимость:**
 
-### 2026-12-18
+- `devlab_hub.tools_lang` (`"en"` по умолчанию или `"ru"`) выбирает каталог `hub/resources/tools.<lang>.toml` (`hub/tool_texts.py:ToolTexts`) для `instructions`, схем, описаний параметров, ресурсов и текстов `HubError` (`Phrase`/`Phrases`). `str(HubError)` всегда рендерится по-русски для логов и Telegram.
+- `devlab_hub.all_jobs_clients` перечисляет клиентов, которые через MCP видят задания всех клиентов (`ctx.job_owner() == None`) и могут фильтровать `devlab_list` по параметру `client`.
+- Заголовок `X-Devlab-Session` сохраняется в `params.session` для заданий `devlab_submit` и `devlab_ask` (используется для фильтрации в `sa_home_devlab.channel`).
+- `devlab_inbox` по умолчанию возвращает только непрочитанные события из `INBOX_KINDS` (включая `limit_warning`, без `started`, `step_done` и `tail` тестов, со строками до 1500 символов и до 10 `failures`) и сразу помечает их прочитанными (`mark_read`).
+- Проверка строки `Проверка:` / `Check:` (`hub/task_parts.py:check_files_of`) понимает и английскую метку, отсекает поясняющий текст после списка `.py`-файлов, а поиск существующих тестов (`repos.tests_listing` через `hub/tests_layout.py:in_tests_dir`) видит тесты и в каталогах плагинов (`plugins/*/tests/`), исключая `ref/`.
 
-`devlab_inbox` по умолчанию отдаёт только непрочитанные сообщения клиента и помечает их
-прочитанными. Фильтры: `job_id`, `kinds`, `after`/`before` (ISO-даты); историю можно
-получить через `unread=false`. События `started`/`step_done` и логи тестов (tail) в ящик
-не попадают, строки укорочены, `failures` не больше 10. `devlab_ack` обычно не нужен.
+### Живое состояние задания, `crane` и защита от опроса (`job_activity.py`, `mcp_views.py`, `poll_memory.py`)
 
-Вопрос задания (`question`) и причина провала (`reason`) видны прямо в `devlab_status` и
-`devlab_list`, читать ящик ради них не надо.
+Для выполняющегося задания агента (`status = running`, `kind = agent`) `devlab_status` дополняет ответ полями:
 
-Ошибки хаба (`HubError`) хранят ключ каталога и значения (`hub/tool_texts.py`, `Phrase`/`Phrases`).
-MCP отдаёт их на языке `tools_lang` из `resources/tools.<lang>.toml`, раздел `[errors]`;
-`str(HubError)` — русский текст для логов и Telegram.
+- **`activity` и `idle_s` (`hub/job_activity.py`):** последним шагом (`last_news`) считается максимум из `started`, последнего не-`stalled` сообщения и `job_progress.changed` (`QueueObservation.job_news`); `idle_s = max(0, now - last_news)`. Приоритет классификации `running_agent_activity`:
+  1. `executor_silent` — нет обновлений `job_live` дольше `HEARTBEAT_FRESH_S` (`120` с) от `max(started, live_changed_at)`;
+  2. `model_wait` или `finish_tests` — свежая фаза (`live_changed_at >= started`);
+  3. `stalled` — последнее сообщение `stalled` новее `last_news`;
+  4. `quiet` — `idle_s >= QUIET_S` (`600` с);
+  5. `working` — во всех остальных случаях.
+- **`near_limit` (`mcp_views.live_fields`, `limit_watch.near`):** непустой список ресурсов (`steps`, `tokens`), достигших 70 % лимита отрезка (если пуст, поле не добавляется).
+- **`crane: true` (`mcp_views.status_message`):** добавляется в `devlab_status` и строки `devlab_list`, если сообщение вопроса/причины помечено `payload.crane = true`; у обычных вопросов поля нет.
 
-## Защита от опроса
+`hub/poll_memory.py:PollMemory` хранит в памяти процесса LRU-кэш отпечатков последних ответов (до `REMEMBERED_REPLIES_MAX = 1024` ключей `(client, tool, arguments)`). При повторном вызове `devlab_status` или `devlab_inbox` с идентичным результатом в ответ добавляются `"unchanged": true` и `note` (для идущего задания агента — `poll_memory.running_note(activity, idle_s)`). Из хэша `devlab_status` исключаются счётчики `protocol.PROGRESS_COUNTER_FIELDS` (`active_s`, `idle_s`, `tokens`, `cost_usd` и `LIVE_VIEW_FIELDS`, включая `segment_steps`, `max_steps`, `max_tokens`), тогда как `activity` и `near_limit` **входят** в отпечаток — их изменение снимает `unchanged`.
 
-### 2026-12-20
+Параметр `peek=true` (`protocol.FIELD_PEEK`) у `devlab_status` возвращает тот же ответ без обращения к `PollMemory`: его использует `nodectl devlab wait`, чтобы фоновые опросы не сбивали подсказку следующему вызову клиента в чате.
 
-Модель в чате могла вызывать `devlab_status` и `devlab_inbox` десятки раз подряд. Теперь хаб помнит
-в памяти процесса отпечаток последнего ответа по ключу клиент + инструмент + аргументы
-(`hub/poll_memory.py`, `PollMemory.mark`, до 1024 ключей, старые вытесняются; `HubStore.poll_memory`).
-Если тот же клиент повторяет тот же вызов и ответ не изменился, в нём появляются `"unchanged": true`
-и короткая подсказка `note` (не опрашивать, ждать событие или закончить ответ). Счётчики прогресса
-(`protocol.PROGRESS_COUNTER_FIELDS`: `active_s`, `tokens`, `cost_usd`, живые поля) в отпечаток `devlab_status`
-не входят, иначе бегущее задание всегда выглядело бы изменившимся. Долгого ожидания нет.
+### Советчик при постановке (`task_advisor.py`, `task_advices.py`, `mcp_advice.py`)
 
-## 2026-12-22: хаб пишет в чат Open WebUI
+Если в `[devlab_hub.advisor]` указана модель и проект входит в `projects`, `devlab_submit` (кроме `purpose="bench"`) и `devlab_epic_submit` после всех проверок и до создания сущности вызывают `TaskAdvisor.advise` (один `ask`-запрос от клиента `task-advisor` с `prompt_file`, текстовыми файлами из «Источников» на `base_branch` и текстами задач).
 
-Настройки `[devlab_hub]` (`config.py`, `DevlabHubConfig`): `webui_url`, `webui_token`, `webui_model`,
-по умолчанию пустые. Отправка в чат — `hub/webui.py`, `WebUiClient.send(chat_id, event_id, text)`:
-при пустом `webui_url` не отправляет ничего; иначе ставит фоновую задачу `WebUiClient._deliver`
-и сразу возвращает `True`, так что очередь заданий и эпики не ждут чат. Задача читает
-`GET /api/v1/chats/<chat_id>`, берёт `chat.history.currentId` как `parent_id` и шлёт
-`POST /api/chat/completions` с телом из ровно восьми ключей: `id = <новый uuid4>`, `model`,
-`stream = true`, `chat_id`, `parent_id`, `session_id = "devlab:<event_id>"`,
-`messages = [{"role": "user", "content": <текст>}]`
-и `user_message = {id: <новый uuid4>, parentId: parent_id, role: "user", content: <текст>}` —
-такой вид Open WebUI 0.14.0 показывает в чате. `id` — идентификатор ответа модели, он свой у каждого
-события и не совпадает с `user_message.id`; без него Open WebUI 0.14.0 отвергает событие с HTTP 409. Bearer-токен идёт в обоих запросах, новый чат не
-создаётся, тело ответа (поток) не читается. Ошибки `WebUiClient._deliver` только логируются, а
-`WebUiClient.close` дождётся всех поставленных задач (`_delivery_tasks`) и закрывает сессию.
+- При наличии замечаний возвращается `{"created": false, "advice_id": ..., "advices": [...], "check_by_running": [...], "next": ...}` (до 3 советов, цитата каждого проверяется по показанному тексту), а запись сохраняется в `task_advices`. Повторный вызов с `advice_id` и непустым `advice_reply` валидирует пару (`TaskAdvices.check_reply`), создаёт задание/эпик без нового вопроса и фиксирует `reply` и `created_id` (`TaskAdvices.close`).
+- При отсутствии советов или недоступности/таймауте советчика задание создаётся сразу (при сбое — с предупреждением `advice_absent`, а висящий `ask` останавливается). Подробнее о схеме ответа и конфиге см. [ask.md](ask.md).
 
-## 2026-12-22: Watching-чат получает статусы и ревью без опроса
+## Подписки чатов Open WebUI (`watch`, `watch_push`, `webui`)
 
-Задание в `waiting_owner`, `failed`, `stopped` или `done` и записанное ревью пишутся в чат Open WebUI,
-который смотрит на задание или на эпик этого задания. Отправкой ведёт `hub/watch_push.py`:
-`HubWatchPush.on_job(job_id, status, reason)` и `HubWatchPush.on_review(job_id, verdict)` берут чаты у
-`hub/watch.py`, `HubWatch.epic_of_job` (эпик задания) и `HubWatch.watchers`, текст начинается с
-`[devlab] <job_id>:`. Идентификатор события — `job:<job_id>:<status>` или `review:<job_id>:<verdict>`,
-он уходит в `WebUiClient.send` как `session_id`, поэтому повтор того же события Open WebUI не удваивает.
-Подписка на эпик покрывает его задачи, отписка снимает и их.
+Инструменты `devlab_watch` и `devlab_unwatch` управляют таблицей `watch_subscriptions` (`hub/watch.py:HubWatch`). Подписка на идентификатор эпика автоматически покрывает все его задания, включая финальное тестовое задание (`HubWatch.epic_of_job` проверяет и `epic_tasks`, и `jobs` вида `test` с `params.epic`).
 
-## 2026-12-22: готовый эпик доходит до чата, который на него смотрит
+После коммита транзакции `QueueEvents.push_watch` (из `post_from_executor` и `post_from_client` для `stop`), `QueueEvents.push_limit_warning` (из `QueueObservation.note_live`), `QueueEvents.push_review` (из `QueueReviews.add`) и `HubEpics._announce_done` (из `_advance_final_run` после зелёного финального прогона) вызывают `HubWatchPush` (`hub/watch_push.py`), который формирует сообщения вида `[devlab] <id>: ...` со стабильными `event_id` (`job:<id>:<status>`, `limit:<id>:<message_no>`, `review:<id>:<verdict>`, `epic:<id>:done`).
 
-Когда эпик переходит в `done` (`hub/epics.py`, `HubEpics._advance_final_run` после зелёного финального
-прогона), хаб пишет в чат Open WebUI сообщение `[devlab] <epic_id>: эпик готов` с идентификатором
-события `epic:<epic_id>:done`. Отправкой ведёт `hub/watch_push.py`, `HubWatchPush.on_epic_done`,
-а список чатов берёт `hub/watch.py`, `HubWatch.epic_watchers` — только подписки на сам id эпика и
-только пока эпик стоит в статусе `protocol.EPIC_DONE`, поэтому остановленный эпик ничего не шлёт.
-Сообщение уходит один раз: `event_id` стабилен, а `_advance` при статусе `done` сразу выходит.
-Сбой отправки (`False` или исключение) не роняет эпик: ошибка логируется в `HubWatchPush._notify`
-и в `HubEpics._announce_done`, статус эпика остаётся записанным.
+`WebUiClient.send` (`hub/webui.py`) при непустом `webui_url` ставит фоновую задачу `_deliver` (не блокируя очередь): читает `GET /api/v1/chats/<chat_id>` для получения `chat.history.currentId` и отправляет `POST /api/chat/completions` с `session_id = "devlab:<event_id>"` и отдельными UUID для `id` и `user_message.id`. Ошибки доставки только логируются; при останове `WebUiClient.close()` дожидается активных задач.
 
-Очередь держит отправителя: `hub/queue_events.py`, `QueueEvents.attach_chat_sender` (собирает `HubWatchPush`),
-`QueueEvents.push_watch` и `QueueEvents.push_review` вызываются **после** коммита изменения статуса
-(`HubQueue.post_from_executor`, `HubQueue.post_from_client` для `MSG_STOP`,
-`QueueReviews.add_review` из `hub/queue_reviews.py`) и задержку коммита не вносят.
-Сбой или `False` от `send` не роняет задание: ошибка логируется, статус остаётся записанным.
-Отправитель собирает `hub/app.py`, `run_hub`, из `[devlab_hub]` (`webui_url`, `webui_token`,
-`webui_model`); при пустом `webui_url` `WebUiClient.send` не отправляет ничего.
+## Тишина GPU и будильник исполнителя
 
-## 2026-12-22: devlab_watch и devlab_unwatch — подписка чата из MCP
+- **Тишина GPU (`silence.py:SilenceService`):** хранится в таблице `state` под ключом `gpu_silence` в формате JSON `SilenceState(until, started_at, set_by)` (`until = null` — бессрочно). Управляется через `GET/POST /api/silence` или Proto-действие `silence`. Во время активной тишины `executor_api.claim` исключает локальные модели (`remote = false`) из выдачи, а облачные выдаются как обычно; в ответе `heartbeat` исполнителю передаётся `silence` и `local_demand = false`.
+- **Будильник (`hub/waker.py:ExecutorWaker`):** раз в 60 с проверяет наличие невыполненной работы (`QueueDispatch.pending_work`: готовые задания в `queued` с учётом `bench_windows` либо непрочитанные команды клиенту→исполнителю кроме `release`). Если исполнитель не слал heartbeat дольше 120 с и тишина GPU не активна, не чаще раза в 10 мин (`WAKE_BACKOFF_S = 600`) вызывает `sa_home_node.wake.ready.ensure_service_ready` для узла `executor_node` с `MemoryWakeCache`.
 
-Чат Open WebUI сам записывается на события: `devlab_watch chat_id ids` (`mcp_inbox.watch`) и
-`devlab_unwatch chat_id ids` (`mcp_inbox.unwatch`). Пустой `ids` — ошибка `watch_ids_empty`.
-Оба возвращают `{"watching": [...]}` — id, на которые чат подписан после вызова; список берёт
-`hub/store.py`, `HubStore.watching` (SQL `WATCHING_SQL`). Подписки хранит `hub/watch.py`, `HubWatch`,
-через `hub/store.py`, `HubStore.watches`: подписка на эпик покрывает его задания, отписка эпика
-снимает и их. Описания инструментов — `resources/tools.en.toml` и `tools.ru.toml`.
+## Proto-сервис `HubService` (9 действий роя)
 
-## 2026-12-20: хуки pre-receive переписываются при старте
+`hub/service.py:HubService` регистрируется на Unix-сокете `devlab_hub.socket` и предоставляет действия шины `sa-home-node`:
 
-Хук `pre-receive` в голых репо хаба запускает `sa_home_devlab.hub.refpolicy` тем python, которым
-хаб завёл репо. После смены окружения (удалили старый venv) хук падал с «not found», хаб отвергал
-любую отправку, и задание вставало: исполнитель без конца повторял push `wip/<id>`, вопрос агента
-не доходил. Теперь `repos.refresh_hooks` при старте хаба переписывает устаревшие и пропавшие хуки
-под текущий python и пишет в журнал, какие репо поправил.
-
-## 2026-12-22: защита БД хаба, резервные копии и core.fsync
-
-- `hub/store.py`, `HubStore.open` открывает `hub.sqlite` с `synchronous="FULL"` и `quick_check=True`
-  (проверка целостности до включения WAL). Отдельная `wake.sqlite` в `sa-home-devlab` не используется
-  (`hub/app.py` держит `MemoryWakeCache`).
-- При провале `quick_check` на старте `hub/app.py`, `run_hub` отправляет одно событие
-  `protocol.EVENT_HUB_DB_CORRUPT` (`devlab_hub_db_corrupt`): через `ctx.broadcast`, либо через
-  временный `ProtoServer` на `cfg.socket`, если передан `ctx.node_socket`. При доставке (`sent > 0`)
-  рядом с БД атомарно пишется маркер дедупликации `hub.corrupt.notified`, чтобы повторные рестарты
-  не спамили владельцу. Бот (`bot/spec.py`, `bot/notify.py`, `render_db_corrupt`) пересылает
-  оповещение владельцам с командой восстановления. Успешный `store.open()` снимает маркер.
-- Резервные копии: `sqlite_backup.py` (без внешних зависимостей) и обёртка `hub/backup.py`.
-  Настройки `[devlab_hub]` (`config.py`, `DevlabHubConfig`): `backup_dir` (по умолчанию
-  `<data_dir>/backups`), `backup_interval_s` (`3600.0`, `0` отключает цикл), `backup_keep` (`48` —
-  двое суток почасовых снимков). Копии снимаются через `sqlite3.backup()`, переводятся в
-  `PRAGMA journal_mode=DELETE`, синхронизируются `fsync`, проверяются `PRAGMA quick_check` через
-  `?mode=ro&immutable=1` и ротируются по числу поколений.
-- Блокировка и восстановление: работающий `run_hub` держит `fcntl.flock`-блокировку на
-  `<data_dir>/hub.lock` (освобождается после закрытия БД или при ошибке старта). Команда
-  `nodectl devlab restore-backup [путь_к_снимку]` (`ctl.py`) берёт ту же блокировку (не зависит от
-  текущего рабочего каталога и пути к сокету) и отказывает, пока хаб запущен. Она проверяет снимок
-  до замены, переносит битую БД в `hub.sqlite.corrupt.<utc>`, удаляет устаревшие `-wal`/`-shm`,
-  кладёт проверенный снимок и снимает `hub.corrupt.notified`.
-  Порядок: `nodectl stop devlab_hub && nodectl devlab restore-backup && nodectl start devlab_hub`.
-- Откат: код до шага 1.1c полностью совместим и с рабочей БД, и со снимками (схема остаётся `v2`,
-  снимки — обычные файлы SQLite в `journal_mode=DELETE`).
-- Голые git-репозитории: в `hub/repos.py`, `REPO_CONFIG` добавлено
-  `"core.fsync": "objects,derived-metadata,reference"`. На старте хаба `repos.ensure_repo_config`
-  дописывает недостающие настройки в существующие репозитории. Проверка `repos.fsck_all`
-  (`git fsck --connectivity-only`) запускается фоновой задачей `hub/app.py`, `fsck_loop` уже после
-  поднятия HTTP (задержка 5 мин, не чаще раза в сутки по отметке `<data_dir>/git.fsck.last`,
-  приоритет `ionice -c3` / `nice -n 19` при наличии, таймаут 15 мин). Таймаут пишется как `WARNING`
-  и не считается повреждением; при реальных повреждениях пишется `ERROR` и уходит одно событие
-  `protocol.EVENT_HUB_GIT_CORRUPT` (`devlab_hub_git_corrupt`) владельцам (`bot/notify.py`,
-  `render_git_corrupt`).
-
-## 2026-12-24: задание-ревью с compare_ref
-
-`devlab_submit(..., compare_ref=...)` (`hub/mcp_jobs.py:submit`) и
-`hub/queue.py:HubQueue.submit` принимают необязательный параметр `compare_ref`, который
-сохраняется в параметрах задания под ключом `protocol.PARAM_COMPARE_REF` (`"compare_ref"`).
-При постановке значение обрезается через `strip()`; пустое не сохраняется.
-
-- В `hub/mcp_jobs.py:submit` непустой `compare_ref` проверяется как ветка хаба: отвергается `..`,
-  вызывается `check_ref_name(compare_ref, "compare_ref")` (ошибка `ref_name_invalid`), а если проект
-  уже зарегистрирован в хабе — `repos.branch_exists(...)` (ошибка `ref_missing`).
-- В `hub/queue.py:HubQueue.submit` непустой `compare_ref` проверяется так же: отвергаются значения,
-  начинающиеся с `-`, содержащие `..` или не совпадающие с `BRANCH_TAIL_RE` (ошибка
-  `ref_name_invalid`).
-- На стороне исполнителя `executor/agent_job_setup.py:prepare_review_diff` материализует
-  унифицированный дифф относительно базового коммита задания (`compare_ref...<base>`) в
-  `<protocol.REVIEW_DIFF_DIR>/<job_id>.diff` (`plans/review/<job_id>.diff`) одновременно в рабочей
-  копии и в baseline, добавляет путь в `info/exclude`, чтобы `diff()` оставался пустым и файл диффа
-  никогда не попадал в коммит, и сохраняет его при возобновлении задания (`agent_job_setup.py`).
-
-## Устройство MCP-инструментов (2026-12-27)
-
-Реестр `hub/mcp_tools.py` хранит порядок `TOOLS`, `TOOLS_BY_NAME`, `visible_tools`, ресурсы и `guide`.
-Обработчики лежат по областям: `hub/mcp_jobs.py` (submit, test, ask, list, status, resume, stop, review),
-`hub/mcp_epics.py`, `hub/mcp_inbox.py` (inbox, ack, send, answer, watch), `hub/mcp_repos.py` (project_*,
-branches, base, read_file, show_diff). Общее: `hub/mcp_core.py` (`Context`, `Param`, `Tool`,
-`check_ref_name`), `hub/mcp_limits.py` (пределы), `hub/mcp_texts.py` (`tool_texts`, `error_text`,
-`model_warnings`), `hub/mcp_views.py` (`job_view`, `live_fields`, `status_message`). Области не
-импортируют реестр. Тесты разложены так же: `tests/unit/test_devlab_hub_mcp*.py`, общие фикстуры и помощники в
-`tests/unit/support/hub_mcp_env.py`.
-
-## 2026-12-29: финальный прогон тестов эпика
-
-Зона: `hub/epic_final.py` (решение по итогу прогона, текст задачи починки), `hub/epics.py`
-(`_advance_final_run`), `hub/schema.py` (версия 3), `hub/watch.py`, `hub/queue_events.py`.
-
-- Когда приняты все задачи, хаб ставит тестовое задание без `cmd` и `args` (полный набор проекта) на
-  `epic/<id>` от имени клиента эпика. Эпик остаётся `running`; в `devlab_epic` поле `final_run`:
-  `job_id`, `job_status`, `fix_rounds`, `failures`, `flaky`.
-- Код 0 — эпик `done`; `flaky` остаётся в `final_run`.
-- Код 1 или 2 со списком упавших — в эпик добавляется одна задача разработчику с именами тестов и первой
-  строкой причины. Модель и профиль — от последней задачи не тестера, файлы тестеров эпика закрыты. После
-  её сдачи прогон повторяется, не больше `EPIC_MAX_FINAL_FIX_ROUNDS` кругов.
-- Другой код (таймаут, убитый процесс), код 1 без списка упавших, `failed`, `stopped` и исчерпанные круги —
-  `waiting_owner` с причиной и `epic_waiting` в ящике. `devlab_epic_resume` ставит новый прогон и обнуляет
-  круги; можно вернуть в очередь и само тестовое задание.
-- Задание прогона и запись о нём в эпике (`final_job_id`) пишутся одной транзакцией, так же задача починки,
-  поэтому перезапуск хаба не ставит второй прогон и не теряет итог.
-- Новый итог уже принятой задачи во время прогона останавливает его и ставит новый.
-- События шины: level low теперь у `test_done` зелёного финального прогона, а не у `done` последней задачи.
-- Откат на прежний код: он отказывает схеме версии 3. Лишние колонки ему не мешают, достаточно
-  `PRAGMA user_version = 2` при остановленном хабе.
+| Действие | Параметры | Назначение |
+|---|---|---|
+| `issue_token` | `name`, `role`, `tools?`, `node?` | Выпуск токена (с валидацией имени узла по `NodeDirectory`) |
+| `revoke_token` | `name`, `role?` | Отзыв активного токена |
+| `silence` | `minutes?`, `off?` | Включение (от 1 мин или бессрочно) / снятие тишины GPU |
+| `owner_inbox` | `since?`, `limit?` (до 200) | Чтение ящика всех клиентов для `DevlabNotifier` (`since < 0` возвращает текущий `max_seq`) |
+| `owner_jobs` | `offset?`, `limit?` (20 / до 50) | Страница активных заданий с шагами, зависимостями, `live`-полями и сводкой активных эпиков |
+| `owner_job` | `id` | Полная карточка задания для Telegram-бота, включая текст последнего вопроса |
+| `owner_task` | `id` | Заголовок и полный текст `task` задания |
+| `owner_post` | `id`, `kind`, `text?`, `model?` | Отправка сообщения (`answer`/`resume`/`stop`/`release`) от имени владельца с пометкой `via = "telegram"` |
+| `owner_epic_post` | `id`, `kind` (`resume` \| `stop`) | Возобновление или останов эпика владельцем |

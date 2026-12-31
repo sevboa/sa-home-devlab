@@ -1,78 +1,54 @@
-# Бот devlab
+# Telegram-интеграция (`bot`)
 
-## Обзор
+Пакет `src/sa_home_devlab/bot/` подключает мастерскую `devlab` к Telegram-боту [sa-home-telegram](https://github.com/sevboa/sa-home-telegram/blob/main/docs/bot.md) через опциональный extra `[bot]` и точку входа `PLUGIN.bot = "sa_home_devlab.bot.spec:BOT"`.
 
-Модуль `src/sa_home_devlab/bot/` содержит интеграцию с Telegram-ботом для управления заданиями devlab и уведомлений о статусе.
+## Компоненты пакета
 
-## Компоненты
+| Модуль | Назначение |
+|---|---|
+| `spec.py` | Спецификация `BOT` (`BotSpec`): команда `/jobs`, роутер `"devlab"` (`order = 50`), маршруты аварийных событий шины (`event_routes`) и хуки жизненного цикла `_on_start` / `_on_stop` |
+| `hub_call.py` | Адресация и вызов хаба по Proto-шине (`hub_address`, `call_hub`, таймаут `CALL_TIMEOUT_S = 15.0`) |
+| `handlers.py` | Обработчики `/jobs`, callback-кнопок списка/карточки `dj:*` и кнопок уведомлений `dl:*` |
+| `notifier.py` | Фоновый опросник `DevlabNotifier` (`POLL_S = 30` с, курсор `devlab_inbox_cursor` в `ctx.app_state`) |
+| `notify.py` | Фильтр `wants_notice`, форматирование уведомлений `compose_text` / `facts_block`, клавиатуры `notice_keyboard` и рендер аварийных алертов `render_db_corrupt` / `render_git_corrupt` |
+| `jobs_view.py` | HTML-рендеринг списка (`render_page`) и карточки задания (`render_card`) в формате `InputRichMessage` |
+| `textfmt.py` | Вспомогательные функции форматирования (`clip`, `format_dhms`, `format_local`) |
 
-### spec.py
+## Связь с хабом (`bot/hub_call.py`)
 
-Определяет спецификацию бота `BOT` с командой `/jobs`, роутером `"devlab"` и хуками `on_start`/`on_stop` для запуска `DevlabNotifier`.
+Бот взаимодействует с `devlab_hub` исключительно через Proto-шину `ctx.node_link.command(...)`:
 
-- `build_router(ctx: BotContext) -> Router` — создаёт роутер с хендлерами `/jobs`, `dj:*` и `dl:*`
-- `_on_start(ctx)` — запускает `DevlabNotifier`
-- `_on_stop(ctx)` — останавливает `DevlabNotifier`
+- Адрес хаба вычисляется в `hub_call.hub_address(ctx)` из секции **`ctx.sections["devlab_hub"].hub_node`** (если `hub_node` пуст — используется локальный узел `node=None`, `service="devlab_hub"`). Секция `devlab_notify` используется только для настройки `facts_max_chars`.
+- Обёртка `handlers.ask_hub` перехватывает `ProtoError` и сетевые исключения (`HUB_UNREACHABLE_ERRORS`), возвращая `HubResult(reply, error)` для отображения владельцу в сообщении или alert-тосте без падения хендлера.
 
-### handlers.py
+## Команда `/jobs` и интерактивные карточки (`handlers.py`, `jobs_view.py`)
 
-Хендлеры для команд бота:
+- **`handle_jobs(message, ctx)`:** запрашивает `owner_jobs` (`offset=0`, `limit=20`) и отправляет rich-страницу через `message.answer_rich(rich_message=..., reply_markup=...)` (при пустом списке заданий и эпиков — текст `"Заданий нет."`).
+- **`render_page`:** отображает шапку со счётчиками статусов (`🟢` выполняется, `🧪` фаза `finish_tests`, `📌` ожидание слота, `❓` ждёт владельца, `⏳` в очереди), секцию активных эпиков `🧩 Эпики` на первой странице и сгруппированный список заданий, где каждый `job_id` — кликабельная ссылка `<tg-button type="callback_data" style="link">` на карточку. При превышении лимита Telegram `TEXT_LIMIT = 4096` страница автоматически сокращается с `PAGE_SIZE = 20` до `SMALL_PAGE_SIZE = 10`.
+- **`handle_jobs_callback(callback, ctx)`:** разбирает callback-данные с префиксом `dj:` и диспетчеризует по коду действия:
+  - `dj:p:<offset>` → `show_page` (перерисовывает страницу через `sa_home_telegram.ui.redraw_rich`, корректируя `offset` через `clamp_offset`);
+  - `dj:c:<job_id>:<offset>` → `show_card` (запрашивает `owner_job`, строит карточку через `render_card` и перерисовывает через `redraw_rich`);
+  - `dj:t:<job_id>` → `send_task_file` (запрашивает `owner_task` и отправляет полный текст задачи документом `task-<job_id>.md` через `BufferedInputFile`);
+  - `dj:s:<job_id>:<offset>` → `show_card(..., confirm_stop=True)` (показывает подтверждение остановки);
+  - `dj:S:<job_id>:<offset>`, `dj:r:<job_id>:<offset>`, `dj:u:<job_id>:<offset>` → `post_from_card` (выполняет `owner_post` с видами `stop`, `release`, `resume` и обновляет карточку).
+- **`handle_dl_callback(callback, ctx)`:** обрабатывает кнопки уведомлений `dl:<code>:<entity_id>` (`rel` → `release`, `stop` → подтверждение `stopc` → `stop`, `res` → `resume`, `epr` → `owner_epic_post(resume)`, `eps` → подтверждение `epsc` → `owner_epic_post(stop)`), после выполнения убирает клавиатуру сообщения.
 
-- `handle_jobs(message, ctx)` — показывает список активных заданий
-- `handle_jobs_callback(callback, ctx)` — кнопки и ссылки `dj:*`: `p` страница, `c` карточка,
-  `t` файл task.md, `s` подтверждение остановки, `S`/`r`/`u` остановить, отпустить, продолжить
-- `handle_dl_callback(callback, ctx)` — кнопки уведомлений `dl:*`
+## Фоновые уведомления и алерты целостности
 
-Хаб зовётся через `ask_hub`: отказ хаба (`ProtoError`) и недоступность показываются владельцу
-тостом-алертом, а не исключением.
+### `DevlabNotifier` (`notifier.py`, `notify.py`)
 
-### notifier.py
+Запускается в `_on_start(ctx)` (`DevlabNotifier(ctx=ctx)`) и останавливается в `_on_stop(ctx)`. Получатели определяются динамически по подпискам бота (`ctx.book.accepting(protocol.EVENT_OWNER_NOTICE)` — событие `devlab_notice`), а не по флагу всех владельцев: нужные чаты можно включать через `event_types` или исключать через `except_event_types`.
 
-`DevlabNotifier` — фоновая задача для опроса inbox хаба и отправки уведомлений подписанным чатам.
-Получатели — подписки бота, принимающие событие `devlab_notice`; порча базы и git хаба идёт событиями
-`devlab_hub_db_corrupt` и `devlab_hub_git_corrupt`. Чат отключается через `except_event_types`.
+- Раз в `POLL_S = 30` с (или немедленно по `kick()`) читает курсор `devlab_inbox_cursor` из `ctx.app_state` и вызывает `owner_inbox`.
+- При первом запуске (курсор отсутствует) передаёт `since = -1` и сохраняет возвращённый `cursor`, не отправляя исторические сообщения.
+- Уведомления отправляются через `ctx.notifier.send_direct(subscription.chat_id, text, reply_markup=..., dedup_key=f"devlab:{seq}")` только если `wants_notice(message)` истинно:
+  - тип задания `agent`;
+  - вид сообщения — `question` (только пока статус задания `waiting_owner`), `done` или `failed`;
+  - максимальная длина текстового блока управляется `devlab_notify.facts_max_chars` (по умолчанию `1500`).
 
-- `tick()` — один проход: читает курсор из `ctx.app_state`, вызывает `owner_inbox`, отправляет уведомления через `ctx.notifier.send_direct()`
-- `start()` / `stop()` — управление задачей
-- `kick()` — форсированный запуск следующего прохода
+### Аварийные маршруты шины (`spec.py:BOT.event_routes`)
 
-Курсор хранится в `ctx.app_state` под ключом `devlab_inbox_cursor`. При первом запуске (курсора нет) сохраняется курсор из ответа хаба, но уведомления не отправляются.
+Помимо опроса ящика, `BOT` подписывается на системные события шины ноды и рассылает их чатам, принимающим соответствующий тип события (`ctx.book.accepting(...)`, управляются через `event_types` / `except_event_types`):
 
-### jobs_view.py
-
-Функции рендеринга списка заданий и карточек:
-
-- `render_page(jobs, offset, total, now, counts, epics)` — HTML-страница списка с клавиатурой
-- `render_card(job, offset, now, confirm_stop)` — карточка одного задания
-
-### notify.py
-
-Функции форматирования уведомлений:
-
-- `compose_text(message, max_chars)` — текст уведомления из сообщения inbox
-- `wants_notice(message)` — проверка, нужно ли уведомление
-- `notice_keyboard(kind, job_id, epic_id)` — клавиатура для кнопок действий
-
-## Изменения
-
-**2026-12-13** (0.1.12): `/jobs` вернулся к виду прототипа sa-home-bot (`bot/devlab_jobs_view.py`):
-id задания в строке — ссылка `tg-button` на карточку; в шапке счётчики 🟢🧪📌❓⏳; секция эпиков
-на первой странице; в строке шаг, активное время, зависимость ⛓, роль и место в эпике; листание ⬅️➡️.
-Карточка показывает основу, ветку, эпик, зависимости, токены, окно контекста, последний шаг и вопрос,
-кнопки «📄 Задача» (файл task.md), «Остановить» с подтверждением, «Отпустить спать», «Продолжить».
-Проект в строке списка не пишется, как и в прототипе: он есть в карточке.
-
-**2026-12-10**: Список заданий, пагинация и карточка задания отправляются как rich-сообщение:
-`handle_jobs` зовёт `message.answer_rich(rich_message=, reply_markup=)`, `handle_dj_p` и `handle_dj_c`
-— `sa_home_telegram.ui.redraw_rich(callback, rich, markup)`. Раньше `rich_msg.html` уходил в обычный
-`message.answer`/`edit_text`, и Telegram отвечал `Unsupported start tag "p"`. Текстовый аргумент и
-`parse_mode` в этих трёх путях больше не передаются; ответ «Заданий нет.» и `handle_dl_callback`
-не тронуты. Тесты: `tests/unit/test_devlab_bot_rich.py`, `tests/unit/test_devlab_bot_integration.py`.
-
-**2026-12-08**: Перевод бота на реальные API sa_home_telegram:
-- Хендлеры используют `ctx.node_link.command(action, args, dst=Address(...), timeout=...)` вместо несуществующего `ctx.hub.owner_jobs()`
-- `DevlabNotifier` использует `ctx.app_state.get/set` вместо `store.get_state/set_state`
-- Отправка уведомлений через `ctx.notifier.send_direct(chat_id, text, reply_markup=, dedup_key=)`
-- Адрес хаба берётся из `ctx.sections["devlab_notify"].hub_node`
-- Время берётся из `datetime.now(UTC)` вместо `ctx.now`
-- Тесты переписаны на фейки с реальными сигнатурами API
+- `protocol.EVENT_HUB_DB_CORRUPT` (`devlab_hub_db_corrupt`) → `_handle_db_corrupt` → `notify.render_db_corrupt(data)` (файл БД, ошибка, каталог снимков и команда восстановления, `dedup_key = "devlab-db-corrupt:<env.id>"`);
+- `protocol.EVENT_HUB_GIT_CORRUPT` (`devlab_hub_git_corrupt`) → `_handle_git_corrupt` → `notify.render_git_corrupt(data)` (каталог `git_root` и список повреждённых bare-репозиториев, `dedup_key = "devlab-git-corrupt:<env.id>"`).
