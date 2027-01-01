@@ -24,22 +24,31 @@ def root(monkeypatch):
 
 
 @pytest.fixture
-def settings():
-    from support.fixups_world import make_settings
-    return make_settings(["devlab"])
+def config():
+    from support.fixups_world import make_config
+
+    return make_config()
 
 
 @pytest.mark.parametrize(
     ("assignments", "expected"),
     [(["devlab"], DEVLAB_IDS), (["devlab_models"], DEVLAB_IDS), (["llm"], set())],
 )
-def test_devlab_fixups_follow_assignments(root, assignments, expected):
-    from support.fixups_world import make_settings
+def test_plugin_gives_fix_command_its_fixups_by_assignment(tmp_path, assignments, expected):
+    from sa_home_node.config import load_config
+    from sa_home_node.fixups.core import FixupContext
+    from sa_home_node.fixups.registry import collect
+    from sa_home_node.host import current
 
-    from sa_home_devlab.fixups.devlab import devlab_fixups
+    from sa_home_devlab import PLUGIN
 
-    ids = {f.id for f in devlab_fixups(make_settings(assignments))}
-    assert ids & DEVLAB_IDS == expected
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(
+        f'[node]\nid = "n1"\nassignments = {json.dumps(assignments)}\n', encoding="utf-8"
+    )
+    ctx = FixupContext.build(load_config(config_path), current(), [PLUGIN])
+
+    assert {fixup.id for fixup in collect(ctx, [PLUGIN])} & DEVLAB_IDS == expected
 
 
 def test_subid_parsing_on_existing_content():
@@ -58,39 +67,39 @@ def test_subid_parsing_on_existing_content():
         (EXISTING_SUBIDS + "devlab:231072:65536\n", EXISTING_SUBIDS + "devlab:231072:65536\n", True),
     ],
 )
-def test_subids_check_needs_both_files(root, settings, subuid, subgid, ok):
+def test_subids_check_needs_both_files(root, config, subuid, subgid, ok):
     from sa_home_devlab.fixups.devlab import SUBGID_FILE, SUBUID_FILE, make_devlab_subids_fixup
 
     root.files[str(SUBUID_FILE)] = subuid
     root.files[str(SUBGID_FILE)] = subgid
-    assert make_devlab_subids_fixup(settings).check() is ok
+    assert make_devlab_subids_fixup(config).check() is ok
 
 
-def test_subids_apply_adds_range_after_highest_taken(root, settings):
+def test_subids_apply_adds_range_after_highest_taken(root, config):
     from sa_home_devlab.fixups.devlab import SUBGID_FILE, SUBUID_FILE, make_devlab_subids_fixup
 
     root.files[str(SUBUID_FILE)] = EXISTING_SUBIDS
     root.files[str(SUBGID_FILE)] = EXISTING_SUBIDS
-    make_devlab_subids_fixup(settings).apply()
+    make_devlab_subids_fixup(config).apply()
     span = "231072-296607"
     assert root.sudo_commands("usermod") == [
         ["usermod", "--add-subuids", span, "--add-subgids", span, "devlab"]
     ]
 
 
-def test_subids_apply_refuses_without_user(root, settings):
+def test_subids_apply_refuses_without_user(root, config):
     from sa_home_devlab.fixups import FixupError
     from sa_home_devlab.fixups.devlab import make_devlab_subids_fixup
 
     root.outputs["getent passwd devlab"] = None
     with pytest.raises(FixupError):
-        make_devlab_subids_fixup(settings).apply()
+        make_devlab_subids_fixup(config).apply()
 
 
-def test_user_fixup_creates_system_user_with_home_under_root(root, settings):
+def test_user_fixup_creates_system_user_with_home_under_root(root, config):
     from sa_home_devlab.fixups.devlab import make_devlab_user_fixup
 
-    fixup = make_devlab_user_fixup(settings)
+    fixup = make_devlab_user_fixup(config)
     root.outputs["getent passwd devlab"] = None
     assert fixup.check() is False
     fixup.apply()
@@ -112,10 +121,10 @@ def test_user_fixup_creates_system_user_with_home_under_root(root, settings):
     ]
 
 
-def test_linger_check_reads_linger_dir(root, settings):
+def test_linger_check_reads_linger_dir(root, config):
     from sa_home_devlab.fixups.devlab import make_devlab_linger_fixup
 
-    fixup = make_devlab_linger_fixup(settings)
+    fixup = make_devlab_linger_fixup(config)
     assert fixup.check() is False
     fixup.apply()
     assert root.sudo_commands("loginctl") == [["loginctl", "enable-linger", "devlab"]]
@@ -123,7 +132,7 @@ def test_linger_check_reads_linger_dir(root, settings):
     assert fixup.check() is True
 
 
-def test_sudoers_fixup_installs_exact_wrapper_and_snippet(root, settings, monkeypatch):
+def test_sudoers_fixup_installs_exact_wrapper_and_snippet(root, config, monkeypatch):
     from sa_home_devlab.fixups.devlab import (
         DEVLAB_SUDOERS_FILE,
         DEVLAB_WRAPPER_PATH,
@@ -132,7 +141,7 @@ def test_sudoers_fixup_installs_exact_wrapper_and_snippet(root, settings, monkey
     from sa_home_devlab.fixups.privileged import SUDOERS_DIR
 
     monkeypatch.setattr("sa_home_devlab.fixups.devlab.getuser", lambda: "testuser")
-    fixup = make_devlab_sudoers_fixup(settings)
+    fixup = make_devlab_sudoers_fixup(config)
     assert fixup.check() is False
     fixup.apply()
     assert fixup.check() is True
@@ -153,11 +162,11 @@ def test_podman_check_needs_podman_and_newuidmap(root, missing, ok):
     assert INSTALL_PODMAN.check() is ok
 
 
-def test_cpu_weight_fixup_writes_dropin_for_the_devlab_user_slice(root, settings):
+def test_cpu_weight_fixup_writes_dropin_for_the_devlab_user_slice(root, config):
     from sa_home_devlab.fixups.devlab import make_devlab_cpu_weight_fixup
 
     root.outputs["id -u devlab"] = "991\n"
-    fixup = make_devlab_cpu_weight_fixup(settings)
+    fixup = make_devlab_cpu_weight_fixup(config)
     dropin = "/etc/systemd/system/user-991.slice.d/50-sa-home-devlab.conf"
     assert fixup.check() is False
     fixup.apply()
@@ -168,12 +177,12 @@ def test_cpu_weight_fixup_writes_dropin_for_the_devlab_user_slice(root, settings
     assert fixup.check() is False
 
 
-def test_cpu_weight_fixup_needs_the_user(root, settings):
+def test_cpu_weight_fixup_needs_the_user(root, config):
     from sa_home_devlab.fixups import FixupError
     from sa_home_devlab.fixups.devlab import make_devlab_cpu_weight_fixup
 
     root.outputs["id -u devlab"] = None
-    fixup = make_devlab_cpu_weight_fixup(settings)
+    fixup = make_devlab_cpu_weight_fixup(config)
     assert fixup.check() is False
     with pytest.raises(FixupError):
         fixup.apply()
@@ -183,12 +192,12 @@ DELEGATE_DROPIN = "/etc/systemd/system/user@991.service.d/50-sa-home-devlab-dele
 CONTROLLERS = "/sys/fs/cgroup/user.slice/user-991.slice/user@991.service/cgroup.controllers"
 
 
-def test_delegate_fixup_writes_dropin_and_restarts_the_user_manager(root, settings):
+def test_delegate_fixup_writes_dropin_and_restarts_the_user_manager(root, config):
     from sa_home_devlab.fixups.devlab import make_devlab_delegate_fixup
 
     root.outputs["id -u devlab"] = "991\n"
     root.files[CONTROLLERS] = "cpu memory pids\n"
-    fixup = make_devlab_delegate_fixup(settings)
+    fixup = make_devlab_delegate_fixup(config)
     assert fixup.check() is False
     fixup.apply()
     assert root.installed[DELEGATE_DROPIN] == "[Service]\nDelegate=cpu cpuset io memory pids\n"
@@ -203,11 +212,11 @@ def test_delegate_fixup_writes_dropin_and_restarts_the_user_manager(root, settin
     assert fixup.check() is False
 
 
-def test_delegate_fixup_starts_manager_that_did_not_come_up(root, settings):
+def test_delegate_fixup_starts_manager_that_did_not_come_up(root, config):
     from sa_home_devlab.fixups.devlab import make_devlab_delegate_fixup
 
     root.outputs["id -u devlab"] = "991\n"
-    fixup = make_devlab_delegate_fixup(settings)
+    fixup = make_devlab_delegate_fixup(config)
     fixup.apply()
     assert ["systemctl", "start", "user@991.service"] in root.sudo_commands("systemctl")
     root.calls.clear()
@@ -216,33 +225,33 @@ def test_delegate_fixup_starts_manager_that_did_not_come_up(root, settings):
     assert ["systemctl", "start", "user@991.service"] not in root.sudo_commands("systemctl")
 
 
-def test_delegate_fixup_needs_the_user(root, settings):
+def test_delegate_fixup_needs_the_user(root, config):
     from sa_home_devlab.fixups import FixupError
     from sa_home_devlab.fixups.devlab import make_devlab_delegate_fixup
 
     root.outputs["id -u devlab"] = None
-    fixup = make_devlab_delegate_fixup(settings)
+    fixup = make_devlab_delegate_fixup(config)
     assert fixup.check() is False
     with pytest.raises(FixupError):
         fixup.apply()
 
 
-def test_wrapper_content_has_pause_subcommands(settings):
+def test_wrapper_content_has_pause_subcommands(config):
     from sa_home_devlab.fixups.devlab import devlab_wrapper_content
 
-    content = devlab_wrapper_content(settings)
+    content = devlab_wrapper_content(config)
     assert "pause|unpause)" in content and "interrupt)" in content
 
 
 def _setup_fake_wrapper(tmp_path: Path, podman_body: str = ""):
-    from support.fixups_world import make_settings
+    from support.fixups_world import make_config
 
     from sa_home_devlab.fixups.devlab import devlab_wrapper_content
 
-    cfg = make_settings(["devlab"])
-    cfg.devlab.root = str(tmp_path / "root")
-    cfg.devlab.work_dir = str(tmp_path / "executor")
-    home = Path(cfg.devlab.root) / "home"
+    cfg = make_config()
+    cfg.root = str(tmp_path / "root")
+    cfg.work_dir = str(tmp_path / "executor")
+    home = Path(cfg.root) / "home"
     (home / "work").mkdir(parents=True)
     wrapper = tmp_path / "wrapper.sh"
     wrapper.write_text(devlab_wrapper_content(cfg), encoding="utf-8")
@@ -261,7 +270,7 @@ def _setup_fake_wrapper(tmp_path: Path, podman_body: str = ""):
     )
     podman.chmod(0o755)
     env = {"PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}
-    return wrapper, calls_log, home, Path(cfg.devlab.work_dir) / "proxy", env
+    return wrapper, calls_log, home, Path(cfg.work_dir) / "proxy", env
 
 
 def test_wrapper_cli_run_passes_exact_podman_args_with_json_and_spaces(tmp_path: Path):

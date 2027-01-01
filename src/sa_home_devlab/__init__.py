@@ -45,6 +45,7 @@ PLUGIN = Plugin(
         ("devlab_models", DevlabModelsConfig),
         ("devlab_notify", DevlabNotifyConfig),
     ),
+    fixups="sa_home_devlab.fixups.devlab:devlab_fixups",
     bot="sa_home_devlab.bot.spec:BOT",
     ctl_commands="sa_home_devlab.ctl:CTL_COMMANDS",
 )

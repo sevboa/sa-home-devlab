@@ -102,11 +102,7 @@ class FakeRoot:
         return [c for c in self.sudo_calls if c[0] == command]
 
 
-def make_settings(assignments: list[str]):
-    from unittest.mock import MagicMock
+def make_config():
+    from sa_home_devlab.config import DevlabConfig
 
-    settings = MagicMock()
-    settings.node.assignments = assignments
-    settings.devlab.user = "devlab"
-    settings.devlab.root = "/models/sa-home/devlab"
-    return settings
+    return DevlabConfig(user="devlab", root="/models/sa-home/devlab")

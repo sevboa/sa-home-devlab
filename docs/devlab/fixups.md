@@ -1,6 +1,6 @@
 # Фиксапы хоста и sudo-обёртка `devlab`
 
-Модуль `src/sa_home_devlab/fixups/devlab.py` предоставляет системные фиксапы для команды `sa-home-node fix` (общий механизм описан в [fixups.md](https://github.com/sevboa/sa-home-node/blob/main/docs/fixups.md)). Функция `devlab_fixups(settings)` возвращает 7 фиксапов, если узел имеет роль `devlab` или `devlab_models` в `settings.node.assignments`; на остальных узлах возвращается пустой список.
+Модуль `src/sa_home_devlab/fixups/devlab.py` предоставляет системные фиксапы для команды `sa-home-node fix` (общий механизм описан в [fixups.md](https://github.com/sevboa/sa-home-node/blob/main/docs/fixups.md)). Плагин отдаёт команде функцию `devlab_fixups(ctx)` с 7 фиксапами; `sa-home-node fix` показывает их на узлах с назначением `devlab` или `devlab_models`.
 
 Модуль `src/sa_home_devlab/fixups/privileged.py` реэкспортирует привилегированные помощники из `sa_home_node.fixups.privileged` (`run_sudo`, `install_root_file`, `install_sudoers_snippet`, `install_package`, `find_executable`, `file_matches`, `path_exists`, `read_text_if_exists`, `unit_is_active`).
 

@@ -139,10 +139,8 @@ def _ext_cfg(tmp_path: Path, **defaults: Any) -> DevlabConfig:
 
 
 def test_proxy_dir_single_source_with_fixups(tmp_path: Path) -> None:
-    from types import SimpleNamespace
-
     cfg = _ext_cfg(tmp_path)
-    assert str(proxy_dir_of(cfg)) == devlab_proxy_dir(SimpleNamespace(devlab=cfg))  # type: ignore[arg-type]
+    assert str(proxy_dir_of(cfg)) == devlab_proxy_dir(cfg)
     assert proxy_socket_of(cfg) == proxy_dir_of(cfg) / "external.sock"
 
 

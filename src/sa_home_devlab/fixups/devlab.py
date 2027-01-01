@@ -3,9 +3,8 @@ from __future__ import annotations
 import subprocess
 from getpass import getuser
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from sa_home_node.fixups.core import Fixup, FixupError
+from sa_home_node.fixups.core import Fixup, FixupContext, FixupError
 from sa_home_node.fixups.needs import assigned
 from sa_home_node.fixups.privileged import (
     SUDOERS_DIR,
@@ -20,11 +19,8 @@ from sa_home_node.fixups.privileged import (
     unit_is_active,
 )
 
-if TYPE_CHECKING:
-    from sa_home_devlab.config import Settings
-
 from sa_home_devlab import protocol
-from sa_home_devlab.config import proxy_dir_of
+from sa_home_devlab.config import DevlabConfig, proxy_dir_of
 
 PODMAN_PACKAGES = ("podman", "uidmap", "passt")
 DEVLAB_WRAPPER_PATH = Path("/usr/local/libexec/sa-home-devlab")
@@ -41,12 +37,12 @@ SUBID_FIRST = 100000
 SUBID_COUNT = 65536
 
 
-def devlab_home(settings: Settings) -> str:
-    return f"{settings.devlab.root}/home"
+def devlab_home(config: DevlabConfig) -> str:
+    return f"{config.root}/home"
 
 
-def devlab_proxy_dir(settings: Settings) -> str:
-    return str(proxy_dir_of(settings.devlab))
+def devlab_proxy_dir(config: DevlabConfig) -> str:
+    return str(proxy_dir_of(config))
 
 
 def _podman_check() -> bool:
@@ -71,11 +67,11 @@ def _user_exists(user: str) -> bool:
     return subprocess.run(["getent", "passwd", user], check=False, capture_output=True).returncode == 0
 
 
-def make_devlab_user_fixup(settings: Settings) -> Fixup:
-    user = settings.devlab.user
+def make_devlab_user_fixup(config: DevlabConfig) -> Fixup:
+    user = config.user
 
     def apply() -> None:
-        run_sudo(["install", "-d", "-m", "0755", settings.devlab.root])
+        run_sudo(["install", "-d", "-m", "0755", config.root])
         run_sudo(
             [
                 "useradd",
@@ -83,7 +79,7 @@ def make_devlab_user_fixup(settings: Settings) -> Fixup:
                 "--user-group",
                 "--create-home",
                 "--home-dir",
-                devlab_home(settings),
+                devlab_home(config),
                 "--shell",
                 "/usr/sbin/nologin",
                 user,
@@ -92,7 +88,7 @@ def make_devlab_user_fixup(settings: Settings) -> Fixup:
 
     return Fixup(
         id="devlab-user",
-        title=f"Создать пользователя {user} (дом в {devlab_home(settings)})",
+        title=f"Создать пользователя {user} (дом в {devlab_home(config)})",
         needed=assigned("devlab", "devlab_models"),
         check=lambda: _user_exists(user),
         apply=apply,
@@ -120,8 +116,8 @@ def _read_subids() -> tuple[str, str]:
         return "", ""
 
 
-def make_devlab_subids_fixup(settings: Settings) -> Fixup:
-    user = settings.devlab.user
+def make_devlab_subids_fixup(config: DevlabConfig) -> Fixup:
+    user = config.user
 
     def check() -> bool:
         uids, gids = _read_subids()
@@ -144,8 +140,8 @@ def make_devlab_subids_fixup(settings: Settings) -> Fixup:
     )
 
 
-def make_devlab_linger_fixup(settings: Settings) -> Fixup:
-    user = settings.devlab.user
+def make_devlab_linger_fixup(config: DevlabConfig) -> Fixup:
+    user = config.user
     return Fixup(
         id="devlab-linger",
         title=f"Включить linger для {user} (контейнеры живут без входа)",
@@ -169,8 +165,8 @@ def cpu_weight_dropin_path(uid: str) -> Path:
     return SYSTEMD_UNIT_DIR / f"user-{uid}.slice.d" / CPU_WEIGHT_DROPIN
 
 
-def make_devlab_cpu_weight_fixup(settings: Settings) -> Fixup:
-    user = settings.devlab.user
+def make_devlab_cpu_weight_fixup(config: DevlabConfig) -> Fixup:
+    user = config.user
 
     def check() -> bool:
         uid = _user_uid(user)
@@ -222,8 +218,8 @@ def _manager_has_cpuset(uid: str) -> bool:
     return content is not None and "cpuset" in content.split()
 
 
-def make_devlab_delegate_fixup(settings: Settings) -> Fixup:
-    user = settings.devlab.user
+def make_devlab_delegate_fixup(config: DevlabConfig) -> Fixup:
+    user = config.user
 
     def check() -> bool:
         uid = _user_uid(user)
@@ -258,9 +254,9 @@ def make_devlab_delegate_fixup(settings: Settings) -> Fixup:
     )
 
 
-def devlab_wrapper_content(settings: Settings) -> str:
-    home = devlab_home(settings)
-    proxy_dir = devlab_proxy_dir(settings)
+def devlab_wrapper_content(config: DevlabConfig) -> str:
+    home = devlab_home(config)
+    proxy_dir = devlab_proxy_dir(config)
     return f"""#!/bin/sh
 set -eu
 umask 077
@@ -445,42 +441,41 @@ esac
 """
 
 
-def devlab_sudoers_content(settings: Settings, user: str) -> str:
-    return f"{user} ALL=({settings.devlab.user}) NOPASSWD: {DEVLAB_WRAPPER_PATH} *\n"
+def devlab_sudoers_content(config: DevlabConfig, user: str) -> str:
+    return f"{user} ALL=({config.user}) NOPASSWD: {DEVLAB_WRAPPER_PATH} *\n"
 
 
-def make_devlab_sudoers_fixup(settings: Settings) -> Fixup:
+def make_devlab_sudoers_fixup(config: DevlabConfig) -> Fixup:
     user = getuser()
 
     def check() -> bool:
-        return file_matches(DEVLAB_WRAPPER_PATH, devlab_wrapper_content(settings)) and file_matches(
-            SUDOERS_DIR / DEVLAB_SUDOERS_FILE, devlab_sudoers_content(settings, user)
+        return file_matches(DEVLAB_WRAPPER_PATH, devlab_wrapper_content(config)) and file_matches(
+            SUDOERS_DIR / DEVLAB_SUDOERS_FILE, devlab_sudoers_content(config, user)
         )
 
     def apply() -> None:
         install_root_file(
-            DEVLAB_WRAPPER_PATH, devlab_wrapper_content(settings), mode="0755", make_parents=True
+            DEVLAB_WRAPPER_PATH, devlab_wrapper_content(config), mode="0755", make_parents=True
         )
-        install_sudoers_snippet(DEVLAB_SUDOERS_FILE, devlab_sudoers_content(settings, user))
+        install_sudoers_snippet(DEVLAB_SUDOERS_FILE, devlab_sudoers_content(config, user))
 
     return Fixup(
         id="devlab-sudoers",
-        title=f"Обёртка {DEVLAB_WRAPPER_PATH} и sudo без пароля от {settings.devlab.user}",
+        title=f"Обёртка {DEVLAB_WRAPPER_PATH} и sudo без пароля от {config.user}",
         needed=assigned("devlab", "devlab_models"),
         check=check,
         apply=apply,
     )
 
 
-def devlab_fixups(settings: Settings) -> list[Fixup]:
-    if not any(a in ("devlab", "devlab_models") for a in settings.node.assignments):
-        return []
+def devlab_fixups(ctx: FixupContext) -> list[Fixup]:
+    config = ctx.section("devlab", DevlabConfig)
     return [
         INSTALL_PODMAN,
-        make_devlab_user_fixup(settings),
-        make_devlab_subids_fixup(settings),
-        make_devlab_linger_fixup(settings),
-        make_devlab_cpu_weight_fixup(settings),
-        make_devlab_delegate_fixup(settings),
-        make_devlab_sudoers_fixup(settings),
+        make_devlab_user_fixup(config),
+        make_devlab_subids_fixup(config),
+        make_devlab_linger_fixup(config),
+        make_devlab_cpu_weight_fixup(config),
+        make_devlab_delegate_fixup(config),
+        make_devlab_sudoers_fixup(config),
     ]
