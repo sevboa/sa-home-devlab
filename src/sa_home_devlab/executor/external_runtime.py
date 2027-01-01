@@ -344,7 +344,7 @@ class ExternalRuntime:
                 log.warning("Опрос квоты после %s не удался: %s", job.id, exc)
             if tracker is None:
                 return
-            monitor.finish_job_tracker(tracker)
+            monitor.finish_job_tracker(job.id, tracker)
             tokens = (
                 (
                     result.tokens_in,

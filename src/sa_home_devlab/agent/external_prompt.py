@@ -12,9 +12,10 @@ def _external_block(allow_ask_owner: bool) -> str:
         f"- To delete a file, include a line `{DELETE_MARKER} <relative/path>` in your final "
         "response; do not delete or empty the file yourself.",
         "- There is no git and no network access; do not use web search or subagents.",
-        "- Do not run tests yourself if no test runner is available; devlab runs checks and "
-        "tests automatically after your final response.",
-        "- Your final response is the task summary in Russian.",
+        "- Shell commands are disabled: do not try to run tests or linters; devlab runs them "
+        "after your final response and returns the errors to you.",
+        "- Your final response is the task summary in Russian and becomes the commit message. "
+        "First line: one sentence of at most 72 characters; no Markdown links in the text.",
     ]
     if allow_ask_owner:
         lines.insert(

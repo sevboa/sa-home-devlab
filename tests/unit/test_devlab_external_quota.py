@@ -185,7 +185,7 @@ async def test_quota_weekly_reset_and_slight_rise(tmp_path: Path) -> None:
     await ledger.open()
     try:
         external, defaults = _config()
-        samples = iter([0.80, 0.75, 1.00, 0.96, 0.965, 0.95])
+        samples = iter([0.80, 0.75, 1.00, 0.96, 0.969, 0.94])
 
         async def runner(argv: Sequence[str]) -> tuple[int, str, str]:
             return 0, _usage_payload(next(samples), 0.90), ""
@@ -199,7 +199,7 @@ async def test_quota_weekly_reset_and_slight_rise(tmp_path: Path) -> None:
         assert (await monitor.poll()).daily_spent_pct == pytest.approx(9.0)
         assert (await monitor.poll()).daily_spent_pct == pytest.approx(9.0)
         last = await monitor.poll()
-        assert last.daily_spent_pct == pytest.approx(10.5)
+        assert last.daily_spent_pct == pytest.approx(11.0)
         assert last.quota_ok is False
     finally:
         await ledger.close()
@@ -306,15 +306,70 @@ async def test_quota_new_day_carries_previous_remaining(tmp_path: Path) -> None:
         await ledger.close()
 
 
+async def test_late_usage_is_charged_to_the_finished_job_within_window(tmp_path: Path) -> None:
+    ledger = ExternalLedger(tmp_path)
+    await ledger.open()
+    try:
+        external, defaults = _config()
+        samples = iter([0.80, 0.797, 0.78, 0.785, 0.70])
+        now = [0.0]
+
+        async def runner(argv: Sequence[str]) -> tuple[int, str, str]:
+            return 0, _usage_payload(next(samples), 0.90), ""
+
+        monitor = ExternalQuotaMonitor(
+            "agy-1",
+            external,
+            defaults,
+            ledger,
+            runner,
+            today_fn=lambda: "2026-12-31",
+            clock=lambda: now[0],
+        )
+        await monitor.poll()
+        tracker = await monitor.start_job_tracker("job-late")
+        await monitor.poll()
+        monitor.finish_job_tracker("job-late", tracker)
+        await ledger.record_job(
+            JobUsageRecord(
+                job_id="job-late",
+                day="2026-12-31",
+                alias="agy-1",
+                cli_model="model-alpha",
+                profile="executor",
+                project="demo",
+                input_tokens=1,
+                cache_read_tokens=0,
+                output_tokens=1,
+                thinking_tokens=0,
+                weekly_pct=tracker.spent_weekly_pct,
+                five_h_pct=0.0,
+                turns=1,
+                duration_s=1.0,
+                status="finished",
+            )
+        )
+        charged = []
+        for moment in (300.0, 600.0, 2000.0):
+            now[0] = moment
+            await monitor.poll()
+            record = await ledger.get_job("job-late")
+            assert record is not None
+            charged.append(record.weekly_pct)
+        assert charged == pytest.approx([2.0, 2.0, 2.0])
+    finally:
+        await ledger.close()
+
+
 def test_job_quota_tracker_limit_check() -> None:
     tracker = JobQuotaTracker(10.0, initial_weekly_pct=80.0, initial_five_h_pct=90.0)
     tracker.record(74.0, 82.0)
     assert tracker.limit_check() is None
     tracker.record(75.0, 83.0)
     assert tracker.limit_check() is None
-    tracker.record(70.0, 77.0)
+    tracker.record(69.0, 77.0)
     assert tracker.spent_weekly_pct == pytest.approx(11.0)
-    assert tracker.spent_five_h_pct == pytest.approx(14.0)
+    assert tracker.spent_five_h_pct == pytest.approx(13.0)
     reason = tracker.limit_check()
     assert reason is not None
     assert "11.0%" in reason

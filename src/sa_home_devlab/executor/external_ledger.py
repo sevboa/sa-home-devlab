@@ -137,6 +137,13 @@ class ExternalLedger:
         async with self._db.transaction() as connection:
             await connection.execute(JOB_USAGE_UPSERT_SQL, values)
 
+    async def update_job_quota(self, job_id: str, weekly_pct: float, five_h_pct: float) -> None:
+        async with self._db.transaction() as connection:
+            await connection.execute(
+                "UPDATE job_usage SET weekly_pct = ?, five_h_pct = ? WHERE job_id = ?",
+                (weekly_pct, five_h_pct, job_id),
+            )
+
     async def get_job(self, job_id: str) -> JobUsageRecord | None:
         cursor = await self._db.conn.execute(
             f"SELECT {JOB_USAGE_COLUMNS} FROM job_usage WHERE job_id = ?",

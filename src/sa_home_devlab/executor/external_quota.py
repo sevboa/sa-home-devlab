@@ -14,6 +14,8 @@ from sa_home_devlab.executor.external_ledger import ExternalLedger
 WINDOW_WEEKLY = "weekly"
 WINDOW_FIVE_HOURS = "5h"
 PERCENT_SCALE = 100.0
+RESET_RISE_PCT = 3.0
+LATE_USAGE_WINDOW_S = 900.0
 USAGE_COMMAND = ("usage", "--json")
 
 UsageRunner = Callable[[Sequence[str]], Awaitable[tuple[int, str, str]]]
@@ -21,6 +23,15 @@ UsageRunner = Callable[[Sequence[str]], Awaitable[tuple[int, str, str]]]
 
 def fraction_to_percent(fraction: float) -> float:
     return fraction * PERCENT_SCALE
+
+
+def drop_below_floor(floor_pct: float | None, current_pct: float) -> tuple[float, float]:
+    # WHY: the service answers late and from stale copies, a small rise is noise, not a refund
+    if floor_pct is None or current_pct - floor_pct >= RESET_RISE_PCT:
+        return 0.0, current_pct
+    if current_pct < floor_pct:
+        return floor_pct - current_pct, current_pct
+    return 0.0, floor_pct
 
 
 def _local_today() -> str:
@@ -82,19 +93,17 @@ class JobQuotaTracker:
         spent_five_h_pct: float = 0.0,
     ) -> None:
         self._max_job_weekly_pct = max_job_weekly_pct
-        self._last_weekly_pct = initial_weekly_pct
-        self._last_five_h_pct = initial_five_h_pct
+        self._weekly_floor_pct = initial_weekly_pct
+        self._five_h_floor_pct = initial_five_h_pct
         self.spent_weekly_pct = spent_weekly_pct
         self.spent_five_h_pct = spent_five_h_pct
 
     def record(self, weekly_pct: float, five_h_pct: float | None = None) -> None:
-        if self._last_weekly_pct is not None and weekly_pct < self._last_weekly_pct:
-            self.spent_weekly_pct += self._last_weekly_pct - weekly_pct
-        self._last_weekly_pct = weekly_pct
+        drop, self._weekly_floor_pct = drop_below_floor(self._weekly_floor_pct, weekly_pct)
+        self.spent_weekly_pct += drop
         if five_h_pct is not None:
-            if self._last_five_h_pct is not None and five_h_pct < self._last_five_h_pct:
-                self.spent_five_h_pct += self._last_five_h_pct - five_h_pct
-            self._last_five_h_pct = five_h_pct
+            drop, self._five_h_floor_pct = drop_below_floor(self._five_h_floor_pct, five_h_pct)
+            self.spent_five_h_pct += drop
 
     def limit_check(self) -> str | None:
         if self.spent_weekly_pct >= self._max_job_weekly_pct:
@@ -161,6 +170,13 @@ def parse_usage_buckets(stdout: str, quota_group: str) -> tuple[QuotaBucket, ...
     return (by_window[WINDOW_WEEKLY], by_window[WINDOW_FIVE_HOURS])
 
 
+@dataclass(frozen=True)
+class FinishedJob:
+    job_id: str
+    tracker: JobQuotaTracker
+    finished_at: float
+
+
 class ExternalQuotaMonitor:
     def __init__(
         self,
@@ -183,23 +199,23 @@ class ExternalQuotaMonitor:
         self._clock = clock
         self._latest: QuotaStatus | None = None
         self._active_jobs: list[JobQuotaTracker] = []
+        self._weekly_floor_pct: float | None = None
+        self._last_finished: FinishedJob | None = None
 
     @property
     def latest(self) -> QuotaStatus | None:
         return self._latest
 
     async def start_job_tracker(self, job_id: str, *, extensions: int = 0) -> JobQuotaTracker:
-        initial_weekly = None
+        self._last_finished = None
         initial_five_h = None
         if self._latest is not None:
-            weekly = self._latest.bucket(WINDOW_WEEKLY)
             five_h = self._latest.bucket(WINDOW_FIVE_HOURS)
-            initial_weekly = weekly.remaining_pct if weekly is not None else None
             initial_five_h = five_h.remaining_pct if five_h is not None else None
         existing = await self._ledger.get_job(job_id)
         tracker = JobQuotaTracker(
             self._defaults.max_job_weekly_pct * (1 + extensions),
-            initial_weekly_pct=initial_weekly,
+            initial_weekly_pct=self._weekly_floor_pct,
             initial_five_h_pct=initial_five_h,
             spent_weekly_pct=existing.weekly_pct if existing is not None else 0.0,
             spent_five_h_pct=existing.five_h_pct if existing is not None else 0.0,
@@ -207,9 +223,23 @@ class ExternalQuotaMonitor:
         self._active_jobs.append(tracker)
         return tracker
 
-    def finish_job_tracker(self, tracker: JobQuotaTracker) -> None:
+    def finish_job_tracker(self, job_id: str, tracker: JobQuotaTracker) -> None:
         if tracker in self._active_jobs:
             self._active_jobs.remove(tracker)
+        if not self._active_jobs:
+            self._last_finished = FinishedJob(job_id, tracker, self._clock())
+
+    async def _charge_late_usage(self, weekly_pct: float, five_h_pct: float) -> None:
+        finished = self._last_finished
+        if finished is None:
+            return
+        if self._clock() - finished.finished_at > LATE_USAGE_WINDOW_S:
+            self._last_finished = None
+            return
+        finished.tracker.record(weekly_pct, five_h_pct)
+        await self._ledger.update_job_quota(
+            finished.job_id, finished.tracker.spent_weekly_pct, finished.tracker.spent_five_h_pct
+        )
 
     def active_limit_check(self, tracker: JobQuotaTracker) -> str | None:
         job_reason = tracker.limit_check()
@@ -245,19 +275,16 @@ class ExternalQuotaMonitor:
             return status
 
         weekly_bucket, five_h_bucket = buckets
-        previous_weekly_pct: float | None = None
-        if existing is not None:
-            previous_weekly_pct = existing.last_weekly_pct
-        else:
-            previous_record = await self._ledger.get_latest_daily_quota(self._alias, day)
-            if previous_record is not None:
-                previous_weekly_pct = previous_record.last_weekly_pct
-        if previous_weekly_pct is not None and weekly_bucket.remaining_pct < previous_weekly_pct:
-            spent_pct += previous_weekly_pct - weekly_bucket.remaining_pct
-        await self._ledger.upsert_daily_quota(day, self._alias, weekly_bucket.remaining_pct, spent_pct)
+        previous = existing or await self._ledger.get_latest_daily_quota(self._alias, day)
+        drop, self._weekly_floor_pct = drop_below_floor(
+            previous.last_weekly_pct if previous is not None else None, weekly_bucket.remaining_pct
+        )
+        spent_pct += drop
+        await self._ledger.upsert_daily_quota(day, self._alias, self._weekly_floor_pct, spent_pct)
 
         for tracker in self._active_jobs:
             tracker.record(weekly_bucket.remaining_pct, five_h_bucket.remaining_pct)
+        await self._charge_late_usage(weekly_bucket.remaining_pct, five_h_bucket.remaining_pct)
 
         quota_ok, reason = self._evaluate(
             weekly_bucket.remaining_pct,
