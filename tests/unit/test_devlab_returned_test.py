@@ -66,17 +66,17 @@ async def test_tester_may_change_an_old_test_the_judge_returned(store):  # noqa:
     assert REASON in returned.task
 
 
-async def finish_tester(store, job_id, red_tests, name):
-    job = await store.queue.lookup.get_job(job_id)
+async def finish_tester(hub_store, job_id, red_tests, name):
+    job = await hub_store.queue.lookup.get_job(job_id)
     parent = await epic_support.git(
-        store, "rev-parse", protocol.HEADS_REF_PREFIX + job.base_branch
+        hub_store, "rev-parse", protocol.HEADS_REF_PREFIX + job.base_branch
     )
-    sha = await epic_support.commit(store, parent, name, "x")
+    sha = await epic_support.commit(hub_store, parent, name, "x")
     branch = protocol.HEADS_REF_PREFIX + protocol.AGENT_BRANCH_PREFIX + job_id
-    await epic_support.git(store, "update-ref", branch, sha)
+    await epic_support.git(hub_store, "update-ref", branch, sha)
     items = [protocol.RED_TESTS_ITEM + test for test in red_tests]
     summary = "\n".join([protocol.RED_TESTS_MARKER, *items])
-    await store.queue.post_from_executor(
+    await hub_store.queue.post_from_executor(
         job_id,
         protocol.MSG_DONE,
         {protocol.PAYLOAD_SUMMARY: summary},
