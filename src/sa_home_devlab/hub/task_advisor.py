@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -68,6 +69,10 @@ def _plain(text: str) -> str:
     return QUOTE_NOISE_RE.sub(" ", text).strip().lower()
 
 
+def _read_prompt(prompt_file: str) -> str:
+    return Path(prompt_file).expanduser().read_text(encoding="utf-8")
+
+
 def parse_answer(answer: str, shown: str) -> tuple[list[Advice], list[str]]:
     data = json.loads(answer[answer.index("{") : answer.rindex("}") + 1])
     known = _plain(shown)
@@ -124,7 +129,7 @@ class TaskAdvisor:
         if self._config.model not in ask_models:
             return AdviceOutcome(warning=Phrase("advice_absent"))
         try:
-            instruction = Path(self._config.prompt_file).expanduser().read_text(encoding="utf-8")
+            instruction = await asyncio.to_thread(_read_prompt, self._config.prompt_file)
         except OSError as exc:
             log.warning("Промпт советчика постановки не читается: %s", exc)
             return AdviceOutcome(warning=Phrase("advice_absent"))
