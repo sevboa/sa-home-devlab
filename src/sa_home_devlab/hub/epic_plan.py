@@ -32,6 +32,7 @@ class PlanTask:
     profile: str = protocol.DEFAULT_PROFILE
     paths: tuple[str, ...] = ()
     depends_on: tuple[int, ...] = field(default_factory=tuple)
+    review: bool = False
 
 
 def plan_test_files(paths: Collection[str]) -> list[str]:
@@ -247,6 +248,14 @@ def neighbors_note(tasks: Sequence[PlanTask], index: int) -> str:
             continue
         lines.append(f"- задача {i} ({t.title or 'без названия'}): {goal_of(t.task)}")
     return "\n\n" + "\n".join(lines) + "\n"
+
+
+def review_wait_question(epic_id: str, index: int, title: str, job_id: str) -> str:
+    return (
+        f"Эпик {epic_id}, задача {index} ({title}), задание {job_id}: сдано и ждёт одобрения. "
+        f'Одобрить: devlab_epic_resume(id="{epic_id}", approve="{job_id}"). '
+        f'Вернуть: devlab_resume(id="{job_id}", text=замечания).'
+    )
 
 
 def check_plan(tasks: Sequence[PlanTask], existing_tests: Collection[str] = ()) -> list[Phrase]:

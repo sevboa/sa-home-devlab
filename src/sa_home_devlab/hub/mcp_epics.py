@@ -55,9 +55,9 @@ async def epic(ctx: Context, id: str) -> Any:
     return await ctx.store.epics.view(ctx.job_owner(), id)
 
 
-async def epic_resume(ctx: Context, id: str) -> Any:
+async def epic_resume(ctx: Context, id: str, approve: str = "") -> Any:
     await ctx.store.epics.view(ctx.job_owner(), id)
-    return await ctx.store.epics.resume(id)
+    return await ctx.store.epics.resume(id, approve=approve)
 
 
 async def epic_stop(ctx: Context, id: str) -> Any:
