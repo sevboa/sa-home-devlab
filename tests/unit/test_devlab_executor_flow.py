@@ -545,6 +545,7 @@ async def test_heartbeat_reports_busy(env):
     assert json.loads((await row.fetchone())["data"]) == {
         protocol.FIELD_BUSY: False,
         protocol.FIELD_JOBS: [],
+        protocol.FIELD_HELD_JOBS: [],
     }
 
 
