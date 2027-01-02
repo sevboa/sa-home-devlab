@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -10,6 +11,8 @@ from typing import Any
 from sa_home_devlab import protocol
 from sa_home_devlab.config import DevlabExternalConfig, DevlabExternalDefaultsConfig
 from sa_home_devlab.executor.external_ledger import ExternalLedger
+
+log = logging.getLogger(__name__)
 
 WINDOW_WEEKLY = "weekly"
 WINDOW_FIVE_HOURS = "5h"
@@ -151,7 +154,8 @@ def _parse_bucket(item: Any) -> QuotaBucket | None:
     reset_time = item.get("reset_time")
     return QuotaBucket(
         window=window,
-        remaining_pct=fraction_to_percent(float(fraction)),
+        # WHY: the service reports more than a full quota for a while, the way back is not usage
+        remaining_pct=min(fraction_to_percent(float(fraction)), PERCENT_SCALE),
         reset_time=reset_time if isinstance(reset_time, str) else "",
     )
 
@@ -276,9 +280,16 @@ class ExternalQuotaMonitor:
 
         weekly_bucket, five_h_bucket = buckets
         previous = existing or await self._ledger.get_latest_daily_quota(self._alias, day)
-        drop, self._weekly_floor_pct = drop_below_floor(
-            previous.last_weekly_pct if previous is not None else None, weekly_bucket.remaining_pct
-        )
+        previous_pct = previous.last_weekly_pct if previous is not None else None
+        drop, self._weekly_floor_pct = drop_below_floor(previous_pct, weekly_bucket.remaining_pct)
+        if previous_pct is not None and self._weekly_floor_pct > previous_pct:
+            log.warning(
+                "Недельный остаток %s вырос: %.2f%% → %.2f%%, сброс %s",
+                self._alias,
+                previous_pct,
+                self._weekly_floor_pct,
+                weekly_bucket.reset_time,
+            )
         spent_pct += drop
         await self._ledger.upsert_daily_quota(day, self._alias, self._weekly_floor_pct, spent_pct)
 

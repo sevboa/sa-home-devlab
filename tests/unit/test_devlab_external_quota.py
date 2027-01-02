@@ -205,6 +205,29 @@ async def test_quota_weekly_reset_and_slight_rise(tmp_path: Path) -> None:
         await ledger.close()
 
 
+async def test_quota_above_full_is_not_charged_when_it_returns(tmp_path: Path) -> None:
+    ledger = ExternalLedger(tmp_path)
+    await ledger.open()
+    try:
+        external, defaults = _config()
+        samples = iter([0.60, 1.071, 0.999])
+
+        async def runner(argv: Sequence[str]) -> tuple[int, str, str]:
+            return 0, _usage_payload(next(samples), 1.02), ""
+
+        monitor = ExternalQuotaMonitor(
+            "agy-1", external, defaults, ledger, runner, today_fn=lambda: "2026-12-31"
+        )
+        await monitor.poll()
+        tracker = await monitor.start_job_tracker("job-peak")
+        peak = await monitor.poll()
+        assert [bucket.remaining_pct for bucket in peak.buckets] == [100.0, 100.0]
+        assert (await monitor.poll()).daily_spent_pct == pytest.approx(0.1)
+        assert tracker.spent_weekly_pct == pytest.approx(0.1)
+    finally:
+        await ledger.close()
+
+
 @pytest.mark.parametrize(
     ("five_h_fraction", "expected_ok"),
     [
