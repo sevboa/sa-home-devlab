@@ -216,6 +216,7 @@ class TestWorker(WorkerLoops):
         self._state_path = settings.work_dir / STATE_FILE
         self._state = load_model(ExecutorState, self._state_path)
         self._stopped: set[str] = set()
+        self._asking: asyncio.Future[str] | None = None
         self._delivered = False
 
     @property
@@ -282,6 +283,9 @@ class TestWorker(WorkerLoops):
         for message in messages:
             if message.kind == protocol.MSG_STOP and message.job_id == self._current:
                 self._stopped.add(message.job_id)
+                if self._asking is not None:
+                    self._asking.cancel()
+                    continue
                 await self._runner.cancel(message.job_id)
         if cursor != self._state.cursor:
             self._save(cursor=cursor)
@@ -343,8 +347,17 @@ class TestWorker(WorkerLoops):
     async def _answer(self, job: Job) -> None:
         runner = self._settings.ask_runner
         assert runner is not None
-        answer = await runner.complete(job, self._ask_fields(job))
-        await self._hub.post(job.id, protocol.MSG_DONE, {protocol.PAYLOAD_TEXT: answer})
+        asking = asyncio.ensure_future(runner.complete(job, self._ask_fields(job)))
+        self._asking = asking
+        try:
+            await asyncio.wait({asking})
+        finally:
+            self._asking = None
+            asking.cancel()
+        if job.id in self._stopped:
+            await self._hub.post(job.id, protocol.MSG_STOPPED, {})
+            return
+        await self._hub.post(job.id, protocol.MSG_DONE, {protocol.PAYLOAD_TEXT: asking.result()})
 
     async def _drop_branch(self, mirror: ProjectMirror | None, ref: str) -> None:
         if mirror is None or not ref.startswith(protocol.TEST_BRANCH_PREFIX):

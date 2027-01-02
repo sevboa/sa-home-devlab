@@ -119,6 +119,12 @@ async def test_checks_alone_do_not_hold_the_task(client, store, alice):  # noqa:
     assert created["check_by_running"] == ["запусти git"]
 
 
+async def test_advisor_question_carries_the_request_params(client, store, alice, advisor_config):  # noqa: F811
+    advisor_config.request_params = {"reasoning": {"max_tokens": 1500}}
+    question, _ = await advised(store, submit(client, alice), answer())
+    assert question.params[protocol.PARAM_REQUEST] == {"reasoning": {"max_tokens": 1500}}
+
+
 async def test_silent_advisor_does_not_stop_the_task(client, store, alice, advisor_config):  # noqa: F811
     advisor_config.wait_s = 0.05
     is_error, created = await submit(client, alice)

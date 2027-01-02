@@ -109,7 +109,13 @@ class TaskAdvisor:
 
     async def _ask(self, request: AdviceRequest, prompt: str) -> tuple[str, str]:
         queue = self._store.queue
-        job = await queue.submit_ask(ADVISOR_CLIENT, request.project, self._config.model, prompt)
+        job = await queue.submit_ask(
+            ADVISOR_CLIENT,
+            request.project,
+            self._config.model,
+            prompt,
+            request_params=self._config.request_params,
+        )
         job = await queue.events.wait_terminal(job.id, self._config.wait_s)
         if job.status not in protocol.TERMINAL_STATUSES:
             with contextlib.suppress(HubError):

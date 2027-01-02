@@ -21,7 +21,8 @@
 - В `TestWorker.handle` задания `JOB_KIND_ASK` направляются в ветку `TestWorker._answer`, минуя `ProjectMirror`, экспорт рабочей копии и `PodmanTestRunner`.
 - `AskRunner.complete(job, fields)` (`src/sa_home_devlab/executor/ask.py`) использует общую фабрику `GatewayModels` (ту же, что и агентские слоты `AgentWorker`):
   - если `params["fields"]` непуст, подставляет поля через `filled_prompt`; при пустых `fields` (стандартный случай, так как хаб уже собрал промпт) передаёт `job.task` без изменений, чтобы фигурные скобки во фрагментах кода не воспринимались как шаблонные переменные;
-  - отправляет одно сообщение `[{"role": "user", "content": prompt}]` без инструментов (`tools = []`) и возвращает `reply.content`.
+  - отправляет одно сообщение `[{"role": "user", "content": prompt}]` без инструментов (`tools = []`) и возвращает `reply.content`; поля из `params["request_params"]` добавляются в тело запроса к шлюзу.
+- Остановка (`MSG_STOP`) прерывает запрос к модели и сразу освобождает очередь вопросов.
 - Исполнитель публикует ответ сообщением `MSG_DONE` с `payload = {"text": answer}`. Ошибки шлюза (`ModelError`) перехватываются в `TestWorker.handle` и публикуются как `MSG_FAILED` с текстом исключения (маскируя токен исполнителя).
 
 ## Советчик при постановке (`[devlab_hub.advisor]`)
@@ -41,4 +42,7 @@ model = "<алиас из devlab_models>"
 projects = ["<проект>"]
 prompt_file = "<путь к файлу промпта>"
 wait_s = 45
+request_params = { reasoning = { max_tokens = 1500 } }
 ```
+
+`request_params` уходит в запрос к модели поверх настроек шлюза: предел размышлений нужен, чтобы ответ укладывался в `wait_s`.

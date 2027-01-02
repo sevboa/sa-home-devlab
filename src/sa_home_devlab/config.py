@@ -159,6 +159,7 @@ class DevlabAdvisorConfig(BaseModel):
     projects: list[str] = Field(default_factory=list)
     prompt_file: str = ""
     wait_s: float = Field(default=45.0, gt=0, le=55)
+    request_params: dict[str, Any] = Field(default_factory=dict)
 
 
 class DevlabHubConfig(BaseModel):

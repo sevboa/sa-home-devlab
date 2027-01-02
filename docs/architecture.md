@@ -96,7 +96,7 @@ flowchart TD
 | `tools_lang` | `"en" \| "ru"` | `"en"` | Язык описаний инструментов, ресурсов и ошибок MCP |
 | `bench_windows` | `list[str]` | `[]` | Временные окна `"HH:MM-HH:MM"` для выдачи заданий с `purpose = "bench"` (пусто = всегда) |
 | `webui_url`, `webui_token`, `webui_model` | `str` | `""` | Настройки доставки событий в подписанные чаты Open WebUI |
-| `advisor` (`[devlab_hub.advisor]`) | `DevlabAdvisorConfig` | пусто | Советчик при постановке заданий и эпиков: `model` (`""`), `projects` (`[]`), `prompt_file` (`""`), `wait_s` (`45.0`, `0 < wait_s <= 55`) |
+| `advisor` (`[devlab_hub.advisor]`) | `DevlabAdvisorConfig` | пусто | Советчик при постановке заданий и эпиков: `model` (`""`), `projects` (`[]`), `prompt_file` (`""`), `wait_s` (`45.0`, `0 < wait_s <= 55`), `request_params` (`{}`) |
 | `backup_dir` | `Path \| None` | `None` | Каталог резервных копий (по умолчанию `<data_dir>/backups`) |
 | `backup_interval_s` | `float` | `3600.0` | Период снятия бэкапа (`0` отключает фоновый цикл) |
 | `backup_keep` | `int` | `48` | Число хранимых поколений снимков БД |

@@ -56,6 +56,7 @@ class FakeChat:
         self, messages: list[dict], tools: list[dict], *, extra: dict | None = None
     ) -> ModelReply:
         self._models.seen.append((self.model, self.job_id, list(messages)))
+        self._models.extras.append(extra)
         if self._models.error is not None:
             raise self._models.error
         return ModelReply(content=ANSWER)
@@ -65,6 +66,7 @@ class FakeModels:
     def __init__(self, error: Exception | None = None) -> None:
         self.error = error
         self.seen: list[tuple[str, str, list[dict]]] = []
+        self.extras: list[dict | None] = []
 
     def __call__(self, model: str, job_id: str, **kwargs: object) -> FakeChat:
         return FakeChat(self, model, job_id)
@@ -162,6 +164,47 @@ def test_ask_runner_keeps_braces_of_a_ready_prompt_without_fields():
 
     asyncio.run(run_test())
     assert models.prompts[0] == ready_prompt
+
+
+def test_ask_runner_passes_the_request_params_of_the_job():
+    models = FakeModels()
+    job = ask_job(PROMPT, fields={})
+    job.params[protocol.PARAM_REQUEST] = {"reasoning": {"max_tokens": 1500}}
+    asyncio.run(ask_runner(models).complete(job, {}))
+    assert models.extras == [{"reasoning": {"max_tokens": 1500}}]
+
+
+def test_stop_interrupts_the_running_ask(hub, settings, runner):
+    class HangingAskRunner:
+        def __init__(self) -> None:
+            self.started = asyncio.Event()
+            self.interrupted = False
+
+        async def complete(self, job: Job, fields: dict) -> str:
+            self.started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                self.interrupted = True
+                raise
+            return ANSWER
+
+    async def run_test() -> tuple[bool, list[str]]:
+        ask = HangingAskRunner()
+        worker = ask_worker(hub, settings, runner, ask)
+        with (
+            patch.object(hub, "claim", AsyncMock(return_value=ask_job())),
+            patch.object(hub, "post", AsyncMock(return_value=protocol.MSG_STOPPED)) as post,
+            patch.object(hub, "poll", AsyncMock(return_value=([stop], 1))),
+        ):
+            claiming = asyncio.create_task(worker.claim_once())
+            await ask.started.wait()
+            await worker.poll_once()
+            await asyncio.wait_for(claiming, 5)
+        return ask.interrupted, [call.args[1] for call in post.call_args_list]
+
+    stop = MagicMock(kind=protocol.MSG_STOP, job_id=JOB_ID)
+    assert asyncio.run(run_test()) == (True, [protocol.MSG_STOPPED])
 
 
 def test_ask_runner_reports_the_gateway_error():

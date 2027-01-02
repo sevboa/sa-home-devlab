@@ -210,12 +210,15 @@ class HubQueue:
         model: str,
         prompt: str,
         session: str = "",
+        request_params: dict[str, Any] | None = None,
     ) -> Job:
         if not model.strip() or not prompt.strip():
             raise HubError("job_model_task_required")
         params: dict[str, Any] = {}
         if session:
             params[protocol.PARAM_SESSION] = session
+        if request_params:
+            params[protocol.PARAM_REQUEST] = request_params
         async with self.transactions.transaction() as conn:
             cur = await conn.execute("SELECT 1 FROM projects WHERE name = ?", (project,))
             if not await cur.fetchone():
