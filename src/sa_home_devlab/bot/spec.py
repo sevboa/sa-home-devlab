@@ -10,7 +10,7 @@ from sa_home_telegram.spec import BotSpec, EventRoute, RouterSpec
 from sa_home_devlab import protocol
 from sa_home_devlab.bot.handlers import handle_dl_callback, handle_jobs, handle_jobs_callback
 from sa_home_devlab.bot.jobs_view import CB_JOBS
-from sa_home_devlab.bot.notify import CB_PREFIX, render_db_corrupt, render_git_corrupt
+from sa_home_devlab.bot.notify import CB_PREFIX, render_db_corrupt, render_git_corrupt, render_unreachable
 
 
 def build_router(ctx: BotContext) -> Router:
@@ -59,6 +59,17 @@ async def _handle_db_corrupt(ctx: BotContext, env: Envelope) -> None:
         )
 
 
+async def _handle_unreachable(ctx: BotContext, env: Envelope) -> None:
+    data = env.payload.get("data") or {}
+    text = render_unreachable(data)
+    for sub in ctx.book.accepting(protocol.EVENT_EXECUTOR_UNREACHABLE):
+        await ctx.notifier.send_direct(
+            sub.chat_id,
+            text,
+            dedup_key=f"devlab-unreachable:{env.id}",
+        )
+
+
 async def _handle_git_corrupt(ctx: BotContext, env: Envelope) -> None:
     data = env.payload.get("data") or {}
     text = render_git_corrupt(data)
@@ -92,6 +103,10 @@ BOT = BotSpec(
         EventRoute(
             names=frozenset({protocol.EVENT_HUB_GIT_CORRUPT}),
             handle=_handle_git_corrupt,
+        ),
+        EventRoute(
+            names=frozenset({protocol.EVENT_EXECUTOR_UNREACHABLE}),
+            handle=_handle_unreachable,
         ),
     ),
     on_start=_on_start,

@@ -167,6 +167,13 @@ class QueueDispatch:
             [protocol.PURPOSE_BENCH],
         )
 
+    async def running_work(self) -> bool:
+        cur = await self._transactions.db.conn.execute(
+            "SELECT 1 FROM jobs WHERE status = ? LIMIT 1",
+            (protocol.STATUS_RUNNING,),
+        )
+        return await cur.fetchone() is not None
+
     async def pending_work(self, now: datetime | None = None) -> bool:
         bench, bench_args = self._bench_filter(now)
         cur = await self._transactions.db.conn.execute(
