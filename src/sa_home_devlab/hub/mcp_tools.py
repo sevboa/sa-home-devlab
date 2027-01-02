@@ -34,6 +34,7 @@ EPIC_TASK_ITEM: dict[str, Any] = {
         "profile": {"type": "string"},
         "paths": {"type": "array", "items": {"type": "string"}},
         "depends_on": {"type": "array", "items": {"type": "integer"}},
+        "review": {"type": "boolean"},
     },
     "required": ["title", *protocol.TASK_REQUIRED_PARTS, "model", "paths"],
 }
@@ -94,7 +95,7 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         protocol.TOOL_EPIC_RESUME,
-        (Param("id", "string", required=True),),
+        (Param("id", "string", required=True), Param("approve", "string")),
         mcp_epics.epic_resume,
     ),
     Tool(

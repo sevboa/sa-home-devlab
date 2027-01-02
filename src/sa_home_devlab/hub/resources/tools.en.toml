@@ -97,6 +97,9 @@ task_title_model_required = "task $index: title and model are required"
 task_profile_invalid = "task $index: profile '$profile' is not allowed"
 task_paths_list = "task $index: paths must be a list of strings"
 task_depends_list = "task $index: depends_on must be a list of integer indexes"
+task_review_flag = "task $index: review must be true or false"
+epic_approve_wrong = "epic '$epic_id': approve '$approve' does not match, waiting for approval: $waiting"
+epic_approve_none = "no job waits"
 epic_priority_integer = "priority must be an integer"
 epic_base_branch_invalid = "base branch: $base_prefix<name>, $agent_prefix<id> or $epic_prefix<id>"
 hub_branch_missing = "the hub has no branch '$branch'"
@@ -189,7 +192,7 @@ fallback = "Fallback remote model: used when the main one is busy or unavailable
 compare_ref = "For a review job: the older hub branch to compare with. base_branch is the branch under review; the executor writes the diff from compare_ref to base_branch into plans/review/<job_id>.diff inside the sandbox."
 
 [tools.devlab_epic_submit]
-description = "Submit an epic: a plan of tasks that run strictly one after another in the branch epic/<id> started from base_branch. Each done task is merged into the epic branch, the next one starts from its new head. The plan is first checked by code (task length, depends_on graph, paths, unique test files); a rejection lists the reasons. A failed task stops the epic: it waits for the owner, the question arrives in the inbox (epic_waiting). After the last task the hub itself queues a full test run on the epic branch; the epic becomes done only after a green run. Failures go to the developer as one task and the run repeats, at most two rounds, then the epic waits for the owner."
+description = "Submit an epic: a plan of tasks that run strictly one after another in the branch epic/<id> started from base_branch. Each done task is merged into the epic branch, the next one starts from its new head. The plan is first checked by code (task length, depends_on graph, paths, unique test files); a rejection lists the reasons. A failed task stops the epic: it waits for the owner, the question arrives in the inbox (epic_waiting). A task may have review=true: then its delivered job is not merged at once, the epic waits for your approval in devlab_epic_resume(approve=...). After the last task the hub itself queues a full test run on the epic branch; the epic becomes done only after a green run. Failures go to the developer as one task and the run repeats, at most two rounds, then the epic waits for the owner."
 
 [tools.devlab_epic_submit.params]
 base_branch = "Hub branch the epic starts from: base/<name> from devlab_base."
@@ -200,6 +203,7 @@ notes = "Architect's note to the epic: shown in devlab_epic while the epic runs,
 [tools.devlab_epic_submit.items.tasks]
 model = "Model name from devlab_models."
 profile = "Agent role profile."
+review = "Owner approval: true (default false) means the delivered job is not merged at once, the epic waits for your approval in devlab_epic_resume."
 
 [tools.devlab_epic]
 description = "State of your epic: status, question to the owner, current task and marks for each task (job, outcome, commit, time). final_run is the final test run: job, its status, number of fix rounds, failures and flaky (passed on the second run); null while tasks run."
@@ -208,10 +212,11 @@ description = "State of your epic: status, question to the owner, current task a
 id = "Epic number."
 
 [tools.devlab_epic_resume]
-description = "Continue your epic: put the current task (failed or stopped) back in the queue and clear the wait for the owner; a stopped epic runs again. If all tasks are accepted, the final test run starts anew and the count of fix rounds is reset."
+description = "Continue your epic: put the current task (failed or stopped) back in the queue and clear the wait for the owner; a stopped epic runs again. If all tasks are accepted, the final test run starts anew and the count of fix rounds is reset. A task with review=true delivers its job and waits for your approval: approve=\"job number\" merges its branch and starts the next task, without approve the epic stays in the wait."
 
 [tools.devlab_epic_resume.params]
 id = "Epic number."
+approve = "Number of the job waiting for the approval of a review=true task; if it is not that job, the epic stays unchanged."
 
 [tools.devlab_epic_stop]
 description = "Stop your epic: the current job or the final test run stops, the following tasks do not start."

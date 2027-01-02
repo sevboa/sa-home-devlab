@@ -71,6 +71,8 @@ After the last task the hub itself runs the full test suite on the epic branch (
 `devlab_epic`); the epic is done only after a green run, no separate `devlab_test` is needed. One developer
 task fixes the failures and the run repeats; after two rounds, or if the run broke for a reason other than
 tests, the epic waits for the owner. `devlab_epic_resume` starts the run anew.
+A task may carry `review`: its delivered job is not merged at once, the epic waits for your
+approval `devlab_epic_resume(id=..., approve="job number")`, and `devlab_resume` returns the job for rework.
 
 ## Statuses
 `queued` (waits for the executor) → `running` → `waiting_owner` (a question to you) → `running` … →

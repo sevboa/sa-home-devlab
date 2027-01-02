@@ -7,7 +7,7 @@ from sa_home_node.time import utc_now
 
 from sa_home_devlab import protocol
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 Migration = Callable[[Database], Awaitable[None]]
 
@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS epic_tasks (
     failures INTEGER NOT NULL DEFAULT 0,
     architect_job_id TEXT,
     architect_answers INTEGER NOT NULL DEFAULT 0,
+    review INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (epic_id, idx)
 );
 """
@@ -166,12 +167,15 @@ LEGACY_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("epics", "carried_red", "TEXT NOT NULL DEFAULT ''"),
     ("epic_tasks", "architect_job_id", "TEXT"),
     ("epic_tasks", "architect_answers", "INTEGER NOT NULL DEFAULT 0"),
+    ("epic_tasks", "review", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 FINAL_RUN_COLUMNS = (
     ("final_job_id", "TEXT"),
     ("final_fix_rounds", "INTEGER NOT NULL DEFAULT 0"),
 )
+
+EPIC_REVIEW_COLUMN = ("review", "INTEGER NOT NULL DEFAULT 0")
 
 
 async def _user_version(db: Database) -> int:
@@ -231,11 +235,18 @@ async def _migrate_v3_to_v4(db: Database) -> None:
         await db.conn.execute("PRAGMA user_version = 4")
 
 
+async def _migrate_v4_to_v5(db: Database) -> None:
+    async with db.transaction():
+        await add_column_if_missing(db, "epic_tasks", *EPIC_REVIEW_COLUMN)
+        await db.conn.execute("PRAGMA user_version = 5")
+
+
 MIGRATIONS: tuple[tuple[int, Migration], ...] = (
     (1, _migrate_v0_to_v1),
     (2, _migrate_v1_to_v2),
     (3, _migrate_v2_to_v3),
     (4, _migrate_v3_to_v4),
+    (5, _migrate_v4_to_v5),
 )
 
 

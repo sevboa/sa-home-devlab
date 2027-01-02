@@ -37,6 +37,7 @@ from sa_home_devlab.hub.epic_plan import (
     parse_red_tests,
     red_tests_note,
     returned_test_task,
+    review_wait_question,
     tester_locked_files,
 )
 from sa_home_devlab.hub.epic_reactions import (
@@ -102,6 +103,7 @@ class EpicTask:
     failures: int
     architect_job_id: str | None
     architect_answers: int
+    review: bool
 
 
 @dataclass(frozen=True)
@@ -166,6 +168,7 @@ def _epic_task(row: aiosqlite.Row) -> EpicTask:
         failures=row["failures"],
         architect_job_id=row["architect_job_id"],
         architect_answers=row["architect_answers"],
+        review=bool(row["review"]),
     )
 
 
@@ -201,6 +204,9 @@ def parse_tasks(raw: Sequence[Any]) -> list[PlanTask]:
             continue
         if not PROJECT_NAME_RE.match(profile.strip()):
             reasons.append(Phrase("task_profile_invalid", index=i, profile=profile))
+        review = item.get("review", False)
+        if not isinstance(review, bool):
+            reasons.append(Phrase("task_review_flag", index=i))
         if not _str_list(paths):
             reasons.append(Phrase("task_paths_list", index=i))
             continue
@@ -217,6 +223,7 @@ def parse_tasks(raw: Sequence[Any]) -> list[PlanTask]:
                 profile.strip(),
                 tuple(p.strip() for p in paths),
                 tuple(deps),
+                review=review,
             )
         )
     if reasons:
@@ -256,7 +263,7 @@ async def insert_epic_task(
 ) -> None:
     await conn.execute(
         "INSERT INTO epic_tasks (epic_id, idx, title, task, model, profile, paths, depends_on,"
-        " job_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " job_id, review) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             epic_id,
             idx,
@@ -267,6 +274,7 @@ async def insert_epic_task(
             json.dumps(list(task.paths), ensure_ascii=False),
             json.dumps(list(task.depends_on)),
             job_id,
+            int(task.review),
         ),
     )
 
@@ -404,6 +412,7 @@ class HubEpics:
                     "failures": t.failures,
                     "architect_job_id": t.architect_job_id,
                     "architect_answers": t.architect_answers,
+                    "review": t.review,
                 }
                 for t in tasks
             ],
@@ -469,13 +478,31 @@ class HubEpics:
             )
         return summaries
 
-    async def resume(self, epic_id: str) -> dict[str, Any]:
+    async def resume(self, epic_id: str, approve: str = "") -> dict[str, Any]:
         async with self._lock:
             epic = await self._load(epic_id)
             if epic.status == protocol.EPIC_DONE:
                 raise HubError("epic_already_done", epic_id=epic_id)
             tasks = await self._tasks(epic_id)
             current = next((t for t in tasks if t.outcome != OUTCOME_DONE), None)
+            waiting = await self._waiting_review(epic, current)
+            if approve:
+                if waiting is None or approve != waiting[1].id:
+                    raise HubError(
+                        "epic_approve_wrong",
+                        epic_id=epic_id,
+                        approve=approve,
+                        waiting=waiting[1].id if waiting else Phrase("epic_approve_none"),
+                    )
+                if not await self._merge(epic, waiting[0], waiting[1]):
+                    return {
+                        protocol.FIELD_ID: epic_id,
+                        protocol.FIELD_STATUS: (await self._load(epic_id)).status,
+                    }
+                tasks = await self._tasks(epic_id)
+                current = next((t for t in tasks if t.outcome != OUTCOME_DONE), None)
+            elif waiting is not None and epic.status == protocol.EPIC_WAITING_OWNER:
+                return {protocol.FIELD_ID: epic_id, protocol.FIELD_STATUS: epic.status}
             if current is not None and current.job_id is not None:
                 job = await self._queue.lookup.get_job(current.job_id)
                 if job.status in (protocol.STATUS_FAILED, protocol.STATUS_STOPPED):
@@ -502,6 +529,14 @@ class HubEpics:
             await self._advance(epic_id)
             status = (await self._load(epic_id)).status
             return {protocol.FIELD_ID: epic_id, protocol.FIELD_STATUS: status}
+
+    async def _waiting_review(self, epic: Epic, task: EpicTask | None) -> tuple[EpicTask, Job] | None:
+        if task is None or not task.review or task.job_id is None:
+            return None
+        job = await self._queue.lookup.get_job(task.job_id)
+        if job.status != protocol.STATUS_DONE:
+            return None
+        return task, job
 
     async def stop(self, epic_id: str) -> dict[str, Any]:
         async with self._lock:
@@ -1001,6 +1036,14 @@ class HubEpics:
                 await self._architect_failed(epic, current, tasks, job)
                 return
             if job.status == protocol.STATUS_DONE:
+                waiting = await self._waiting_review(epic, current)
+                if waiting is not None:
+                    await self._wait(
+                        epic,
+                        job.id,
+                        review_wait_question(epic.id, current.idx, current.title, job.id),
+                    )
+                    return
                 if not await self._merge(epic, current, job):
                     return
                 continue

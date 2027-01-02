@@ -11,6 +11,14 @@
 - `src/sa_home_devlab/hub/tests_layout.py` — предикат `in_tests_dir` (распознаёт `tests/` в корне и в плагинах `plugins/*/tests/`, исключая `ref/`);
 - `src/sa_home_devlab/hub/mcp_epics.py` — MCP-обработчики `devlab_epic_submit` (с поддержкой советчика `advice_id`/`advice_reply`), `devlab_epic`, `devlab_epic_resume`, `devlab_epic_stop`, `devlab_epic_delete`.
 
+## 2027-01-02: задачи с `review` ждут одобрения владельца
+
+Задача плана может нести поле `review` (`protocol.EPIC_TASK_KEYS`, `epic_plan.PlanTask.review`, колонка `epic_tasks.review`, поле `review` в `HubEpics.view`; схема БД v5, `_migrate_v4_to_v5` даёт колонку с `review = 0`). Не-булево значение отклоняет план причиной `task_review_flag` (`parse_tasks`).
+
+Когда задание текущей задачи `done`, а у задачи `review`, `HubEpics._advance` не сливает ветку: `HubEpics._waiting_review` находит такое задание и `_wait` ставит эпик в `waiting_owner` с текстом `epic_plan.review_wait_question` и одним сообщением `MSG_EPIC_WAITING`; `resume_all()` после перезапуска хаба ничего не меняет (`_wait` сверяет статус и вопрос).
+
+`HubEpics.resume(epic_id, approve="")` и `mcp_epics.epic_resume(ctx, id, approve="")`: `approve` — номер ждущего задания. Если он совпадает, `_merge` сливает ветку и `resume` продолжается как обычно (следующая задача получает задание, у последней стартует финальный прогон); при конфликте слияния `_merge` ставит эпик в `waiting_owner` с вопросом о неудачном слиянии и `resume` сразу возвращает этот статус, не трогая вопрос и не отправляя второго сообщения; без `approve` эпик остаётся `waiting_owner` с тем же вопросом; иначе `HubError` `epic_approve_wrong` (называет заданное задание и то, что ждёт одобрения, либо ключ каталога `epic_approve_none` — «нет задания, ждущего одобрения»), состояние не меняется. Возврат задания через `devlab_resume` работает как обычно: эпик снова `running`, а после новой сдачи ждёт одобрения заново (`_waiting_review` смотрит на статус задания `done` и `outcome` задачи).
+
 ## Структура плана и валидация (`check_plan`)
 
 При вызове `devlab_epic_submit(project, base_branch, tasks, replaces="", notes="", priority=0, advice_id="", advice_reply="")` хаб разбирает список `tasks` (`parse_tasks`) и валидирует его функцией `HubEpics.checked_tasks` → `epic_plan.check_plan` до вызова советчика, создания ветки и записей в БД:
