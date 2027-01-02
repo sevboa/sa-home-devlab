@@ -145,6 +145,11 @@ def render_db_corrupt(data: dict[str, Any]) -> str:
     )
 
 
+def render_unreachable(data: dict[str, Any]) -> str:
+    node = html.escape(str(data.get("node", "")))
+    return f"Исполнитель devlab «{node}» не просыпается, задания ждут"
+
+
 def render_git_corrupt(data: dict[str, Any]) -> str:
     git_root = html.escape(str(data.get("git_root", "")))
     repos = data.get("repos") or {}

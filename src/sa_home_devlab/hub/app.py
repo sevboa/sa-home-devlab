@@ -303,12 +303,24 @@ async def run_hub(ctx) -> None:
             )
             await node_link.start()
         silence = SilenceService(store)
+
+        async def on_executor_unreachable(node: str) -> None:
+            payload = {"node": node}
+            try:
+                if ctx.broadcast is not None:
+                    await ctx.broadcast(protocol.EVENT_EXECUTOR_UNREACHABLE, payload)
+                else:
+                    await server.broadcast_event(protocol.EVENT_EXECUTOR_UNREACHABLE, payload)
+            except Exception:
+                log.exception("Не удалось отправить оповещение о недостижимом исполнителе «%s»", node)
+
         waker = ExecutorWaker(
             store,
             node_link,  # type: ignore
             MemoryWakeCache(),
             cfg.executor_node,
             silence=silence,
+            on_unreachable=on_executor_unreachable,
         )
         nodes = SwarmNodes(
             node_link.get_state if node_link else dict,  # type: ignore
