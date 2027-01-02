@@ -17,6 +17,7 @@ from sa_home_devlab import protocol
 from sa_home_devlab.hub import queue, repos
 from sa_home_devlab.hub.epics import HubEpics
 from sa_home_devlab.hub.errors import HubError
+from sa_home_devlab.hub.lost_jobs import LostJobs
 from sa_home_devlab.hub.poll_memory import PollMemory
 from sa_home_devlab.hub.schema import migrate
 from sa_home_devlab.hub.task_advices import TaskAdvices
@@ -93,6 +94,7 @@ class HubStore:
         self.watches = HubWatch(self._db)
         self.advices = TaskAdvices(self._db)
         self.poll_memory = PollMemory()
+        self.lost_jobs = LostJobs(self.queue)
 
     async def watching(self, chat_id: str) -> list[str]:
         cur = await self._db.conn.execute(WATCHING_SQL, (chat_id,))

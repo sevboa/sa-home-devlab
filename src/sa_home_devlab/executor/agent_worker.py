@@ -133,8 +133,15 @@ class AgentWorker(WorkerLoops):
 
     @property
     def held_jobs(self) -> list[str]:
-        current = [self._resume.id] if self._resume else []
-        return [*current, *self._store.state.parked]
+        return list(
+            dict.fromkeys(
+                [
+                    *self.jobs,
+                    *self._store.state.parked,
+                    *(item.job_id for item in self._store.outbox.items),
+                ]
+            )
+        )
 
     @property
     def parked_jobs(self) -> list[str]:

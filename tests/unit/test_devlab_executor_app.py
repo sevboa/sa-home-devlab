@@ -137,7 +137,7 @@ class Rig:
             async def stop(self):
                 rig.server_stops += 1
 
-        async def send_heartbeat_stub(hub, busy, jobs, progress=None, live=None):
+        async def send_heartbeat_stub(hub, busy, jobs, progress=None, live=None, held=None):
             rig.beats.append((list(jobs), dict(progress or {}), dict(live or {})))
             return dict(HEARTBEAT_REPLY)
 

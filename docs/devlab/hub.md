@@ -1,5 +1,9 @@
 # Хаб `devlab_hub`
 
+## 2027-01-02 — Возврат потерянных заданий по heartbeat
+
+Новый модуль `hub/lost_jobs.py` (`LostJobs.note`, доступно как `HubStore.lost_jobs` в `hub/store.py`) отслеживает задания в статусе `running`, которые числятся за исполнителем, но отсутствуют в списке `protocol.FIELD_HELD_JOBS` из `executor_api.heartbeat` (`hub/executor_api.py`). Если задание отсутствует в каждом heartbeat не менее `LOST_AFTER_S` (`180` с), хаб возвращает его в очередь через `HubQueue.post_from_executor` с `MSG_REQUEUE`.
+
 `devlab_hub` — singleton-служба роя (`src/sa_home_devlab/hub/app.py:run_hub`), выступающая единым источником истины для очереди заданий, эпиков, bare Git-репозиториев, токенов доступа, каталога живых моделей, ящика сообщений, логов и подписок чатов.
 
 ## Адрес прослушивания и запуск

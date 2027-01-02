@@ -6,7 +6,7 @@ import re
 import shlex
 import shutil
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -76,6 +76,7 @@ def heartbeat_body(
     live: Mapping[str, Mapping[str, Any]] | None = None,
     models: Sequence[Mapping[str, Any]] | None = None,
     limits: Mapping[str, Mapping[str, Any]] | None = None,
+    held: Collection[str] | None = None,
 ) -> dict:
     body: dict = {protocol.FIELD_BUSY: bool(jobs), protocol.FIELD_JOBS: list(jobs)}
     if progress:
@@ -86,6 +87,8 @@ def heartbeat_body(
         body[protocol.FIELD_MODELS] = [dict(entry) for entry in models]
     if limits:
         body[protocol.FIELD_LIMITS] = {name: dict(entry) for name, entry in limits.items()}
+    if held is not None:
+        body[protocol.FIELD_HELD_JOBS] = sorted(set(held))
     return body
 
 
@@ -97,8 +100,11 @@ async def send_heartbeat(
     live: Mapping[str, Mapping[str, Any]] | None = None,
     models: Sequence[Mapping[str, Any]] | None = None,
     limits: Mapping[str, Mapping[str, Any]] | None = None,
+    held: Collection[str] | None = None,
 ) -> dict[str, Any]:
-    reply = await hub.heartbeat(heartbeat_body(jobs, progress, live, models, limits))
+    reply = await hub.heartbeat(
+        heartbeat_body(jobs, progress, live, models, limits, held=held)
+    )
     busy.set_queued(int(reply.get(protocol.FIELD_QUEUED, 0)))
     return reply
 
@@ -134,6 +140,10 @@ class WorkerLoops:
         return [self._current] if self._current is not None else []
 
     @property
+    def held_jobs(self) -> list[str]:
+        return self.jobs
+
+    @property
     def progress(self) -> dict[str, int]:
         return {}
 
@@ -142,7 +152,9 @@ class WorkerLoops:
         return {}
 
     async def beat(self) -> None:
-        await send_heartbeat(self._hub, self._busy, self.jobs, self.progress, self.live)
+        await send_heartbeat(
+            self._hub, self._busy, self.jobs, self.progress, self.live, held=self.held_jobs
+        )
 
     async def poll_once(self) -> None:
         raise NotImplementedError
@@ -222,6 +234,13 @@ class TestWorker(WorkerLoops):
     @property
     def cursor(self) -> int:
         return self._state.cursor
+
+    @property
+    def held_jobs(self) -> list[str]:
+        held = list(self.jobs)
+        if self._state.current is not None and self._state.current not in held:
+            held.append(self._state.current)
+        return held
 
     def _save(self, **changes: int | str | None) -> None:
         self._state = self._state.model_copy(update=changes)

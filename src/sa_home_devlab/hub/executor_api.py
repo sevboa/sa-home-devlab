@@ -158,6 +158,9 @@ async def heartbeat(request: web.Request) -> web.Response:
     if principal.role == protocol.ROLE_EXECUTOR:
         await store.queue.observation.note_progress(body.get(protocol.FIELD_PROGRESS))
         await store.queue.observation.note_live(body.get(protocol.FIELD_LIVE))
+        held = body.get(protocol.FIELD_HELD_JOBS)
+        if isinstance(held, list) and all(isinstance(item, str) for item in held):
+            await store.lost_jobs.note(principal.name, held)
         reply[protocol.FIELD_QUEUED] = await store.queue.dispatch.queued_count()
         state = await silence_state(request.app)
         reply[protocol.FIELD_SILENCE] = state and {

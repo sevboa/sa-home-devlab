@@ -1,5 +1,9 @@
 # Исполнитель `devlab`
 
+## 2027-01-02 — Передача удерживаемых заданий в heartbeat
+
+`WorkerLoops.held_jobs`, `TestWorker.held_jobs` (`executor/worker.py`) и `AgentWorker.held_jobs` (`executor/agent_worker.py`) возвращают задания, которые воркер ведёт или держит в локальном состоянии (`jobs`, незакрытый `ExecutorState.current`, `parked` и `outbox`). `beat_forever` (`executor/app.py`) и `WorkerLoops.beat` передают объединение через `send_heartbeat` и `heartbeat_body` в поле `protocol.FIELD_HELD_JOBS`.
+
 Служба `devlab` (`src/sa_home_devlab/executor/app.py:run_executor`) забирает задания с хаба, поддерживает локальные bare-зеркала репозиториев и выполняет прогоны тестов, одиночные запросы `ask` и многошаговых агентов в изолированных контейнерах rootless Podman.
 
 ## Модульная структура `src/sa_home_devlab/executor/`
