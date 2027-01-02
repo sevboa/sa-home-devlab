@@ -279,16 +279,17 @@ async def beat_forever(
 ) -> None:
     async def beat() -> None:
         jobs = [job for worker in workers for job in worker.jobs]
+        held = [job for worker in workers for job in worker.held_jobs]
         progress = {key: count for worker in workers for key, count in worker.progress.items()}
         live = {key: entry for worker in workers for key, entry in worker.live.items()}
         if external_runtime is not None:
             ext_models, ext_limits = external_runtime.heartbeat_models()
             reply = await send_heartbeat(
-                hub, busy, jobs, progress, live, models=ext_models, limits=ext_limits
+                hub, busy, jobs, progress, live, models=ext_models, limits=ext_limits, held=held
             )
             external_runtime.update_unlocked(reply.get(protocol.FIELD_QUOTA_UNLOCKED))
         else:
-            reply = await send_heartbeat(hub, busy, jobs, progress, live)
+            reply = await send_heartbeat(hub, busy, jobs, progress, live, held=held)
         if relay is not None:
             await relay.push(reply)
 
